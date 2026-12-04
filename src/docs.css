@@ -1,0 +1,54 @@
+/* AuthCenter's surface, typography and action roles for the Billing documentation shell. */
+:root {
+  color-scheme: light;
+  --bg: #f5f5f5;
+  --surface: #fff;
+  --surface-alt: #f8f8f8;
+  --text-primary: #111;
+  --text-secondary: #595959;
+  --border: #e6e6e6;
+  --primary: #1677ff;
+  --link: #0b57c4;
+  --radius-sm: 10px;
+  --font-sans: Inter, ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+}
+
+@media (prefers-color-scheme: dark) {
+  :root {
+    color-scheme: dark;
+    --bg: #0b0b0c;
+    --surface: #141416;
+    --surface-alt: #1a1b1e;
+    --text-primary: #f5f5f5;
+    --text-secondary: #b5b5b8;
+    --border: #2a2b2f;
+    --primary: #2f81ff;
+    --link: #73abff;
+  }
+}
+* { box-sizing:border-box; }
+body { margin:0; background:var(--bg); color:var(--text-primary); font:1rem/1.75 var(--font-sans); overflow-wrap:anywhere; }
+a { color:var(--link); text-underline-offset:.25em; }
+a:hover { text-decoration-thickness:2px; }
+a:focus-visible, h1:focus-visible { outline:3px solid var(--primary); outline-offset:4px; }
+.site { min-height:4.25rem; border-bottom:1px solid var(--border); padding:.75rem max(1.5rem,calc((100vw - 73rem)/2)); display:flex; flex-wrap:wrap; align-items:center; justify-content:space-between; gap:.75rem 1.5rem; }
+.site span { font-weight:700; letter-spacing:-.02em; }
+.site nav { display:flex; flex-wrap:wrap; gap:1rem; }
+.site a { display:inline-block; padding:.15rem .25rem; }
+.frame { max-width:73rem; margin:0 auto; display:grid; grid-template-columns: minmax(9rem,13rem) minmax(0,1fr); gap:clamp(1.5rem,5vw,4rem); padding:clamp(1.5rem,5vw,4rem) 1.5rem; }
+.frame > nav ul { list-style:none; margin:0; padding:0; }
+.frame > nav a { display:block; min-height:2.75rem; padding:.35rem .6rem; border-radius:var(--radius-sm); color:var(--text-secondary); text-decoration:none; }
+.frame > nav a[aria-current] { box-shadow:inset 0 -2px var(--primary); background:var(--surface); color:var(--text-primary); font-weight:650; }
+main { max-width:70ch; min-width:0; }
+h1,h2,h3 { text-wrap:balance; line-height:1.26; letter-spacing:-.024em; }
+h1 { margin:0 0 1.45rem; font-size:clamp(2rem,5vw,3.4rem); }
+h2 { margin:2.5rem 0 .65rem; font-size:1.45rem; }
+p,ul { margin:.6rem 0 1rem; }
+pre { overflow:auto; padding:.9rem 1rem; border:1px solid var(--border); border-radius:.5rem; background:var(--surface); overflow-wrap:normal; }
+code { font-family:ui-monospace,monospace; font-size:.92em; }
+.skip { position:absolute; top:.5rem; left:1rem; z-index:1; padding:.5rem; background:var(--surface); transform:translateY(-180%); }
+.skip:focus { transform:translateY(0); }
+@media (max-width:45rem) {
+  .frame { grid-template-columns:minmax(0,1fr); gap:1.5rem; }
+  .frame > nav ul { display:flex; flex-wrap:wrap; gap:.3rem .6rem; }
+}

@@ -1,0 +1,17 @@
+{
+  "files": [],
+  "references": [
+    {
+      "path": "./packages/shared-types"
+    },
+    {
+      "path": "./packages/auth-sdk"
+    },
+    {
+      "path": "./packages/billing-sdk"
+    },
+    {
+      "path": "./packages/ai-sdk"
+    }
+  ]
+}

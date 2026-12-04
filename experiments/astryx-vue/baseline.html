@@ -1,0 +1,23 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <meta name="color-scheme" content="light dark" />
+  <title>Billing UI Experiment — AuthCenter Token Baseline</title>
+  <script>
+    try {
+      const q = new URLSearchParams(location.search).get('theme');
+      const saved = q === 'light' || q === 'dark' ? q : localStorage.getItem('auth_center_theme');
+      const mode = saved === 'light' || saved === 'dark'
+        ? saved
+        : (matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light');
+      document.documentElement.dataset.theme = mode;
+    } catch (_) {}
+  </script>
+</head>
+<body>
+  <div id="app"></div>
+  <script type="module" src="/src/baseline-entry.ts"></script>
+</body>
+</html>

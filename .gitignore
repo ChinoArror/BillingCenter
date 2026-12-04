@@ -1,0 +1,25 @@
+node_modules/
+packages/*/dist/
+packages/*/*.tsbuildinfo
+public/
+.wrangler/
+.dev.vars*
+.env*
+/design/secret.txt
+**/design/secret.txt
+.dev.vars*
+!.dev.vars.example
+.env
+.env.*
+!.env.example
+*.secret
+*.secret.*
+*.pem
+*.key
+
+
+# Workspace design and account-specific deployment files
+/design/
+wrangler.deploy.*
+.cloudflare/
+/artifacts/

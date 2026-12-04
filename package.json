@@ -1,0 +1,23 @@
+{
+  "name": "aryuki-billing-isolated",
+  "private": true,
+  "type": "module",
+  "workspaces": [
+    "packages/*"
+  ],
+  "scripts": {
+    "build": "node ./node_modules/typescript/bin/tsc -b && node scripts/build-docs.mjs",
+    "test": "node --test test/*.test.mjs",
+    "test:contract": "node --test test/domain.test.mjs test/sdk.test.mjs",
+    "test:worker": "node --test test/docs.test.mjs",
+    "test:e2e": "node examples/run.mjs",
+    "test:binding": "node examples/run-worker-binding.mjs",
+    "pack": "node scripts/pack.mjs",
+    "verify:install": "node scripts/verify-install.mjs"
+  },
+  "devDependencies": {
+    "markdown-it": "15.0.3",
+    "typescript": "5.8.3",
+    "wrangler": "4.171.0"
+  }
+}

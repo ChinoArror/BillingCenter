@@ -1,0 +1,71 @@
+{
+  "name": "aryuki-billing-worker",
+  "main": "src/index.mjs",
+  "compatibility_date": "2026-03-01",
+  "workers_dev": false,
+  "preview_urls": false,
+  "assets": {
+    "directory": "./public",
+    "binding": "ASSETS",
+    "run_worker_first": true
+  },
+  "vars": {
+    "RELEASE_MODE": "local"
+  },
+  "d1_databases": [
+    {
+      "binding": "DB",
+      "database_name": "aryuki-billing-v24-local",
+      "database_id": "00000000-0000-4000-8000-000000000241"
+    }
+  ],
+  "r2_buckets": [
+    {
+      "binding": "BILLING_ASSETS",
+      "bucket_name": "aryuki-billing-v24-local-assets"
+    }
+  ],
+  "env": {
+    "cloud": {
+      "name": "aryuki-billing-worker",
+      "workers_dev": false,
+      "preview_urls": false,
+      "vars": {
+        "ENVIRONMENT": "production",
+        "RELEASE_MODE": "bootstrap",
+        "PUBLIC_HOST": "billing.aryuki.com",
+        "CHINA_HOST": "billing.aryuki.cn",
+        "ESA_ORIGIN_HOST": "billing-origin.aryuki.com"
+      },
+      "routes": [
+        {
+          "pattern": "billing.aryuki.com",
+          "custom_domain": true
+        },
+        {
+          "custom_domain": true,
+          "pattern": "billing-origin.aryuki.com"
+        }
+      ],
+      "d1_databases": [
+        {
+          "binding": "DB",
+          "database_name": "aryuki-billing-v2-db",
+          "database_id": "3f59c619-1e9a-4003-ac65-c638115a6d9c"
+        }
+      ],
+      "r2_buckets": [
+        {
+          "binding": "BILLING_ASSETS",
+          "bucket_name": "aryuki-billing-v2-assets"
+        }
+      ],
+      "services": [
+        {
+          "binding": "AUTH_SERVICE",
+          "service": "auth-center-worker"
+        }
+      ]
+    }
+  }
+}

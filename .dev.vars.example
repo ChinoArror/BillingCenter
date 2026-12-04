@@ -1,0 +1,5 @@
+# Public docs need no credentials. The provider adapters are not wired yet.
+STRIPE_SECRET_KEY=
+STRIPE_WEBHOOK_SECRET=
+GEMINI_API_KEY=
+BILLING_SIGNING_KEY=

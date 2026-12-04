@@ -1,0 +1,23 @@
+## 在后端绑定身份
+
+Auth SDK 支持建立授权请求、服务端兑换授权码、按操作 ID 续签和撤销。BFF 生成与保存 state、PKCE verifier 及本地回跳状态，并验证 state。访客浏览器只持 App Cookie。服务凭证与用户凭证独立，服务凭证留在后端。
+
+Test Access 的旧 CLI 调用由 Auth SDK 的 exchangeTestAccess 和 verifyLegacy 对接，调用者选择已授权的 App。Preview 保持走 AuthCenter 自己的页面和 Cookie。V2 专用 test audience 与 Billing 计量正在按合约适配。
+
+## HTTP 与 Service Binding
+
+同一个客户端可选择 HttpTransport 或 ServiceBindingTransport。使用独立的 Auth/Billing upstream。正式地址为 accounts.aryuki.com、accounts.aryuki.cn 和 billing.aryuki.com、billing.aryuki.cn。按部署配置选用与凭据匹配的 HTTPS origin。同账户 Worker 用具名服务的 Fetch 入口。以下是本地绑定示例，业务路由接通后再用于对应的 staging Worker。
+
+~~~toml
+[[services]]
+binding = "BILLING_SERVICE"
+service = "aryuki-billing-v24-local"
+~~~
+
+读取用量使用 BillingClient.usage，查询权益使用 entitlements。固定模型由受控配置提供，自选模型先使用 listModels。AiClient.stream 支持取消信号与消费方结束迭代。流开始后自行重试可能产生新计量，请先按原请求 ID 检查状态。
+
+## 计量、错误和幂等
+
+上传先 reserve，再上传到 App 私有桶并核验对象，最后提交 commit 或 release。特殊 Meter 操作也使用稳定 operation_id。相同操作使用相同 ID 与参数，变更参数视为新操作。客户端不得自报真实对象大小。
+
+标准错误带 code、request_id，可带 retryable 和 Retry-After。认证失败先恢复登录，限流遵守等待时间，幂等冲突检查请求内容。SDK 不会自动重放写入。旧接入先保留既有回调和周期计量，试点通过后按 App 切换。
