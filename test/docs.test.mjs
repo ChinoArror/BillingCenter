@@ -20,3 +20,11 @@ test('public documentation endpoints and the privacy boundary', async () => {
   assert.equal((await worker.fetch(new Request('https://example.invalid/internal/docs'), mock)).status, 404);
   assert.equal((await worker.fetch(new Request('https://example.invalid/v1/checkout/session', {method:'POST'}), mock)).status, 404);
 });
+test('the public Billing root leads to customer documentation without accepting writes', async () => {
+  for (const method of ['GET','HEAD']) {
+    const response = await worker.fetch(new Request('https://example.invalid/?ref=public', {method}), {});
+    assert.equal(response.status,302);
+    assert.equal(response.headers.get('location'),'/user/docs');
+  }
+  assert.equal((await worker.fetch(new Request('https://example.invalid/',{method:'POST'}),{})).status,404);
+});

@@ -9,9 +9,13 @@ export default {
     if (url.pathname === '/healthz' && request.method === 'GET') {
       return health(env);
     }
+    const readOnly = request.method === 'GET' || request.method === 'HEAD';
+    if (readOnly && url.pathname === '/') {
+      return new Response(null, { status: 302, headers: { location: '/user/docs', 'cache-control': 'no-store' } });
+    }
     const path = url.pathname.replace(/\/$/, '');
     const known = publicAsset.test(path) || path === '/docs.css';
-    if (!known || !['GET','HEAD'].includes(request.method)) {
+    if (!known || !readOnly) {
       return new Response('Not found', {status:404});
     }
     url.pathname = path.endsWith('/docs') ? path + '/index.html' : path;
