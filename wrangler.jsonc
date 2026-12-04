@@ -7,7 +7,8 @@
   "assets": {
     "directory": "./public",
     "binding": "ASSETS",
-    "run_worker_first": true
+    "run_worker_first": true,
+    "html_handling": "none"
   },
   "vars": {
     "RELEASE_MODE": "local"
@@ -33,6 +34,8 @@
       "vars": {
         "ENVIRONMENT": "production",
         "RELEASE_MODE": "bootstrap",
+        "STRIPE_WEBHOOK_MODE": "live",
+        "EMAIL_FROM": "noreply@billing.aryuki.com",
         "PUBLIC_HOST": "billing.aryuki.com",
         "CHINA_HOST": "billing.aryuki.cn",
         "ESA_ORIGIN_HOST": "billing-origin.aryuki.com"
@@ -58,6 +61,12 @@
         {
           "binding": "BILLING_ASSETS",
           "bucket_name": "aryuki-billing-v2-assets"
+        }
+      ],
+      "send_email": [
+        {
+          "name": "EMAIL",
+          "allowed_sender_addresses": ["noreply@billing.aryuki.com"]
         }
       ],
       "services": [

@@ -1,4 +1,4 @@
-本页面对应本地 V2.4 契约环境。支付、身份迁移和真实 AI 流式结算仍需按实施计划验收。
+正式站已开放 `GET /v1/catalog`。鉴权、账户用量、权益、通知和 AI 接口的示例目前通过本地 SDK 环境验证。
 
 - [安装本地 SDK 与运行示例](/dev/docs/installation.html)
 - [接口、鉴权与通信方式](/dev/docs/api.html)

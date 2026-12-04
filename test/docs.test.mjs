@@ -20,11 +20,17 @@ test('public documentation endpoints and the privacy boundary', async () => {
   assert.equal((await worker.fetch(new Request('https://example.invalid/internal/docs'), mock)).status, 404);
   assert.equal((await worker.fetch(new Request('https://example.invalid/v1/checkout/session', {method:'POST'}), mock)).status, 404);
 });
-test('the public Billing root leads to customer documentation without accepting writes', async () => {
+test('Billing serves the public app shell and its own assets without accepting writes', async () => {
+  const env = { ASSETS: { fetch: async request => new Response(new URL(request.url).pathname) } };
   for (const method of ['GET','HEAD']) {
-    const response = await worker.fetch(new Request('https://example.invalid/?ref=public', {method}), {});
-    assert.equal(response.status,302);
-    assert.equal(response.headers.get('location'),'/user/docs');
+    const response = await worker.fetch(new Request('https://example.invalid/?ref=public', {method}), env);
+    assert.equal(response.status,200);
+    assert.match(response.headers.get('content-security-policy'), /script-src 'self'/);
+    assert.equal(await response.text(), method === 'HEAD' ? '' : '/app/index.html');
   }
+  for (const path of ['/app/assets/app-r7.js', '/app/theme-init.js', '/app/favicon.svg']) {
+    assert.equal((await worker.fetch(new Request('https://example.invalid' + path), env)).status, 200);
+  }
+  assert.equal((await worker.fetch(new Request('https://example.invalid/app/config.json'), env)).status,404);
   assert.equal((await worker.fetch(new Request('https://example.invalid/',{method:'POST'}),{})).status,404);
 });

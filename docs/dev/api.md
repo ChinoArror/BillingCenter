@@ -1,3 +1,7 @@
+## 公开商品目录
+
+`GET /v1/catalog` 返回已上架的商品与可用价格。每项包含 `price_code`、`currency` 和以最小货币单位表示的 `unit_amount`。无上架价格时返回 `{"items":[]}`。该端点只读，Checkout 尚未开放。
+
 ## 在后端绑定身份
 
 Auth SDK 支持建立授权请求、服务端兑换授权码、按操作 ID 续签和撤销。BFF 生成与保存 state、PKCE verifier 及本地回跳状态，并验证 state。访客浏览器只持 App Cookie。服务凭证与用户凭证独立，服务凭证留在后端。

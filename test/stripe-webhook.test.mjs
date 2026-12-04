@@ -10,7 +10,10 @@ const account = 'acct_fixture';
 const event = {
   id: 'evt_fixture', object: 'event', type: 'checkout.session.completed',
   created: 1_800_000_000, livemode: false, api_version: 'fixture',
-  data: { object: { id: 'cs_fixture', object: 'checkout.session', email: 'synthetic@example.invalid' } },
+  data: { object: {
+    id: 'cs_fixture', object: 'checkout.session', email: 'synthetic@example.invalid',
+    metadata: { aryuki_service: 'billing', aryuki_order_id: 'order_fixture_abc123' },
+  } },
 };
 const body = JSON.stringify(event, null, 2);
 const post = (raw, { timestamp = Math.floor(Date.now() / 1000), signedBody = raw } = {}) => {
@@ -82,4 +85,17 @@ test('a persistence failure returns a retryable HTTP error', async () => {
     DB: { prepare() { throw new Error('synthetic database failure'); } },
   };
   assert.equal((await worker.fetch(post(body), env)).status, 503);
+});
+
+test('a signed checkout for another service is acknowledged without storing an event', async () => {
+  const { sqlite, env } = database();
+  try {
+    const other = { ...event, data: { object: { ...event.data.object, metadata: { shop: 'unrelated' } } } };
+    const response = await worker.fetch(post(JSON.stringify(other)), env);
+    assert.equal(response.status, 200);
+    assert.deepEqual(await response.json(), { received: true, ignored: true });
+    assert.equal(sqlite.prepare('SELECT COUNT(*) AS count FROM stripe_events').get().count, 0);
+  } finally {
+    sqlite.close();
+  }
 });

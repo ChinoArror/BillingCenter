@@ -1,0 +1,104 @@
+export type NavSection = 'billing' | 'usage' | 'entitlements' | 'notifications';
+
+export type ResourceState<T> =
+  | { kind: 'loading' }
+  | { kind: 'ready'; data: T; fetchedAt: string }
+  | { kind: 'unauthenticated'; status: 401 | 403; code?: string; requestId?: string; message: string }
+  | { kind: 'not_enabled'; status: 404 | 405 | 501; code?: string; requestId?: string; message: string }
+  | { kind: 'unavailable'; status: number; code?: string; requestId?: string; retryAfter?: string; message: string }
+  | { kind: 'error'; status?: number; code?: string; requestId?: string; message: string };
+
+export interface CatalogItem {
+  id: string;
+  name: string;
+  description: string | null;
+  kind: string | null;
+  accessModel: string | null;
+  currency: string | null;
+  unitAmount: number | null;
+  interval: string | null;
+  status: string | null;
+  appId: string | null;
+  priceCode: string | null;
+}
+
+export interface CatalogResponse {
+  items: CatalogItem[];
+}
+
+export interface QuotaWindow {
+  remaining_percent: number;
+  resets_at: string | null;
+}
+
+export interface UsageSummary {
+  session: QuotaWindow;
+  weekly: QuotaWindow;
+  extra_credits: { available: number | string };
+  allow_extra_usage: boolean;
+  storage?: { used_bytes: number | string; limit_bytes: number | string };
+  reset_cards?: { available: number };
+  meters?: Array<{ meter_code: string; available: number | string }>;
+}
+
+export interface EntitlementItem {
+  id: string;
+  app_id: string;
+  app_name: string | null;
+  access: boolean;
+  access_model: string | null;
+  source: string | null;
+  permanent: boolean | null;
+  valid_until: string | null;
+  status: string | null;
+}
+
+export interface EntitlementsResponse {
+  items: EntitlementItem[];
+}
+
+export type NotificationCategory =
+  | 'security'
+  | 'billing'
+  | 'usage'
+  | 'storage'
+  | 'app_updates'
+  | 'system'
+  | 'other';
+
+export interface NotificationItem {
+  id: string;
+  category: NotificationCategory;
+  title: string;
+  body: string | null;
+  important: boolean;
+  read: boolean;
+  created_at: string | null;
+  action_url: string | null;
+  source: string | null;
+}
+
+export interface NotificationsResponse {
+  items: NotificationItem[];
+  unread_count: number;
+}
+
+export interface NotificationPreferenceRow {
+  key: string;
+  label: string;
+  value: string;
+  group: 'channels' | 'usage_alerts' | 'subscriptions' | 'other';
+}
+
+export interface NotificationPreferencesResponse {
+  rows: NotificationPreferenceRow[];
+  rawKeysCount: number;
+}
+
+export interface EndpointDiagnostic {
+  id: string;
+  label: string;
+  endpoint: string;
+  requiresAuth: boolean;
+  state: ResourceState<unknown>;
+}

@@ -3,6 +3,10 @@ const decoder = new TextDecoder('utf-8', { fatal: true });
 const MaxBodyBytes = 1024 * 1024;
 const SignatureAgeSeconds = 300;
 const headers = { 'cache-control': 'no-store' };
+const checkoutEvents = new Set([
+  'checkout.session.completed', 'checkout.session.async_payment_succeeded',
+  'checkout.session.async_payment_failed', 'checkout.session.expired',
+]);
 
 function parseSignature(value, now) {
   if (!value || value.length > 4096) return null;
@@ -93,7 +97,13 @@ export async function receiveStripeWebhook(request, env) {
     return invalidEvent();
   }
 
-  const objectId = event.data?.object?.id;
+  const object = event.data?.object;
+  if (!checkoutEvents.has(event.type) || object?.object !== 'checkout.session'
+      || object.metadata?.aryuki_service !== 'billing'
+      || !/^[A-Za-z0-9_-]{12,128}$/.test(object.metadata?.aryuki_order_id ?? '')) {
+    return Response.json({ received: true, ignored: true }, { headers });
+  }
+  const objectId = object.id;
   try {
     await env.DB.prepare(`
       INSERT INTO stripe_events

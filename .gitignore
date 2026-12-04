@@ -1,7 +1,7 @@
 node_modules/
 packages/*/dist/
 packages/*/*.tsbuildinfo
-public/
+/public/
 .wrangler/
 .dev.vars*
 .env*
