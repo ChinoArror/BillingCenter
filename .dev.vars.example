@@ -1,5 +1,7 @@
-# Public docs need no credentials. The provider adapters are not wired yet.
+# Public docs need no credentials. Leave webhook receipt unconfigured by default.
 STRIPE_SECRET_KEY=
 STRIPE_WEBHOOK_SECRET=
+STRIPE_WEBHOOK_MODE=
+STRIPE_ACCOUNT_ID=
 GEMINI_API_KEY=
 BILLING_SIGNING_KEY=

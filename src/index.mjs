@@ -1,3 +1,4 @@
+import { receiveStripeWebhook } from './stripe/webhook.mjs';
 import { rejectIngress, resolveIngress } from './ingress.mjs';
 const publicAsset = /^\/(?:dev|user)\/docs(?:\/(?:index\.html|[a-z-]+\.html))?$/;
 
@@ -6,6 +7,10 @@ export default {
     const url = new URL(request.url);
     const ingress = await resolveIngress(request, env);
     if (!ingress) return rejectIngress();
+    if (url.pathname === '/v1/webhooks/stripe' && request.method === 'POST') {
+      if (ingress.kind === 'china') return rejectIngress();
+      return receiveStripeWebhook(request, env);
+    }
     if (url.pathname === '/healthz' && request.method === 'GET') {
       return health(env);
     }
