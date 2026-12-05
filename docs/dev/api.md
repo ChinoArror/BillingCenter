@@ -25,3 +25,8 @@ service = "aryuki-billing-v24-local"
 上传先 reserve，再上传到 App 私有桶并核验对象，最后提交 commit 或 release。特殊 Meter 操作也使用稳定 operation_id。相同操作使用相同 ID 与参数，变更参数视为新操作。客户端不得自报真实对象大小。
 
 标准错误带 code、request_id，可带 retryable 和 Retry-After。认证失败先恢复登录，限流遵守等待时间，幂等冲突检查请求内容。SDK 不会自动重放写入。旧接入先保留既有回调和周期计量，试点通过后按 App 切换。
+## 私有附件试点
+
+已配置的试点 App 通过 Billing Service Binding 访问 `https://billing-storage.internal/v1/storage/`。每次请求携带该 App 对应的 AuthCenter 访问令牌。先用 `POST reserve` 提交 `operation_id`、`object_id`、`generation` 和预计 `bytes`，再对 `PUT upload/{operation_id}` 上传单个二进制对象。初次写入的 generation 为 0，预留 15 分钟有效，每个对象最多 8 MiB。
+
+调用 `POST commit` 时传预留的 `operation_id`。Worker 从 R2 核对实际大小和版本，成功后返回可读对象 ID 和新 generation。可以用同一操作 ID 重试确认。未提交时调用 `POST release` 取消预留。提交后的对象使用 `GET objects/{object_id}` 下载。删除使用 `POST remove`，传 `object_id` 和当前 generation。试点为内部绑定，范围以具体启用环境为准。

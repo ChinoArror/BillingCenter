@@ -1,5 +1,7 @@
+import { storageOperation, storageOperations, storageTables } from './storage.mjs';
+
 const ttl = { session: 18_000, weekly: 604_800 };
-const operations = new Set(['snapshot', 'plan', 'credits', 'opt-in', 'admit', 'settle', 'outbox', 'ack']);
+const operations = new Set(['snapshot', 'plan', 'credits', 'opt-in', 'admit', 'settle', 'outbox', 'ack', ...storageOperations]);
 const validId = /^[A-Za-z0-9_.:-]{1,160}$/;
 const units = value => Number.isSafeInteger(value) && value >= 0 && value <= 1_000_000_000_000;
 const result = (body, status = 200) => Response.json(body, { status, headers: { 'cache-control': 'no-store' } });
@@ -24,6 +26,7 @@ export class UserQuota {
         kind TEXT NOT NULL, payload TEXT NOT NULL, occurred_at INTEGER NOT NULL)`,
       'CREATE TABLE IF NOT EXISTS quota_event_ids (event_id TEXT PRIMARY KEY)',
       'INSERT OR IGNORE INTO plan (singleton,version,session,weekly) VALUES (1,0,0,0)',
+      ...storageTables,
     ];
     this.storage.transactionSync(() => {
       for (const statement of ddl) this.run(statement);
@@ -189,6 +192,7 @@ export class UserQuota {
             if (typeof body.enabled !== 'boolean') return reject('invalid_preference');
             this.run('UPDATE plan SET allow_extra=? WHERE singleton=1', Number(body.enabled));
             return result({ allow_extra_usage: body.enabled });
+          default: return storageOperation(this,operation,body,now);
         }
       });
     } catch { return reject('quota_storage_unavailable', 503); }

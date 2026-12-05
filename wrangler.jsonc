@@ -42,6 +42,7 @@
         "STRIPE_CHECKOUT_ENABLED": "false",
         "STRIPE_PORTAL_ENABLED": "false",
         "SIGNUP_GIFTS_ENABLED": "false",
+        "PRIVATE_STORAGE_ENABLED": "false",
         "AI_GATEWAY_ENABLED": "false",
         "STRIPE_WEBHOOK_MODE": "live",
         "AUTH_BROWSER_ORIGIN": "https://accounts.aryuki.com",
