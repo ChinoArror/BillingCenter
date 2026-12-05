@@ -18,7 +18,7 @@ test('Portal uses the signed-in owner mapping, exact mode and configuration, and
   let calls = 0;
   const stripe = { async createPortalSession(customer, configuration, returnUrl) {
     calls++;
-    assert.deepEqual([customer, configuration, returnUrl], ['cus_a', 'bpc_a', origin + '/#orders']);
+    assert.deepEqual([customer, configuration, returnUrl], ['cus_a', 'bpc_a', origin + '/user?view=transactions']);
     return { object: 'billing_portal.session', customer, configuration, return_url: returnUrl, livemode: true, url };
   } };
   assert.equal((await portalRoute(new Request(origin + '/v1/billing/portal', {

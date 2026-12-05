@@ -11,6 +11,14 @@ async function operatorFeed(env, uuid) {
       'A refund is pending or failed. Open Refunds to review its status.' AS body,1 AS important,r.observed_at AS created_at
       FROM stripe_refunds r WHERE ?=1 AND r.status IN ('pending','requires_action','failed')
     UNION ALL
+    SELECT 'refund-operation:'||operation_id,'billing','Refund request needs reconciliation',
+      'Review the request and verify its outcome before retrying a refund.',1,created_at FROM admin_refund_requests
+      WHERE ?=1 AND status IN ('checking','review')
+    UNION ALL
+    SELECT 'dispute:'||dispute_id,'billing','Dispute needs review',
+      'Open Disputes to review the linked order and evidence deadline.',1,observed_at FROM stripe_disputes
+      WHERE ?=1 AND status IN ('needs_response','warning_needs_response')
+    UNION ALL
     SELECT 'inbox:'||event_id,'system','Stripe event failed','Review the payment inbox before replaying this event.',1,received_at
       FROM stripe_events WHERE ?=1 AND status='failed'
     UNION ALL
@@ -20,7 +28,7 @@ async function operatorFeed(env, uuid) {
   ) SELECT operations.*,reads.read_at FROM operations LEFT JOIN billing_operator_notice_reads reads
     ON reads.user_uuid=? AND reads.notification_id=operations.id WHERE operations.created_at>=unixepoch()-2592000
     ORDER BY operations.created_at DESC,operations.id LIMIT 100`)
-    .bind(Number(scopes.includes('payments:refund')),Number(scopes.includes('payments:refund')),Number(scopes.includes('catalog:write')),uuid).all();
+    .bind(...Array(4).fill(Number(scopes.includes('payments:refund'))),Number(scopes.includes('catalog:write')),uuid).all();
   return results;
 }
 

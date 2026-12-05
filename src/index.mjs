@@ -5,6 +5,8 @@ import { accountPrincipal, accountRoute, billingAdminScopes, noStore, workspaceP
 import { accountData } from './account-data.mjs';
 import { commerceRoute } from './stripe/checkout.mjs';
 import { listRefunds } from './stripe/refunds.mjs';
+import { listDisputes } from './stripe/disputes.mjs';
+import { adminRefundCommand,drainRefundCommands } from './stripe/refund-commands.mjs';
 import { stripeClient } from './stripe/adapter.mjs';
 import { checkoutCurrency } from './stripe/currency.mjs';
 import { portalRoute } from './stripe/portal.mjs';
@@ -34,6 +36,8 @@ export default {
     if (url.pathname==='/v1/admin/overview' && request.method==='GET') return adminOverview(request,env,ingress);
     if (url.pathname==='/v1/admin/access') return manageBillingAccess(request,env,ingress);
     if (url.pathname==='/v1/admin/refunds') return listRefunds(request,env,ingress);
+    if (url.pathname==='/v1/admin/refund-requests') return adminRefundCommand(request,env,ingress);
+    if (url.pathname==='/v1/admin/disputes') return listDisputes(request,env,ingress);
     if (url.pathname.startsWith('/v1/admin/storage/') || url.pathname === '/v1/storage/reconcile') {
       const response = await storageOperationsAdmin(url.pathname,request,env,ingress);
       if (response) return response;
@@ -119,6 +123,7 @@ export default {
   },
   async scheduled(_event, env) {
     await drainStripeInbox(env);
+    await drainRefundCommands(env,stripeClient(env));
     if (env.SIGNUP_GIFT_SERVICE_TOKEN) await fulfillSignupGifts(env.DB);
     if (env.RELEASE_MODE !== 'bootstrap') {
       const now = Math.floor(Date.now() / 1000);

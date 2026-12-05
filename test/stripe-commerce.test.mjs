@@ -4,12 +4,14 @@ import { DatabaseSync } from 'node:sqlite';
 import test from 'node:test';
 import { startCheckout, settleCheckoutEvent } from '../src/stripe/checkout.mjs';
 import { settleRefundEvent } from '../src/stripe/refunds.mjs';
+import { settleDisputeEvent } from '../src/stripe/disputes.mjs';
+import { requestRefund,drainRefundCommands } from '../src/stripe/refund-commands.mjs';
 
 function fixture() {
   const sqlite = new DatabaseSync(':memory:');
   sqlite.exec('PRAGMA foreign_keys=ON');
   for (const file of ['0001_billing_core.sql', '0002_stripe_events.sql', '0003_catalog.sql', '0005_checkout.sql',
-    '0013_stripe_refund_ledger.sql']) {
+    '0013_stripe_refund_ledger.sql','0016_stripe_disputes.sql','0017_admin_refund_requests.sql']) {
     sqlite.exec(readFileSync(new URL('../migrations/' + file, import.meta.url), 'utf8'));
   }
   sqlite.exec(`INSERT INTO registered_apps VALUES ('demo',1,'lifetime','active');
@@ -72,6 +74,66 @@ test('Checkout reuses a persistent intent and only one paid Stripe session grant
     assert.deepEqual({...f.sqlite.prepare('SELECT user_uuid, permanent, source FROM app_entitlements').get()},
       {user_uuid:'user-a',permanent:1,source:'stripe_lifetime'});
   } finally { f.sqlite.close(); }
+});
+
+test('a disputed paid order is linked by Charge and PaymentIntent and stale snapshots cannot reopen it', async () => {
+  const f=fixture();
+  try {
+    const {order_id}=await (await f.start()).json();
+    f.session().status='complete';f.session().payment_status='paid';
+    await f.settle();
+    const charge={id:'ch_disputed',object:'charge',livemode:false,customer:'cus_fixture',paid:true,currency:'hkd',
+      amount_captured:950,payment_intent:'pi_fixture',metadata:{aryuki_service:'billing',aryuki_order_id:order_id}};
+    const dispute={id:'du_example',object:'dispute',livemode:false,charge:charge.id,payment_intent:'pi_fixture',currency:'hkd',
+      amount:950,status:'needs_response',reason:'general',evidence_details:{due_by:999}};
+    f.stripe.getCharge=async()=>charge;
+    f.stripe.getDispute=async()=>dispute;
+    const settle=provider_created_at=>settleDisputeEvent(f.env,f.stripe,{stripe_object_id:dispute.id,provider_created_at});
+    await settle(100);
+    assert.equal(f.sqlite.prepare('SELECT status FROM stripe_disputes').get().status,'needs_response');
+    dispute.status='won';
+    await settle(200);
+    dispute.status='under_review';
+    await settle(150);
+    assert.equal(f.sqlite.prepare('SELECT status FROM stripe_disputes').get().status,'won');
+    assert.equal(f.sqlite.prepare('SELECT revoked_at FROM app_entitlements').get().revoked_at,null);
+    dispute.payment_intent='pi_unrelated';
+    await assert.rejects(settle(300),/Invalid dispute association/);
+  } finally {f.sqlite.close();}
+});
+
+test('an unknown refund is reconciled using provider metadata without redispatching across days', async () => {
+  const f=fixture();
+  try {
+    const {order_id}=await (await f.start()).json();
+    f.session().status='complete';f.session().payment_status='paid';
+    await f.settle();
+    const op={operation_id:crypto.randomUUID(),order_id,amount:400,reason:'Verified duplicate payment',confirm:true};
+    let calls=0;
+    let refund;
+    f.stripe.createRefund=async(intent,amount,operation)=>{
+      calls++;
+      refund={id:'re_recovered',object:'refund',charge:'ch_paid',payment_intent:intent,amount,currency:'hkd',
+        status:'succeeded',created:Math.floor(Date.now()/1000),metadata:{aryuki_refund_operation:operation}};
+      throw new Error('Network response lost');
+    };
+    f.stripe.getRefund=async()=>refund;
+    f.stripe.getCharge=async()=>({id:'ch_paid',object:'charge',livemode:false,customer:'cus_fixture',paid:true,currency:'hkd',
+      amount_captured:950,payment_intent:'pi_fixture',metadata:{aryuki_service:'billing',aryuki_order_id:order_id}});
+    f.stripe.findRefund=async(intent,operation)=>intent===refund.payment_intent && operation===op.operation_id ? refund : null;
+    const send=(body=op)=>requestRefund(f.env,f.stripe,'admin',body);
+    assert.deepEqual((await Promise.all([send(),send()])).map(r=>r.status),[202,202]);
+    assert.equal((await send({...op,amount:350})).status,409);
+    assert.equal((await send({...op,operation_id:crypto.randomUUID()})).status,409);
+    f.sqlite.exec('UPDATE admin_refund_requests SET created_at=unixepoch()-90000,retry_at=0');
+    assert.equal((await send()).status,202);
+    await drainRefundCommands(f.env,f.stripe);
+    assert.equal((await send()).status,200);
+    assert.equal(calls,1);
+    assert.equal(f.sqlite.prepare('SELECT sum(amount) AS amount FROM stripe_refunds').get().amount,400);
+    assert.equal((await send({...op,operation_id:crypto.randomUUID(),amount:551})).status,409);
+    assert.equal(f.sqlite.prepare('SELECT revoked_at FROM app_entitlements').get().revoked_at,null);
+  } finally {f.sqlite.close();}
 });
 
 test('refunds preserve a partial grant, deduplicate provider updates, and revoke only the fully refunded order', async () => {

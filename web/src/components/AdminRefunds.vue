@@ -25,6 +25,16 @@ const statusLabels = {
 const endpoint = '/v1/admin/refunds';
 const state = ref<ResourceState<Refund[]>>({ kind:'loading' });
 const props = defineProps<{ loginUrl: string }>();
+type RefundCommand={operation_id:string;order_id:string;status:'dispatching'|'checking'|'confirmed'|'review';amount:number};
+const commands=ref<RefundCommand[]>([]);
+const canRequest=ref(false);
+const orderId=ref('');
+const refundAmount=ref('');
+const reason=ref('');
+const confirmed=ref(false);
+const busy=ref(false);
+const message=ref('');
+let pending:{key:string;id:string}|undefined;
 
 function parseRefunds(input: unknown): Refund[] | null {
   if (typeof input !== 'object' || input === null || !('items' in input) || !Array.isArray(input.items)) return null;
@@ -45,7 +55,38 @@ function parseRefunds(input: unknown): Refund[] | null {
 
 async function load() {
   state.value = { kind:'loading' };
-  state.value = await fetchResource(endpoint,parseRefunds);
+  const [refunds,requests]=await Promise.all([fetchResource(endpoint,parseRefunds),
+    fetch('/v1/admin/refund-requests',{signal:AbortSignal.timeout(8000)}).then(response=>response.ok?response.json():null).catch(()=>null)]);
+  state.value=refunds;
+  if (Array.isArray(requests?.items)) commands.value=requests.items;
+  canRequest.value=requests?.can_request===true;
+}
+
+async function submitRefund() {
+  if (busy.value || !confirmed.value) return;
+  const [whole,cents='']=refundAmount.value.split('.');
+  const amount=Number(whole)*100+Number(cents.padEnd(2,'0'));
+  const input={order_id:orderId.value.trim(),amount,reason:reason.value.trim(),confirm:true};
+  const key=JSON.stringify(input);
+  if (pending?.key!==key) pending={key,id:crypto.randomUUID()};
+  const id=pending.id;
+  busy.value=true;
+  message.value='';
+  try {
+    const response=await fetch('/v1/admin/refund-requests',{method:'POST',headers:{'content-type':'application/json','idempotency-key':id},
+      body:JSON.stringify({...input,operation_id:id}),signal:AbortSignal.timeout(25000)});
+    const result=await response.json();
+    if (response.ok) {
+      message.value=response.status===202?'Refund submitted for reconciliation. Do not issue a second refund.':'Stripe recorded the refund. Use the refund ledger for its payment status.';
+      confirmed.value=false;
+      await load();
+    } else if (result.code==='recent_login_required') {
+      message.value='Sign in again to AuthCenter before issuing a refund.';
+    } else if (response.status===409) {
+      message.value='This order has an unresolved refund or dispute, or the requested amount exceeds the available balance.';
+    } else { message.value='The request was rejected. Check the order, amount and your permissions.'; }
+  } catch { message.value='Connection interrupted. Keep the same order, amount and reason when checking or retrying.'; }
+  finally { busy.value=false; }
 }
 
 onMounted(load);
@@ -60,6 +101,25 @@ onMounted(load);
         Refresh refunds
       </button>
     </div>
+    <details v-if="canRequest" class="ui-card section-stack">
+      <summary>Issue an HKD refund</summary>
+      <form class="section-stack" @submit.prevent="submitRefund">
+        <label>Order ID <input v-model="orderId" required maxlength="128" autocomplete="off"></label>
+        <label>Refund amount (HKD) <input v-model="refundAmount" required inputmode="decimal" pattern="[0-9]+(\.[0-9]{1,2})?" maxlength="12"></label>
+        <label>Audit reason <input v-model="reason" required minlength="4" maxlength="300"></label>
+        <label><input v-model="confirmed" type="checkbox" required> Refund the approved amount to the original payment method.</label>
+        <button type="submit" class="ui-button-primary" :disabled="busy">Issue refund</button>
+      </form>
+      <p v-if="message" role="status">{{ message }}</p>
+    </details>
+    <section v-if="commands.length" class="ui-card section-stack" aria-label="Recent refund requests">
+      <h2>Refund request reconciliation</h2>
+      <ul>
+        <li v-for="command in commands" :key="command.operation_id">
+          {{ command.order_id }} · {{ formatMoney(command.amount,'hkd') }} · {{ command.status==='confirmed' ? 'Recorded in Stripe' : command.status }}
+        </li>
+      </ul>
+    </section>
     <StateCard v-if="state.kind!=='ready'" :state="state" :endpoint="endpoint" :login-url="props.loginUrl"
       title="Refund records" @retry="load" />
     <p v-else-if="!state.data.length" class="ui-card">No refunds recorded.</p>

@@ -69,6 +69,7 @@ import AdminStorageCheck from './components/AdminStorageCheck.vue';
 import AdminWorkspace from './components/AdminWorkspace.vue';
 import AdminRefunds from './components/AdminRefunds.vue';
 import AdminAccess from './components/AdminAccess.vue';
+import AdminDisputes from './components/AdminDisputes.vue';
 import BillingLanding from './components/BillingLanding.vue';
 import AccountMenu from './components/AccountMenu.vue';
 import BillingNotices from './components/BillingNotices.vue';
@@ -548,6 +549,7 @@ onUnmounted(() => {
           <a v-if="isCatalogAdmin" class="ui-nav-pill" href="/dash/products" :aria-current="adminArea==='products'?'page':undefined">Products</a>
           <a v-if="isStorageAdmin" class="ui-nav-pill" href="/dash/storage" :aria-current="adminArea==='storage'?'page':undefined">Storage</a>
           <a v-if="canReviewRefunds" class="ui-nav-pill" href="/dash/refunds" :aria-current="adminArea==='refunds'?'page':undefined">Refunds</a>
+          <a v-if="canReviewRefunds" class="ui-nav-pill" href="/dash/disputes" :aria-current="adminArea==='disputes'?'page':undefined">Disputes</a>
           <a v-if="isOwner" class="ui-nav-pill" href="/dash/access" :aria-current="adminArea==='access'?'page':undefined">Administrator access</a>
           <a class="ui-nav-pill" href="/dash/notifications" :aria-current="adminArea==='notifications'?'page':undefined">Notifications</a>
           <a class="ui-nav-pill" href="/store">Public store</a>
@@ -730,6 +732,7 @@ onUnmounted(() => {
             <AdminCatalogView v-else-if="adminArea==='products' || adminArea==='prices'" :login-url="loginUrl"/>
             <AdminStorageCheck v-else-if="adminArea==='storage'" :login-url="loginUrl"/>
             <AdminRefunds v-else-if="adminArea==='refunds'" :login-url="loginUrl"/>
+            <AdminDisputes v-else-if="adminArea==='disputes'" />
             <AdminAccess v-else-if="adminArea==='access' && isOwner" />
             <BillingNotices v-else-if="adminArea==='notifications'" admin page />
             <p v-else class="ui-card">This management area is unavailable.</p>

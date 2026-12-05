@@ -25,7 +25,7 @@ export async function createPortal(env, stripe, userUuid, origin) {
     const customer = await portalCustomer(env, userUuid);
     if (!customer) return apiError('billing_customer_not_found', 404);
 
-    const returnUrl = new URL('/#orders', origin).href;
+    const returnUrl = new URL('/user?view=transactions', origin).href;
     const item = await stripe.createPortalSession(customer, configuration, returnUrl);
     const hosted = new URL(item.url);
     if (item.object !== 'billing_portal.session' || item.customer !== customer || item.configuration !== configuration

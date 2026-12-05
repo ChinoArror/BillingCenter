@@ -43,7 +43,7 @@ export function stripeClient(env) {
         'metadata[aryuki_service]': 'billing', 'metadata[aryuki_order_id]': order.order_id,
         'payment_intent_data[metadata][aryuki_service]': 'billing', 'payment_intent_data[metadata][aryuki_order_id]': order.order_id,
         'adaptive_pricing[enabled]': 'false',
-        success_url: publicOrigin + '/#transactions', cancel_url: publicOrigin + '/#billing',
+        success_url: publicOrigin + '/user?view=transactions', cancel_url: publicOrigin + '/store?checkout=canceled',
       }, 'aryuki-checkout-v1-' + order.order_id);
     },
     async getSession(id) {
@@ -55,6 +55,37 @@ export function stripeClient(env) {
       if (!/^re_[A-Za-z0-9_]{1,125}$/.test(id ?? '')) throw new Error('Invalid refund ID');
       await confirmAccount();
       return send('refunds/' + id);
+    },
+    async createRefund(intent,amount,operation) {
+      if (!/^pi_[A-Za-z0-9_]{1,125}$/.test(intent ?? '')) throw new Error('Invalid PaymentIntent');
+      await confirmAccount();
+      return send('refunds',{payment_intent:intent,amount:String(amount),'metadata[aryuki_refund_operation]':operation},
+        'aryuki-refund-v1-'+operation);
+    },
+    async findRefund(intent,operation) {
+      if (!/^pi_[A-Za-z0-9_]{1,125}$/.test(intent ?? '')) throw new Error('Invalid PaymentIntent');
+      await confirmAccount();
+      let cursor;
+      let match;
+      for (let page=0; page<5; page++) {
+        const query=new URLSearchParams({payment_intent:intent,limit:'100',...(cursor?{starting_after:cursor}:{})});
+        const result=await send('refunds?'+query);
+        if (!Array.isArray(result.data)) throw new Error('Unexpected refund list');
+        for (const refund of result.data) {
+          if (refund.metadata?.aryuki_refund_operation!==operation) continue;
+          if (match) throw new Error('Multiple matching refunds');
+          match=refund;
+        }
+        if (!result.has_more) return match;
+        cursor=result.data.at(-1)?.id;
+        if (!/^re_[A-Za-z0-9_]{1,125}$/.test(cursor??'')) throw new Error('Unexpected refund cursor');
+      }
+      throw new Error('Refund list incomplete');
+    },
+    async getDispute(id) {
+      if (!/^du_[A-Za-z0-9_]{1,125}$/.test(id ?? '')) throw new Error('Invalid dispute ID');
+      await confirmAccount();
+      return send('disputes/' + id);
     },
     async getCharge(id) {
       if (!/^ch_[A-Za-z0-9_]{1,125}$/.test(id ?? '')) throw new Error('Invalid charge ID');
