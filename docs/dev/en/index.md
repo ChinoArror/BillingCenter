@@ -1,7 +1,7 @@
-The official store has provided product catalog, user login, usage metrics, benefits, order management, and in-store notification access points. The Billing BFF communicates with AuthCenter via Service Binding. The availability of Checkout, Portal, and AI is determined by environment configuration and product status.
+Billing provides a public catalog and signed-in views for usage, entitlements, orders, and notifications. The Billing backend uses a Service Binding to reach AuthCenter. Checkout and Portal depend on environment configuration and eligibility. The AI Gateway requires separate enablement.
 
-SubApp billing and upgrade entry points use `https://billing.aryuki.com/user`; public product introductions and mall interfaces use `/` and `/store` respectively. The API Guide lists available workbench targets, notification, and profile interfaces.
+Use `https://billing.aryuki.com/user` for account, billing, or upgrade links from a SubApp. The public home and Store are at `/` and `/store`. See the API guide for supported workspace views, profile endpoints, and notifications.
 
-- [Install the Published SDK and Run Examples](/dev/docs/installation.html)
-- [Interfaces, Authentication, and Communication Methods](/dev/docs/api.html)
-- [User-Visible Usage and Billing Rules](/user/docs)
+- [Install the published SDKs and run examples](/dev/docs/installation.html)
+- [API, authentication, and transports](/dev/docs/api.html)
+- [Usage and billing for users](/user/docs)

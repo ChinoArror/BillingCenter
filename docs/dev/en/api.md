@@ -55,3 +55,25 @@ Administrators with `storage:admin` permissions may input App ID via `/admin/sto
 New Apps register with AuthCenter V2. Existing Apps retain legacy authorization and counters until an administrator completes a confirmed conversion. Use Auth SDK for exact Callback/PKCE authorization with server-side renewal. Billing is authoritative for V2 entitlement and resource decisions. Use the registered meter and service scope for writes.
 
 AuthCenter sends private Service Binding commands to Billing. Billing records the operation and revision before acknowledging it. If a storage policy is missing or disabled, create or enable the policy in Billing administration, then retry the same registry command. During initial setup the pending record is inactive. A Lifetime model can initialize a draft awaiting administrator configuration. Checkout requires an independently published product and price. A legacy ACL provides no proof of purchase.
+
+## Generic meters and Reset Cards
+
+An App whose AuthCenter registry declares a business meter (`agent`, `compute`, `items` or `custom`) receives the `meter:report` scope. Billing administrators define each meter (`app_id` + `meter_code`, consumable or capacity, included quantity per user, reservation lifetime) in AdminDash under Meters; every change creates a new version.
+
+Call these with the user's access token for the App and the App service credential (`x-aryuki-service-authorization`):
+
+| Method | Path | Body or query |
+| --- | --- | --- |
+| `GET` | `/v1/meters/balance` | `app_id`, `meter_code` |
+| `POST` | `/v1/meters/reserve` | `app_id`, `meter_code`, `operation_id`, `quantity`, optional `business_object` |
+| `POST` | `/v1/meters/commit` | `app_id`, `meter_code`, `operation_id`, `actual_quantity` (at most the reserved quantity) |
+| `POST` | `/v1/meters/release` | `app_id`, `meter_code`, `operation_id`, optional `reason` |
+| `POST` | `/v1/resets/redeem` | `app_id`, `card_id`, `operation_id` |
+
+Every write sends `Idempotency-Key` equal to `operation_id`. Repeating the same command returns the original result with `duplicate: true`; reusing an ID with different data returns `409`. A reservation that is not committed expires after its lifetime and returns its quantity. `meter_exhausted` (`429`) includes the available quantity. Users list their cards with `GET /v1/me/reset-cards` (Billing session or Billing bearer token). Reset Cards change plan windows only, never Extra AI Credits; `reset_not_needed` (`409`) means there is no usage to reset and the card stays available.
+
+The billing SDK (0.1.0-alpha.3) wraps these calls as `meterBalance`, `reserveMeter`, `commitMeter`, `releaseMeter`, `resetCards` and `redeemReset`.
+
+## Registration Gifts
+
+Signup gifts replace AuthCenter register codes. Administrators with `grants:write` create versioned campaigns (lifetime Apps only, never the Billing system App) and issue one-time codes in AdminDash under Registration gifts. Codes are shown once and stored only as hashes. A code is reserved while the account is created in AuthCenter and applied after AuthCenter reports the completed signup; each code works once, and a campaign's capacity limits the total. Redemption requires `SIGNUP_GIFTS_ENABLED=true` on both Workers.

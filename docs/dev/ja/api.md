@@ -55,3 +55,25 @@ SubAppはアプリサービス認証情報とユーザートークンを同じau
 新規アプリはAuthCenterのV2に登録されます。既存アプリは、管理者が確認した変換を完了するまで、旧式の認証およびカウンターを保持します。Auth SDKを使用して、サーバー側での更新を伴う正確なCallback/PKCE認証を実行してください。請求はV2権限およびリソース決定の最終決定者です。書き込みには登録されたメーターとサービススコープを使用してください。
 
 AuthCenterは、請求にプライベートなサービス結合コマンドを送信します。請求は操作およびリビジョンを記録し、承認する前に確認します。ストレージポリシーが欠落または無効である場合は、請求管理画面でポリシーを作成または有効化し、同じレジストリコマンドを再試行してください。初期設定では、保留中の記録は無効です。ライフタイムモデルは、管理者の設定を待つドラフトを初期化できます。チェックアウトには独立して公開された製品と価格が必要です。旧式ACLは購入証明を提供しません。
+
+## 汎用メーターとリセットカード
+
+AuthCenter のレジストリでビジネスメーター（`agent`、`compute`、`items`、`custom`）を宣言した App には `meter:report` スコープが付与されます。Billing の管理者は AdminDash の Meters で各メーター（`app_id` + `meter_code`、消費型または占有型、ユーザーごとの付与量、予約の有効期間）を定義します。変更のたびに新しいバージョンが作成されます。
+
+以下は、App 向けのユーザーアクセストークンと App のサービス認証情報（`x-aryuki-service-authorization`）を付けて呼び出します。
+
+| メソッド | パス | 本文またはクエリ |
+| --- | --- | --- |
+| `GET` | `/v1/meters/balance` | `app_id`、`meter_code` |
+| `POST` | `/v1/meters/reserve` | `app_id`、`meter_code`、`operation_id`、`quantity`、任意で `business_object` |
+| `POST` | `/v1/meters/commit` | `app_id`、`meter_code`、`operation_id`、`actual_quantity`（予約量以下） |
+| `POST` | `/v1/meters/release` | `app_id`、`meter_code`、`operation_id`、任意で `reason` |
+| `POST` | `/v1/resets/redeem` | `app_id`、`card_id`、`operation_id` |
+
+書き込みでは必ず `operation_id` と同じ値を `Idempotency-Key` に指定します。同じコマンドを再送すると元の結果が `duplicate: true` 付きで返り、同じ ID を異なる内容で使うと `409` になります。確定されなかった予約は有効期間の経過後に失効し、数量が戻ります。`meter_exhausted`（`429`）には利用可能な数量が含まれます。ユーザーは `GET /v1/me/reset-cards`（Billing セッションまたは Billing のベアラートークン）でカードを一覧できます。リセットカードはプランの利用枠だけを変更し、追加 AI クレジットは変更しません。`reset_not_needed`（`409`）はリセットする利用分がないことを示し、カードは残ります。
+
+billing SDK（0.1.0-alpha.3）では `meterBalance`、`reserveMeter`、`commitMeter`、`releaseMeter`、`resetCards`、`redeemReset` として提供されます。
+
+## 登録ギフト
+
+登録ギフトは AuthCenter の登録コードに代わるものです。`grants:write` を持つ管理者は、AdminDash の Registration gifts でバージョン管理されたキャンペーン（買い切り App のみ。Billing システム App は対象外）を作成し、1 回限りのコードを発行します。コードは発行時に一度だけ表示され、ハッシュのみが保存されます。コードは AuthCenter でのアカウント作成中に予約され、AuthCenter がサインアップ完了を通知した後に適用されます。各コードは 1 回だけ使用でき、キャンペーンの上限数を超えて付与されることはありません。利用には両方の Worker で `SIGNUP_GIFTS_ENABLED=true` が必要です。

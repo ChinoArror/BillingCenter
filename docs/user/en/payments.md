@@ -8,9 +8,9 @@ In case of duplicate charges, incorrect charges, inability to deliver entitlemen
 
 Order status may display "refund in progress," "partial refund," or "full refund." Cumulative successful refunds cannot exceed the actual amount paid for the order. Partial refunds retain the App access rights associated with this order. After successful full refund, the buyout entitlements issued for this order are revoked. Independent orders, existing valid buyouts, gifted entitlements, and historical usage records are processed according to their own rules. This policy preserves users’ legally entitled rights.
 
-Subscription renewal, subscription refunds, and non-payment are handled independently by Billing Support.
+Subscription renewal, subscription refunds, and payment disputes are handled independently by Billing Support.
 
-## Gifted access and regional access
+## Gifts
 
 Registration gifts apply only when an eligible account is first created with a registration code. Operator-issued gifts go to the recipient’s account when that feature is enabled.
 ## View products and billing
