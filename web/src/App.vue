@@ -73,6 +73,13 @@ import AdminDisputes from './components/AdminDisputes.vue';
 import BillingLanding from './components/BillingLanding.vue';
 import AccountMenu from './components/AccountMenu.vue';
 import BillingNotices from './components/BillingNotices.vue';
+import AdminUsers from './components/AdminUsers.vue';
+import AdminGifts from './components/AdminGifts.vue';
+import AdminOperations from './components/AdminOperations.vue';
+import AdminMeters from './components/AdminMeters.vue';
+import AdminModels from './components/AdminModels.vue';
+import AdminPricing from './components/AdminPricing.vue';
+import UserResetCards from './components/UserResetCards.vue';
 
 const VALID_SECTIONS: NavSection[] = ['billing', 'orders', 'usage', 'entitlements', 'notifications'];
 
@@ -159,6 +166,7 @@ const userWorkspace=/^\/user\/([A-Za-z0-9_-]+)(?:\/([a-z-]+))?$/.exec(pathname);
 const adminWorkspace=/^\/dash(?:\/([a-z-]+))?$/.exec(pathname);
 const userViews: Record<string,NavSection> = {
   usage:'usage',transactions:'orders',apps:'entitlements',storage:'usage',notifications:'notifications',settings:'notifications',
+  subscriptions:'entitlements','reset-cards':'usage',
 };
 const userArea=userWorkspace?.[2];
 const adminArea=adminWorkspace?.[1];
@@ -202,9 +210,17 @@ const workspaceDenied = computed(() => sessionState.value.kind === 'ready' && (a
   ? sessionState.value.data.principal_kind!=='admin'
   : Boolean(userWorkspace && (userWorkspace[1]!==sessionState.value.data.user_uuid || userWorkspace[1]==='admin'))));
 const userNavigation = [
-  ['', 'Overview'],['usage','Usage'],['subscriptions','Subscriptions'],['transactions','Transactions'],['apps','My Apps'],
+  ['', 'Overview'],['usage','Usage'],['transactions','Transactions'],['apps','My Apps'],
   ['storage','Storage'],['reset-cards','Reset Cards'],['notifications','Notifications'],['settings','Settings'],
 ];
+const adminScopes = computed(() => sessionIdentity.value?.admin_scopes ?? []);
+const hasScope = (scope: string) => adminScopes.value.includes(scope) || adminScopes.value.includes('owner');
+const adminTitles: Record<string,string> = {
+  users:'Users', 'reset-cards':'Users and reset cards', gifts:'Gifts', orders:'Orders', apps:'Applications', products:'Product presentation',
+  prices:'Prices and product lifecycle', refunds:'Refunds', disputes:'Disputes', meters:'Resource meters', models:'Models and rate limits',
+  'rate-limits':'Models and rate limits', storage:'Storage', audit:'Audit log', reconciliation:'Reconciliation', health:'System health',
+  access:'Administrator access', notifications:'Notifications',
+};
 const showPortal = computed(() => sessionState.value.kind === 'ready' && sessionState.value.data.portal_available);
 const openingPortal = ref(false);
 const portalError = ref(false);
@@ -546,11 +562,21 @@ onUnmounted(() => {
         <p class="nav-section-label">Workspace</p>
         <nav v-if="adminWorkspace" class="nav-list" aria-label="Billing administration">
           <a class="ui-nav-pill" href="/dash" :aria-current="!adminArea?'page':undefined">Overview</a>
+          <a v-if="hasScope('operations:read')" class="ui-nav-pill" href="/dash/users" :aria-current="adminArea==='users' || adminArea==='reset-cards'?'page':undefined">Users</a>
+          <a v-if="hasScope('operations:read')" class="ui-nav-pill" href="/dash/gifts" :aria-current="adminArea==='gifts'?'page':undefined">Gifts</a>
+          <a v-if="hasScope('operations:read')" class="ui-nav-pill" href="/dash/orders" :aria-current="adminArea==='orders'?'page':undefined">Orders</a>
+          <a v-if="hasScope('operations:read')" class="ui-nav-pill" href="/dash/apps" :aria-current="adminArea==='apps'?'page':undefined">Applications</a>
+          <a v-if="isCatalogAdmin" class="ui-nav-pill" href="/dash/prices" :aria-current="adminArea==='prices'?'page':undefined">Prices</a>
           <a v-if="isCatalogAdmin" class="ui-nav-pill" href="/dash/products" :aria-current="adminArea==='products'?'page':undefined">Products</a>
+          <a v-if="hasScope('grants:write')" class="ui-nav-pill" href="/dash/meters" :aria-current="adminArea==='meters'?'page':undefined">Meters</a>
+          <a v-if="hasScope('operations:read')" class="ui-nav-pill" href="/dash/models" :aria-current="adminArea==='models' || adminArea==='rate-limits'?'page':undefined">Models</a>
           <a v-if="isStorageAdmin" class="ui-nav-pill" href="/dash/storage" :aria-current="adminArea==='storage'?'page':undefined">Storage</a>
           <a v-if="canReviewRefunds" class="ui-nav-pill" href="/dash/refunds" :aria-current="adminArea==='refunds'?'page':undefined">Refunds</a>
           <a v-if="canReviewRefunds" class="ui-nav-pill" href="/dash/disputes" :aria-current="adminArea==='disputes'?'page':undefined">Disputes</a>
           <a v-if="isOwner" class="ui-nav-pill" href="/dash/access" :aria-current="adminArea==='access'?'page':undefined">Administrator access</a>
+          <a v-if="hasScope('operations:read')" class="ui-nav-pill" href="/dash/reconciliation" :aria-current="adminArea==='reconciliation'?'page':undefined">Reconciliation</a>
+          <a v-if="hasScope('operations:read')" class="ui-nav-pill" href="/dash/audit" :aria-current="adminArea==='audit'?'page':undefined">Audit log</a>
+          <a v-if="hasScope('operations:read')" class="ui-nav-pill" href="/dash/health" :aria-current="adminArea==='health'?'page':undefined">System health</a>
           <a class="ui-nav-pill" href="/dash/notifications" :aria-current="adminArea==='notifications'?'page':undefined">Notifications</a>
           <a class="ui-nav-pill" href="/store">Public store</a>
         </nav>
@@ -633,7 +659,7 @@ onUnmounted(() => {
       <main id="main-content" tabindex="-1" class="billing-container">
         <header class="ui-page-header">
           <div class="header-copy">
-            <h1 v-if="page.kind !== 'product'" class="page-title">{{ adminWorkspace ? (adminArea==='refunds' ? 'Refunds' : 'Billing administration') : userWorkspace ? (userNavigation.find(item=>item[0]===(userArea || ''))?.[1] || 'Your Billing') : page.kind === 'admin_catalog' ? 'Catalog administration' : page.kind === 'admin_storage' ? 'Storage integration check' : currentMeta.title }}</h1>
+            <h1 v-if="page.kind !== 'product'" class="page-title">{{ adminWorkspace ? (adminArea ? adminTitles[adminArea] ?? 'Billing administration' : 'Billing administration') : userWorkspace ? (userNavigation.find(item=>item[0]===(userArea || ''))?.[1] || 'Your Billing') : page.kind === 'admin_catalog' ? 'Catalog administration' : page.kind === 'admin_storage' ? 'Storage integration check' : currentMeta.title }}</h1>
             <p v-if="page.kind === 'section' && !adminWorkspace" class="page-description">{{ currentMeta.description }}</p>
           </div>
 
@@ -729,7 +755,13 @@ onUnmounted(() => {
           </p>
           <template v-else-if="adminWorkspace">
             <AdminWorkspace v-if="!adminArea"/>
-            <AdminCatalogView v-else-if="adminArea==='products' || adminArea==='prices'" :login-url="loginUrl"/>
+            <AdminUsers v-else-if="adminArea==='users' || adminArea==='reset-cards'" :can-write="hasScope('grants:write')"/>
+            <AdminGifts v-else-if="adminArea==='gifts'" :can-write="hasScope('grants:write')"/>
+            <AdminOperations v-else-if="adminArea==='orders' || adminArea==='apps' || adminArea==='audit' || adminArea==='reconciliation' || adminArea==='health'" :key="adminArea" :view="adminArea"/>
+            <AdminMeters v-else-if="adminArea==='meters'"/>
+            <AdminModels v-else-if="adminArea==='models' || adminArea==='rate-limits'" :is-owner="isOwner"/>
+            <AdminPricing v-else-if="adminArea==='prices'" :is-owner="isOwner"/>
+            <AdminCatalogView v-else-if="adminArea==='products'" :login-url="loginUrl"/>
             <AdminStorageCheck v-else-if="adminArea==='storage'" :login-url="loginUrl"/>
             <AdminRefunds v-else-if="adminArea==='refunds'" :login-url="loginUrl"/>
             <AdminDisputes v-else-if="adminArea==='disputes'" />
@@ -737,6 +769,7 @@ onUnmounted(() => {
             <BillingNotices v-else-if="adminArea==='notifications'" admin page />
             <p v-else class="ui-card">This management area is unavailable.</p>
           </template>
+          <UserResetCards v-else-if="userArea==='reset-cards'"/>
           <p v-else-if="userArea && !userViews[userArea]" class="ui-card">This section is unavailable.</p>
           <ProductDetailView v-else-if="page.kind === 'product'" :product-id="productId" :state="detailState"
             :session-state="sessionState" :retrying="detailState.kind === 'loading'" :login-url="loginUrl"

@@ -19,6 +19,9 @@ import { privateStorage, storageBindingHost } from './private-storage.mjs';
 import { storageControl, storageControlHost, storageOperationsAdmin, storagePolicyAdmin } from './storage-control.mjs';
 import { registryBindingHost, storageRegistry } from './storage-registry.mjs';
 import { adminOverview, manageBillingAccess } from './admin.mjs';
+import { meterRoute, operationsAdmin, personalOperations, resetRoute } from './operations.mjs';
+import { retryPendingGifts } from './gifts.mjs';
+import { productLifecycleAdmin, resumeProvisioning, runRetirementJobs } from './product-lifecycle.mjs';
 export { ProviderRate } from './ai/provider-rate.mjs';
 export { UserQuota } from './quota/user-quota.mjs';
 const publicDocs = /^(\/(?:dev|user)\/docs)(?:\/(en|ja|zh))?(?:\/([a-z-]+\.html|search\.json))?$/;
@@ -40,6 +43,15 @@ export default {
     if (url.pathname==='/v1/admin/disputes') return listDisputes(request,env,ingress);
     if (url.pathname.startsWith('/v1/admin/storage/') || url.pathname === '/v1/storage/reconcile') {
       const response = await storageOperationsAdmin(url.pathname,request,env,ingress);
+      if (response) return response;
+    }
+    if (url.pathname.startsWith('/v1/meters/')) {
+      const response = await meterRoute(url.pathname,request,env);
+      if (response) return response;
+    }
+    if (url.pathname === '/v1/resets/redeem') return await resetRoute(url.pathname,request,env);
+    if (url.pathname.startsWith('/v1/admin/')) {
+      const response = await operationsAdmin(url.pathname,request,env,ingress);
       if (response) return response;
     }
     if (url.pathname.startsWith('/v1/storage/')) {
@@ -64,12 +76,16 @@ export default {
     if (catalogDetail && request.method === 'GET') return readCatalog(env, catalogDetail[1]);
     if (url.pathname.startsWith('/catalog-media/')) return readCatalogMedia(url.pathname, request, env);
     if (url.pathname.startsWith('/v1/admin/catalog/')) {
+      const lifecycle = await productLifecycleAdmin(url.pathname, request, env, ingress);
+      if (lifecycle) return lifecycle;
       const admin = await catalogAdmin(url.pathname, request, env, ingress);
       if (admin) return admin;
     }
     if (url.pathname.startsWith('/auth/')) return accountRoute(url.pathname, request, env, ingress);
     if (url.pathname==='/user' || url.pathname==='/user/') return accountRoute('/user',request,env,ingress);
     if (url.pathname.startsWith('/v1/me/')) {
+      const personal = await personalOperations(url.pathname, request, env, ingress);
+      if (personal) return personal;
       const account = await accountData(url.pathname, request, env, ingress);
       if (account) return account;
     }
@@ -140,6 +156,9 @@ export default {
         env.DB.prepare('DELETE FROM billing_web_sessions WHERE expires_at <= ?').bind(now),
       ]);
       await scanQuotaOutboxes(env);
+      await retryPendingGifts(env);
+      await runRetirementJobs(env);
+      await resumeProvisioning(env);
     }
   },
 };

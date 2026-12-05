@@ -114,6 +114,51 @@ export function stripeClient(env) {
       await confirmAccount();
       return send('charges/' + id);
     },
+    async createProduct(productId, generation, name) {
+      await confirmAccount();
+      return send('products', { name, 'metadata[aryuki_service]': 'billing', 'metadata[aryuki_product_id]': productId,
+        'metadata[aryuki_generation]': String(generation) }, `aryuki-product-v1-${productId}-${generation}`);
+    },
+    async findProduct(productId, generation) {
+      await confirmAccount();
+      const query = new URLSearchParams({ query: `metadata['aryuki_product_id']:'${productId}' AND metadata['aryuki_generation']:'${generation}'`, limit: '10' });
+      const result = await send('products/search?' + query);
+      if (!Array.isArray(result.data)) throw new Error('Unexpected product search');
+      const matches = result.data.filter(item => item.metadata?.aryuki_service === 'billing');
+      if (matches.length > 1) throw new Error('Multiple matching products');
+      return matches[0] ?? null;
+    },
+    async createPrice(stripeProduct, productId, generation, priceVersion, currency, amount, taxBehavior) {
+      if (!/^prod_[A-Za-z0-9_]{1,125}$/.test(stripeProduct ?? '')) throw new Error('Invalid Stripe product');
+      await confirmAccount();
+      return send('prices', { product: stripeProduct, currency, unit_amount: String(amount),
+        ...(taxBehavior !== 'unspecified' ? { tax_behavior: taxBehavior } : {}),
+        'metadata[aryuki_service]': 'billing', 'metadata[aryuki_product_id]': productId,
+        'metadata[aryuki_generation]': String(generation), 'metadata[aryuki_price_version]': String(priceVersion) },
+        `aryuki-price-v1-${productId}-${generation}-${priceVersion}`);
+    },
+    async listProductPrices(stripeProduct) {
+      if (!/^prod_[A-Za-z0-9_]{1,125}$/.test(stripeProduct ?? '')) throw new Error('Invalid Stripe product');
+      await confirmAccount();
+      const result = await send('prices?' + new URLSearchParams({ product: stripeProduct, limit: '100' }));
+      if (!Array.isArray(result.data) || result.has_more) throw new Error('Unexpected price list');
+      return result.data;
+    },
+    async archivePrice(id) {
+      if (!/^price_[A-Za-z0-9_]{1,125}$/.test(id ?? '')) throw new Error('Invalid Stripe price');
+      await confirmAccount();
+      return send('prices/' + id, { active: 'false' });
+    },
+    async archiveProduct(id) {
+      if (!/^prod_[A-Za-z0-9_]{1,125}$/.test(id ?? '')) throw new Error('Invalid Stripe product');
+      await confirmAccount();
+      return send('products/' + id, { active: 'false' });
+    },
+    async reactivateProduct(id) {
+      if (!/^prod_[A-Za-z0-9_]{1,125}$/.test(id ?? '')) throw new Error('Invalid Stripe product');
+      await confirmAccount();
+      return send('products/' + id, { active: 'true' });
+    },
     async expireSession(id) {
       if (!sessionId.test(id ?? '')) throw new Error('Invalid Checkout session ID');
       await confirmAccount();

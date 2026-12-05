@@ -18,6 +18,42 @@ function thresholdMessage(event) {
     important: data.threshold === 0 ? 1 : 0 };
 }
 
+// Projects reset-card and generic meter events into queryable D1 tables. Unknown kinds are ignored here
+// because other projectors (usage history, storage) consume the same sequence.
+export function resetMeterProjectionWrites(db, userUuid, event) {
+  const data = JSON.parse(event.payload);
+  const at = event.occurred_at;
+  switch (event.kind) {
+    case 'reset_card_issued':
+      return [db.prepare(`INSERT INTO reset_card_projection (card_id,user_uuid,kind,state,source,expires_at,issued_at,updated_at)
+        VALUES (?,?,?,'available',?,?,?,?) ON CONFLICT(card_id) DO NOTHING`)
+        .bind(data.card_id, userUuid, data.kind, data.source, data.expires_at, at, at)];
+    case 'reset_card_revoked':
+      return [db.prepare("UPDATE reset_card_projection SET state='revoked', updated_at=? WHERE card_id=? AND user_uuid=?").bind(at, data.card_id, userUuid)];
+    case 'reset_applied': {
+      const writes = [];
+      if (data.card_id) writes.push(db.prepare("UPDATE reset_card_projection SET state='redeemed', updated_at=? WHERE card_id=? AND user_uuid=?")
+        .bind(at, data.card_id, userUuid));
+      if (data.origin !== 'admin_noop') {
+        const label = { session: '5-hour', weekly: 'Weekly', full: '5-hour and Weekly', forgiveness: 'Usage forgiveness' }[data.kind] ?? 'Usage';
+        writes.push(db.prepare(`INSERT INTO billing_notifications (notification_id,user_uuid,category,title,body,source_event_id,important,created_at)
+          VALUES (?, ?, 'usage', ?, ?, ?, 0, ?) ON CONFLICT(user_uuid, category, source_event_id) DO NOTHING`)
+          .bind(crypto.randomUUID(), userUuid, label + (data.kind === 'forgiveness' ? ' applied' : ' reset applied'),
+            data.origin === 'card' ? 'A reset card was redeemed on your account.' : 'An administrator reset your usage window.', event.event_id, at));
+      }
+      return writes;
+    }
+    case 'meter_granted':
+    case 'meter_committed':
+    case 'meter_released':
+      return [db.prepare(`INSERT INTO meter_ledger_projection (event_id,user_uuid,app_id,meter_code,operation,quantity,occurred_at)
+        VALUES (?,?,?,?,?,?,?) ON CONFLICT(event_id) DO NOTHING`)
+        .bind(event.event_id, userUuid, data.app, data.meter, event.kind.slice(6), data.quantity, at)];
+    default:
+      return [];
+  }
+}
+
 export async function projectQuota(env, userUuid) {
   const response = await userQuotaCall(env, userUuid, 'outbox');
   if (!response.ok) throw new Error('Quota outbox unavailable');
@@ -40,6 +76,7 @@ export async function projectQuota(env, userUuid) {
       VALUES (?, ?, ?, ?, ?, ?) ON CONFLICT(user_uuid, sequence) DO NOTHING`)
       .bind(userUuid, event.seq, event.event_id, event.kind, event.payload, event.occurred_at));
     const notice = thresholdMessage(event);
+    writes.push(...resetMeterProjectionWrites(env.DB, userUuid, event));
     const storage = storageProjectionWrite(env.DB,userUuid,event);
     if (storage) writes.push(storage);
     if (notice) writes.push(env.DB.prepare(`INSERT INTO billing_notifications

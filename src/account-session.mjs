@@ -135,7 +135,7 @@ export async function billingAdminScopes(env, uuid) {
   const scopes=results.map(row=>row.scope);
   if (uuid==='admin') {
     const owner=await env.DB.prepare("SELECT 1 AS enabled FROM billing_platform_owner WHERE user_uuid='admin' AND revoked_at IS NULL").bind().first();
-    if (owner) return [...new Set([...scopes,'owner','catalog:write','payments:refund','storage:admin'])];
+    if (owner) return [...new Set([...scopes,'owner','catalog:write','payments:refund','storage:admin','grants:write','operations:read'])];
   }
   return scopes;
 }

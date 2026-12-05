@@ -1,7 +1,8 @@
+import { availableResetCards, resetMeterOperation, resetMeterOperations, resetMeterTables } from './resets-meters.mjs';
 import { executeMeter, extendStorageTables, meteringOperations, storageOperation, storageOperations, storageTables, storageUsage } from './storage.mjs';
 
 const ttl = { session: 18_000, weekly: 604_800 };
-const operations = new Set(['snapshot', 'plan', 'credits', 'opt-in', 'admit', 'settle', 'outbox', 'ack', ...storageOperations, ...meteringOperations]);
+const operations = new Set(['snapshot', 'plan', 'credits', 'opt-in', 'admit', 'settle', 'outbox', 'ack', ...storageOperations, ...meteringOperations, ...resetMeterOperations]);
 const validId = /^[A-Za-z0-9_.:-]{1,160}$/;
 const units = value => Number.isSafeInteger(value) && value >= 0 && value <= 1_000_000_000_000;
 const result = (body, status = 200) => Response.json(body, { status, headers: { 'cache-control': 'no-store' } });
@@ -27,6 +28,7 @@ export class UserQuota {
       'CREATE TABLE IF NOT EXISTS quota_event_ids (event_id TEXT PRIMARY KEY)',
       'INSERT OR IGNORE INTO plan (singleton,version,session,weekly) VALUES (1,0,0,0)',
       ...storageTables,
+      ...resetMeterTables,
     ];
     this.storage.transactionSync(() => {
       for (const statement of ddl) this.run(statement);
@@ -68,6 +70,7 @@ export class UserQuota {
     return result({ session: windowView('session'), weekly: windowView('weekly'),
       extra_credits: { available: available <= BigInt(Number.MAX_SAFE_INTEGER) ? Number(available) : String(available) },
       allow_extra_usage: Boolean(plan.allow_extra),
+      reset_cards: { available: availableResetCards(this, now) },
       ...(Number.isSafeInteger(storageLimit) && storageLimit >= 0 ? {storage:storageUsage(this,storageLimit,now)} : {}) });
   }
 
@@ -195,6 +198,7 @@ export class UserQuota {
             this.run('UPDATE plan SET allow_extra=? WHERE singleton=1', Number(body.enabled));
             return result({ allow_extra_usage: body.enabled });
           default:
+            if (resetMeterOperations.includes(operation)) return resetMeterOperation(this, operation, body, now);
             return operation.startsWith('storage-meter-') ? executeMeter(this,operation.slice(14),body,now)
               : storageOperation(this,operation,body,now);
         }

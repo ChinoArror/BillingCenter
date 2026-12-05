@@ -20,7 +20,7 @@ export async function manageBillingAccess(request,env,ingress) {
     if (!Number.isSafeInteger(administrator.authenticatedAt) || age<0 || age>300) return apiError('recent_login_required',403);
     const body=await readJsonBody(request,2048);
     if (!body || typeof body.user_uuid!=='string' || !/^[A-Za-z0-9_-]{1,100}$/.test(body.user_uuid)
-        || body.user_uuid==='admin' || !['catalog:write','payments:refund','storage:admin'].includes(body.scope)
+        || body.user_uuid==='admin' || !['catalog:write','payments:refund','storage:admin','grants:write','operations:read'].includes(body.scope)
         || typeof body.enabled!=='boolean' || typeof body.reason!=='string' || body.reason.trim().length<3 || body.reason.length>220) {
       return apiError('invalid_access_grant',400);
     }
