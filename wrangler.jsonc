@@ -13,6 +13,11 @@
   "vars": {
     "RELEASE_MODE": "local"
   },
+  "durable_objects": { "bindings": [
+    { "name": "USER_QUOTA", "class_name": "UserQuota" },
+    { "name": "PROVIDER_RATE", "class_name": "ProviderRate" }
+  ] },
+  "migrations": [{ "tag": "quota-v1", "new_sqlite_classes": ["UserQuota", "ProviderRate"] }],
   "d1_databases": [
     {
       "binding": "DB",
@@ -34,12 +39,22 @@
       "vars": {
         "ENVIRONMENT": "production",
         "RELEASE_MODE": "bootstrap",
+        "STRIPE_CHECKOUT_ENABLED": "false",
+        "AI_GATEWAY_ENABLED": "false",
         "STRIPE_WEBHOOK_MODE": "live",
+        "AUTH_BROWSER_ORIGIN": "https://accounts.aryuki.com",
+        "AUTH_SERVER_ORIGIN": "https://accounts.aryuki.com",
+        "AUTH_CHINA_ORIGIN": "https://accounts.aryuki.cn",
         "EMAIL_FROM": "noreply@billing.aryuki.com",
         "PUBLIC_HOST": "billing.aryuki.com",
         "CHINA_HOST": "billing.aryuki.cn",
         "ESA_ORIGIN_HOST": "billing-origin.aryuki.com"
       },
+      "triggers": { "crons": ["*/5 * * * *"] },
+      "durable_objects": { "bindings": [
+        { "name": "USER_QUOTA", "class_name": "UserQuota" },
+        { "name": "PROVIDER_RATE", "class_name": "ProviderRate" }
+      ] },
       "routes": [
         {
           "pattern": "billing.aryuki.com",

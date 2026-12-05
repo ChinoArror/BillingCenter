@@ -1,6 +1,14 @@
 import { receiveStripeWebhook } from './stripe/webhook.mjs';
 import { rejectIngress, resolveIngress } from './ingress.mjs';
 import { readCatalog } from './catalog.mjs';
+import { accountRoute } from './account-session.mjs';
+import { accountData } from './account-data.mjs';
+import { commerceRoute } from './stripe/checkout.mjs';
+import { drainStripeInbox } from './stripe/reconcile.mjs';
+import { aiRoute } from './ai/gateway.mjs';
+import { scanQuotaOutboxes } from './quota/project.mjs';
+export { ProviderRate } from './ai/provider-rate.mjs';
+export { UserQuota } from './quota/user-quota.mjs';
 const publicAsset = /^\/(?:dev|user)\/docs(?:\/(?:index\.html|[a-z-]+\.html))?$/;
 const appAsset = /^\/app\/(?:assets\/[\w.-]+\.(?:js|css)|theme-init\.js|favicon\.svg)$/;
 
@@ -19,6 +27,15 @@ export default {
     if (url.pathname === '/v1/catalog' && request.method === 'GET') {
       return readCatalog(env);
     }
+    if (url.pathname.startsWith('/auth/')) return accountRoute(url.pathname, request, env, ingress);
+    if (url.pathname.startsWith('/v1/me/')) {
+      const account = await accountData(url.pathname, request, env, ingress);
+      if (account) return account;
+    }
+    const commerce = await commerceRoute(url.pathname, request, env, ingress);
+    if (commerce) return commerce;
+    const ai = await aiRoute(url.pathname, request, env, ingress);
+    if (ai) return ai;
     const readOnly = request.method === 'GET' || request.method === 'HEAD';
     const path = url.pathname.replace(/\/$/, '');
     const appPage = path === '' || path === '/app' || path === '/app/index.html';
@@ -38,7 +55,18 @@ export default {
     return new Response(request.method === 'HEAD' ? null : response.body, {
       status: response.status, statusText: response.statusText, headers
     });
-  }
+  },
+  async scheduled(_event, env) {
+    await drainStripeInbox(env);
+    if (env.RELEASE_MODE !== 'bootstrap') {
+      const now = Math.floor(Date.now() / 1000);
+      await env.DB.batch([
+        env.DB.prepare('DELETE FROM billing_login_intents WHERE expires_at <= ?').bind(now),
+        env.DB.prepare('DELETE FROM billing_web_sessions WHERE expires_at <= ?').bind(now),
+      ]);
+      await scanQuotaOutboxes(env);
+    }
+  },
 };
 async function health(env) {
   const headers = { 'cache-control': 'no-store', 'x-robots-tag': 'noindex' };

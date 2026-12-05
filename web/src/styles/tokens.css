@@ -369,6 +369,18 @@ a {
   gap: 9px;
 }
 
+.sidebar-action-btn {
+  width: 100%;
+  background: transparent;
+  cursor: pointer;
+  text-align: left;
+}
+
+.sidebar-action-btn:disabled {
+  opacity: 0.56;
+  cursor: not-allowed;
+}
+
 /* Main workspace column */
 .billing-main {
   min-width: 0;
@@ -424,11 +436,11 @@ a {
 }
 
 .page-title {
-  margin: 10px 0 0;
-  font-size: clamp(22px, 3vw, 28px);
+  margin: 0;
+  font-size: 24px;
   font-weight: 700;
-  line-height: 1.22;
-  letter-spacing: -0.024em;
+  line-height: 1.24;
+  letter-spacing: -0.022em;
   text-wrap: balance;
 }
 
@@ -512,6 +524,13 @@ a {
   justify-content: space-between;
   gap: 10px;
   margin-bottom: 14px;
+}
+
+.section-head-actions {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
 }
 
 .section-heading {
@@ -655,6 +674,108 @@ a {
   background: var(--danger-soft);
   border-color: color-mix(in srgb, var(--danger) 30%, var(--border));
   color: var(--danger);
+}
+
+.session-pill {
+  min-height: 36px;
+  max-width: 220px;
+  padding: 0 12px;
+}
+
+.session-pill-label {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* Inline status & error notices (flat 1px bordered surface, no thick accent borders) */
+.inline-notice {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 14px 16px;
+  border-radius: var(--radius-md);
+  border: 1px solid var(--border);
+  background: var(--surface);
+  color: var(--text-primary);
+}
+
+.inline-notice--info {
+  background: var(--primary-soft);
+  border-color: var(--primary-border);
+}
+
+.inline-notice--warning {
+  background: var(--warning-soft);
+  border-color: color-mix(in srgb, var(--warning) 30%, var(--border));
+}
+
+.inline-notice--danger {
+  background: var(--danger-soft);
+  border-color: color-mix(in srgb, var(--danger) 30%, var(--border));
+}
+
+.inline-notice-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.inline-notice-copy {
+  min-width: 0;
+  flex: 1 1 260px;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.inline-notice-head {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 14px;
+  font-weight: 700;
+  color: var(--text-primary);
+}
+
+.inline-notice--info .inline-notice-head svg {
+  color: var(--primary);
+  flex: none;
+}
+
+.inline-notice--warning .inline-notice-head svg {
+  color: var(--warning);
+  flex: none;
+}
+
+.inline-notice--danger .inline-notice-head svg {
+  color: var(--danger);
+  flex: none;
+}
+
+.inline-notice-body {
+  margin: 0;
+  font-size: 13px;
+  color: var(--text-secondary);
+  line-height: 1.5;
+  overflow-wrap: anywhere;
+}
+
+.inline-notice-meta {
+  margin: 0;
+  font-size: 12px;
+  color: var(--text-secondary);
+  overflow-wrap: anywhere;
+}
+
+.inline-notice-actions {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  flex: none;
 }
 
 /* Metric & summary grids */
@@ -1141,7 +1262,18 @@ a {
   gap: 14px;
 }
 
+.catalog-footer {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding-top: 12px;
+  border-top: 1px solid var(--divider);
+}
+
 .catalog-price {
+  margin: 0;
   font-size: 22px;
   font-weight: 700;
   letter-spacing: -0.02em;
@@ -1152,6 +1284,77 @@ a {
   font-size: 13px;
   font-weight: 500;
   color: var(--text-secondary);
+}
+
+/* Checkout confirmation dialog internals */
+.checkout-summary {
+  display: flex;
+  flex-direction: column;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-md);
+  background: var(--surface-alt);
+  overflow: hidden;
+}
+
+.checkout-summary-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 11px 14px;
+  border-bottom: 1px solid var(--divider);
+}
+
+.checkout-summary-row:last-child {
+  border-bottom: 0;
+}
+
+.checkout-summary-row--control {
+  flex-wrap: wrap;
+}
+
+.checkout-summary-row--total {
+  background: var(--surface);
+}
+
+.checkout-summary-label {
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--text-secondary);
+}
+
+.checkout-summary-value {
+  font-size: 14px;
+  font-weight: 600;
+  color: var(--text-primary);
+  text-align: right;
+  overflow-wrap: anywhere;
+}
+
+.checkout-summary-total {
+  font-size: 18px;
+  font-weight: 700;
+  letter-spacing: -0.02em;
+  color: var(--text-primary);
+}
+
+.qty-stepper {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.qty-input {
+  width: 68px;
+  text-align: center;
+  padding: 0 8px;
+}
+
+.checkout-footnote {
+  margin: 0;
+  font-size: 12px;
+  color: var(--text-secondary);
+  line-height: 1.5;
 }
 
 /* Unread indicator dot */
@@ -1346,7 +1549,9 @@ dialog.ac-dialog::backdrop {
   .summary-card,
   .resource-card,
   .grouped-list,
-  .table-wrap {
+  .table-wrap,
+  .inline-notice,
+  .checkout-summary {
     border-width: 2px;
   }
 }

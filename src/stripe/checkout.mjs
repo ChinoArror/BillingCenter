@@ -1,0 +1,200 @@
+import { accountPrincipal, apiError, noStore, validWriteOrigin } from '../account-session.mjs';
+import { readJsonBody } from '../json-body.mjs';
+import { stripeClient } from './adapter.mjs';
+
+const validCode = /^[A-Za-z0-9_-]{1,128}$/;
+const validOperation = /^[A-Za-z0-9_-]{12,128}$/;
+const eligible = `p.kind = 'lifetime_access' AND p.state = 'live' AND a.status = 'active' AND a.access_model = 'lifetime'
+  AND r.active = 1 AND r.billing_interval IS NULL AND r.unit_amount > 0 AND p.generation = r.product_generation
+  AND p.stripe_account = r.stripe_account AND p.stripe_mode = r.stripe_mode`;
+const purchasable = `EXISTS (SELECT 1 FROM prices r JOIN products p ON p.product_id = r.product_id
+  JOIN registered_apps a ON a.app_id = p.app_id WHERE r.price_code = orders.price_code AND r.version = orders.price_version
+  AND r.stripe_account = orders.stripe_account AND r.stripe_mode = orders.stripe_mode
+  AND p.product_id = orders.product_id AND p.generation = orders.product_generation AND ${eligible})`;
+const json = value => Response.json(value, { headers: noStore });
+const now = () => Math.floor(Date.now() / 1000);
+
+function orderByOperation(env, userUuid, operation) {
+  return env.DB.prepare('SELECT * FROM orders WHERE stripe_account = ? AND stripe_mode = ? AND user_uuid = ? AND operation_id = ?')
+    .bind(env.STRIPE_ACCOUNT_ID, env.STRIPE_WEBHOOK_MODE, userUuid, operation).first();
+}
+
+function stripeModeMatches(value, mode) {
+  return value?.livemode === (mode === 'live');
+}
+
+async function customer(env, stripe, userUuid) {
+  const db = env.DB;
+  const id = crypto.randomUUID();
+  const created = await db.prepare(`INSERT INTO billing_accounts (id, stripe_account, stripe_mode, user_uuid, state, created_at)
+    VALUES (?, ?, ?, ?, 'dispatching', ?) ON CONFLICT(stripe_account,stripe_mode,user_uuid) DO NOTHING RETURNING id`)
+    .bind(id, env.STRIPE_ACCOUNT_ID, env.STRIPE_WEBHOOK_MODE, userUuid, now()).first();
+  if (!created) {
+    const row = await db.prepare(`SELECT stripe_customer_id FROM billing_accounts
+      WHERE stripe_account = ? AND stripe_mode = ? AND user_uuid = ? AND state = 'confirmed'`)
+      .bind(env.STRIPE_ACCOUNT_ID, env.STRIPE_WEBHOOK_MODE, userUuid).first();
+    return row?.stripe_customer_id ?? null;
+  }
+  try {
+    const item = await stripe.createCustomer(id);
+    if (item.object !== 'customer' || !stripeModeMatches(item, env.STRIPE_WEBHOOK_MODE)
+        || !/^cus_[A-Za-z0-9_]+$/.test(item.id) || item.metadata?.aryuki_customer_id !== id) throw new Error('Invalid customer association');
+    await db.prepare("UPDATE billing_accounts SET state = 'confirmed', stripe_customer_id = ? WHERE id = ? AND state = 'dispatching'").bind(item.id, id).run();
+    return item.id;
+  } catch {
+    await db.prepare("UPDATE billing_accounts SET state = 'unknown' WHERE id = ? AND state = 'dispatching'").bind(id).run();
+    return null;
+  }
+}
+
+function hasAssociation(item, order) {
+  return item?.object === 'checkout.session' && /^cs_[A-Za-z0-9_]{1,125}$/.test(item.id ?? '') && stripeModeMatches(item, order.stripe_mode)
+    && item.mode === 'payment' && item.customer === order.stripe_customer_id && item.client_reference_id === order.order_id
+    && item.metadata?.aryuki_service === 'billing' && item.metadata.aryuki_order_id === order.order_id
+    && (!order.stripe_session_id || order.stripe_session_id === item.id);
+}
+
+function hasQuote(item, order) {
+  return item.currency === order.currency && item.amount_total === order.unit_amount * order.quantity;
+}
+
+function hostedUrl(value) {
+  try {
+    const url = new URL(value);
+    if (url.origin === 'https://checkout.stripe.com' && !url.username && !url.password && url.pathname.startsWith('/c/pay/')) return url.href;
+  } catch { /* A malformed provider URL is never presented to a customer. */ }
+  return null;
+}
+
+async function closeHeld(env, stripe, orderId, sessionId) {
+  try {
+    const expired = await stripe.expireSession(sessionId);
+    if (expired.id !== sessionId || expired.status !== 'expired') return;
+    await env.DB.prepare(`UPDATE orders SET checkout_state = 'expired', updated_at = ?
+      WHERE order_id = ? AND stripe_session_id = ? AND checkout_state = 'held' AND payment_status <> 'paid'`)
+      .bind(now(), orderId, sessionId).run();
+  } catch { /* A payment can race expiration. Keep the session reference for reconciliation. */ }
+}
+
+export async function startCheckout(env, stripe, userUuid, input, publicOrigin) {
+  if (!stripe || env.STRIPE_CHECKOUT_ENABLED !== 'true') return apiError('checkout_unavailable', 503);
+  const { price_code: priceCode, operation_id: operation, quantity } = input ?? {};
+  if (typeof priceCode !== 'string' || !validCode.test(priceCode) || typeof operation !== 'string'
+      || !validOperation.test(operation) || quantity !== 1) return apiError('invalid_checkout_request', 400);
+  const db = env.DB;
+  const fingerprint = JSON.stringify([priceCode, quantity, publicOrigin]);
+  const orderId = crypto.randomUUID();
+  const timestamp = now();
+  await db.prepare(`INSERT INTO orders (order_id, stripe_account, stripe_mode, user_uuid, operation_id, request_fingerprint,
+    product_id, product_generation, price_code, price_version, stripe_price_id, app_id, quantity, currency, unit_amount,
+    checkout_state, created_at, updated_at)
+    SELECT ?, r.stripe_account, r.stripe_mode, ?, ?, ?, p.product_id, p.generation, r.price_code, r.version,
+      r.stripe_price_id, a.app_id, 1, r.currency, r.unit_amount, 'pending', ?, ?
+    FROM prices r JOIN products p ON p.product_id = r.product_id JOIN registered_apps a ON a.app_id = p.app_id
+    WHERE r.price_code = ? AND r.stripe_account = ? AND r.stripe_mode = ? AND ${eligible}
+      AND NOT EXISTS (SELECT 1 FROM app_entitlements WHERE user_uuid = ? AND app_id = p.app_id AND permanent = 1 AND revoked_at IS NULL)
+    ON CONFLICT DO NOTHING`)
+    .bind(orderId, userUuid, operation, fingerprint, timestamp, timestamp, priceCode, env.STRIPE_ACCOUNT_ID, env.STRIPE_WEBHOOK_MODE, userUuid).run();
+  const order = await orderByOperation(env, userUuid, operation);
+  if (!order) return apiError('offer_unavailable', 409);
+  if (order.request_fingerprint !== fingerprint) return apiError('idempotency_conflict', 409);
+  if (order.checkout_state === 'open') {
+    const sale = await db.prepare(`SELECT checkout_url FROM orders WHERE order_id = ? AND checkout_state = 'open' AND ${purchasable}`).bind(order.order_id).first();
+    if (sale?.checkout_url) return json({ order_id: order.order_id, url: sale.checkout_url });
+    await db.prepare("UPDATE orders SET checkout_state = 'held', checkout_url = NULL WHERE order_id = ? AND checkout_state = 'open'").bind(order.order_id).run();
+    await closeHeld(env, stripe, order.order_id, order.stripe_session_id);
+    return apiError('offer_unavailable', 409);
+  }
+  if (['complete','expired','held'].includes(order.checkout_state)) return apiError('checkout_closed', 409);
+  if (order.checkout_state !== 'pending') return apiError('checkout_reconciliation_required', 503);
+
+  const customerId = await customer(env, stripe, userUuid);
+  if (!customerId) return apiError('customer_reconciliation_required', 503);
+  const dispatch = await db.prepare(`UPDATE orders SET checkout_state = 'dispatching', stripe_customer_id = ?, updated_at = ?
+    WHERE order_id = ? AND checkout_state = 'pending' AND ${purchasable}
+    RETURNING *`).bind(customerId, now(), order.order_id).first();
+  if (!dispatch) return apiError('checkout_not_dispatchable', 409);
+
+  try {
+    const item = await stripe.createSession(dispatch, publicOrigin);
+    const url = hostedUrl(item?.url);
+    if (!hasAssociation(item, dispatch) || item.status !== 'open' || !url) throw new Error('Invalid Checkout association');
+    const updated = hasQuote(item, dispatch) && await db.prepare(`UPDATE orders SET stripe_session_id = ?, checkout_url = ?, checkout_state = 'open', updated_at = ?
+      WHERE order_id = ? AND checkout_state = 'dispatching' AND ${purchasable} RETURNING order_id`)
+      .bind(item.id, url, now(), order.order_id).first();
+    if (updated) return json({ order_id: order.order_id, url });
+    const held = await db.prepare(`UPDATE orders SET stripe_session_id = ?, checkout_state = 'held', checkout_url = NULL, updated_at = ?
+      WHERE order_id = ? AND checkout_state = 'dispatching' RETURNING order_id`).bind(item.id, now(), order.order_id).first();
+    if (held) await closeHeld(env, stripe, order.order_id, item.id);
+    return apiError('checkout_closed', 409);
+  } catch {
+    await db.prepare("UPDATE orders SET checkout_state = 'unknown', updated_at = ? WHERE order_id = ? AND checkout_state = 'dispatching'")
+      .bind(now(), order.order_id).run();
+    return apiError('checkout_reconciliation_required', 503);
+  }
+}
+
+export async function settleCheckoutEvent(env, stripe, event) {
+  const session = await stripe.getSession(event.stripe_object_id);
+  const orderId = session?.metadata?.aryuki_order_id;
+  if (typeof orderId !== 'string' || !validOperation.test(orderId)) return;
+  const db = env.DB;
+  const order = await db.prepare('SELECT * FROM orders WHERE order_id = ? AND stripe_account = ? AND stripe_mode = ?')
+    .bind(orderId, env.STRIPE_ACCOUNT_ID, env.STRIPE_WEBHOOK_MODE).first();
+  if (!order) return;
+  if (session.id !== event.stripe_object_id || !hasAssociation(session, order)) throw new Error('Mismatched Checkout association');
+  if (session.status === 'expired') {
+    await db.prepare(`UPDATE orders SET stripe_session_id = ?, checkout_state = 'expired', checkout_url = NULL,
+      payment_status = 'failed', updated_at = ? WHERE order_id = ? AND payment_status <> 'paid'`)
+      .bind(session.id, now(), orderId).run();
+    return;
+  }
+  if (session.status !== 'complete') return;
+  if (session.payment_status !== 'paid') {
+    const outcome = event.event_type === 'checkout.session.async_payment_failed' ? 'failed' : 'unpaid';
+    await db.prepare(`UPDATE orders SET stripe_session_id = ?, checkout_state = 'complete', checkout_url = NULL,
+      payment_status = CASE WHEN payment_status = 'failed' THEN 'failed' ELSE ? END, updated_at = ?
+      WHERE order_id = ? AND payment_status <> 'paid'`).bind(session.id, outcome, now(), orderId).run();
+    return;
+  }
+  const lines = session.line_items;
+  if (!hasQuote(session, order)
+      || !lines || lines.has_more || lines.data?.length !== 1 || lines.data[0].price?.id !== order.stripe_price_id
+      || lines.data[0].quantity !== order.quantity) throw new Error('Unexpected Checkout settlement totals');
+  await db.batch([
+    db.prepare(`UPDATE orders SET stripe_session_id = ?, checkout_state = 'complete', checkout_url = NULL,
+      payment_status = 'paid', updated_at = ? WHERE order_id = ? AND (stripe_session_id IS NULL OR stripe_session_id = ?)`)
+      .bind(session.id, now(), orderId, session.id),
+    db.prepare(`INSERT INTO app_entitlements (entitlement_id, user_uuid, app_id, source, source_event_id, permanent)
+      SELECT order_id, user_uuid, app_id, 'stripe_lifetime', order_id, 1 FROM orders
+      WHERE order_id = ? AND stripe_session_id = ? AND payment_status = 'paid' AND EXISTS (
+        SELECT 1 FROM registered_apps WHERE app_id = orders.app_id AND status = 'active')
+      ON CONFLICT(user_uuid,app_id,source,source_event_id) DO NOTHING`).bind(orderId, session.id),
+    db.prepare(`UPDATE orders SET fulfillment_status = CASE WHEN EXISTS (
+      SELECT 1 FROM app_entitlements WHERE entitlement_id = orders.order_id AND source = 'stripe_lifetime'
+    ) THEN 'fulfilled' ELSE 'manual_review' END, updated_at = ?
+    WHERE order_id = ? AND payment_status = 'paid'`).bind(now(), orderId),
+  ]);
+}
+
+export async function commerceRoute(path, request, env, ingress) {
+  if (!['/v1/checkout/session','/v1/me/orders'].includes(path)) return null;
+  const checkout = path === '/v1/checkout/session';
+  if (request.method !== (checkout ? 'POST' : 'GET')) return apiError('method_not_allowed', 405);
+  if (checkout && !validWriteOrigin(request, ingress)) return apiError('invalid_origin', 403);
+  const principal = await accountPrincipal(request, env, ingress);
+  if (principal instanceof Response) return principal;
+  try {
+    if (!checkout) {
+      const { results } = await env.DB.prepare(`SELECT order_id, price_code, quantity, currency, unit_amount,
+        CASE WHEN fulfillment_status = 'fulfilled' THEN 'fulfilled' WHEN fulfillment_status = 'manual_review' THEN 'review'
+          WHEN payment_status <> 'unpaid' THEN payment_status ELSE checkout_state END AS status, created_at
+        FROM orders WHERE user_uuid = ? AND stripe_account = ? AND stripe_mode = ? ORDER BY created_at DESC, order_id LIMIT 50`)
+        .bind(principal.userUuid, env.STRIPE_ACCOUNT_ID ?? '', env.STRIPE_WEBHOOK_MODE ?? '').all();
+      return json({ items: results.map(order => ({ ...order, created_at: new Date(order.created_at * 1000).toISOString() })) });
+    }
+    const input = await readJsonBody(request, 2048);
+    if (!input?.operation_id || input.operation_id !== request.headers.get('idempotency-key')) return apiError('invalid_checkout_request', 400);
+    return await startCheckout(env, stripeClient(env), principal.userUuid, input, ingress.publicOrigin);
+  } catch { return apiError('commerce_unavailable', 503); }
+}

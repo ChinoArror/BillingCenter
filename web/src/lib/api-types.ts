@@ -1,12 +1,21 @@
-export type NavSection = 'billing' | 'usage' | 'entitlements' | 'notifications';
+export type NavSection = 'billing' | 'orders' | 'usage' | 'entitlements' | 'notifications';
 
 export type ResourceState<T> =
   | { kind: 'loading' }
   | { kind: 'ready'; data: T; fetchedAt: string }
-  | { kind: 'unauthenticated'; status: 401 | 403; code?: string; requestId?: string; message: string }
+  | { kind: 'unauthenticated'; status: 401; code?: string; requestId?: string; message: string }
+  | { kind: 'forbidden'; status: 403; code?: string; requestId?: string; message: string }
   | { kind: 'not_enabled'; status: 404 | 405 | 501; code?: string; requestId?: string; message: string }
   | { kind: 'unavailable'; status: number; code?: string; requestId?: string; retryAfter?: string; message: string }
   | { kind: 'error'; status?: number; code?: string; requestId?: string; message: string };
+
+export interface SessionResponse {
+  authenticated: boolean;
+  user_uuid: string | null;
+  email: string | null;
+  display_name: string | null;
+  sid: string | null;
+}
 
 export interface CatalogItem {
   id: string;
@@ -25,6 +34,99 @@ export interface CatalogItem {
 export interface CatalogResponse {
   items: CatalogItem[];
 }
+
+export interface OrderItem {
+  order_id: string;
+  price_code: string;
+  quantity: number;
+  currency: string;
+  unit_amount: number;
+  status: string;
+  created_at: string | null;
+}
+
+export interface OrdersResponse {
+  items: OrderItem[];
+}
+
+export interface CheckoutSessionRequest {
+  price_code: string;
+  quantity: number;
+  operation_id: string;
+}
+
+export interface CheckoutSessionData {
+  order_id: string;
+  url: string;
+}
+
+export type CheckoutSessionResult =
+  | {
+      kind: 'ready';
+      data: CheckoutSessionData;
+      operationId: string;
+    }
+  | {
+      kind: 'unauthenticated';
+      status: 401;
+      code?: string;
+      requestId?: string;
+      operationId: string;
+      message: string;
+    }
+  | {
+      kind: 'forbidden';
+      status: 403;
+      code?: string;
+      requestId?: string;
+      operationId: string;
+      message: string;
+    }
+  | {
+      kind: 'conflict';
+      status: 409;
+      code?: string;
+      requestId?: string;
+      operationId: string;
+      message: string;
+    }
+  | {
+      kind: 'not_enabled';
+      status: 404 | 405 | 501;
+      code?: string;
+      requestId?: string;
+      operationId: string;
+      message: string;
+    }
+  | {
+      kind: 'unavailable';
+      status: number;
+      code?: string;
+      requestId?: string;
+      retryAfter?: string;
+      operationId: string;
+      message: string;
+    }
+  | {
+      kind: 'untrusted_redirect';
+      status: 200;
+      orderId?: string;
+      operationId: string;
+      message: string;
+    }
+  | {
+      kind: 'error';
+      status?: number;
+      code?: string;
+      requestId?: string;
+      retryAfter?: string;
+      operationId: string;
+      message: string;
+    };
+
+export type LogoutResult =
+  | { kind: 'ok' }
+  | { kind: 'error'; status?: number; code?: string; requestId?: string; message: string };
 
 export interface QuotaWindow {
   remaining_percent: number;

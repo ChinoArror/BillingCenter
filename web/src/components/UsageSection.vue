@@ -8,6 +8,7 @@ import StateCard from './StateCard.vue';
 const props = defineProps<{
   state: ResourceState<UsageSummary>;
   retrying: boolean;
+  loginUrl?: string;
 }>();
 
 const emit = defineEmits<{
@@ -35,6 +36,7 @@ const storagePercentUsed = computed(() => {
       v-if="state.kind !== 'ready'"
       :state="state"
       :endpoint="BILLING_ENDPOINTS.usage"
+      :login-url="loginUrl"
       :retrying="retrying"
       doc-href="/user/docs/usage.html"
       doc-label="Quota & usage rules"

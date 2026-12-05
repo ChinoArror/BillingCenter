@@ -18,7 +18,7 @@ test('public documentation endpoints and the privacy boundary', async () => {
     assert.match(response.headers.get('content-type'), /text\/html/);
   }
   assert.equal((await worker.fetch(new Request('https://example.invalid/internal/docs'), mock)).status, 404);
-  assert.equal((await worker.fetch(new Request('https://example.invalid/v1/checkout/session', {method:'POST'}), mock)).status, 404);
+  assert.equal((await worker.fetch(new Request('https://example.invalid/v1/checkout/session', {method:'POST'}), mock)).status, 403);
 });
 test('Billing serves the public app shell and its own assets without accepting writes', async () => {
   const env = { ASSETS: { fetch: async request => new Response(new URL(request.url).pathname) } };

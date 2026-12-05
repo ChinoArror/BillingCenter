@@ -1,0 +1,56 @@
+const stripeOrigin = 'https://api.stripe.com';
+const version = '2026-11-18.endive';
+const sessionId = /^cs_[A-Za-z0-9_]{1,125}$/;
+
+export function stripeClient(env) {
+  const account = env.STRIPE_ACCOUNT_ID;
+  const mode = env.STRIPE_WEBHOOK_MODE;
+  const key = env.STRIPE_SECRET_KEY;
+  if (!/^acct_[A-Za-z0-9]+$/.test(account ?? '') || !['live','test'].includes(mode)
+      || typeof key !== 'string' || !new RegExp(`^[rs]k_${mode}_[A-Za-z0-9_]+$`).test(key)) return null;
+  async function send(path, form, idempotency) {
+    const response = await fetch(stripeOrigin + '/v1/' + path, {
+      method: form ? 'POST' : 'GET',
+      headers: { authorization: 'Bearer ' + key, 'Stripe-Version': version,
+        ...(idempotency ? { 'Idempotency-Key': idempotency } : {}) },
+      body: form ? new URLSearchParams(form) : undefined,
+      redirect: 'error', signal: AbortSignal.timeout(8_000),
+    });
+    if (!response.ok) throw new Error('Stripe provider request failed');
+    return response.json();
+  }
+  let confirmed;
+  async function confirmAccount() {
+    confirmed ??= send('account').then(result => {
+      if (result.id !== account) throw new Error('Unexpected Stripe account');
+    });
+    return confirmed;
+  }
+  return {
+    async createCustomer(id) {
+      await confirmAccount();
+      return send('customers', { 'metadata[aryuki_service]': 'billing', 'metadata[aryuki_customer_id]': id }, 'aryuki-customer-v1-' + id);
+    },
+    async createSession(order, publicOrigin) {
+      await confirmAccount();
+      return send('checkout/sessions', {
+        mode: 'payment', customer: order.stripe_customer_id, client_reference_id: order.order_id,
+        'line_items[0][price]': order.stripe_price_id, 'line_items[0][quantity]': String(order.quantity),
+        'metadata[aryuki_service]': 'billing', 'metadata[aryuki_order_id]': order.order_id,
+        'payment_intent_data[metadata][aryuki_service]': 'billing', 'payment_intent_data[metadata][aryuki_order_id]': order.order_id,
+        'adaptive_pricing[enabled]': 'false',
+        success_url: publicOrigin + '/#transactions', cancel_url: publicOrigin + '/#billing',
+      }, 'aryuki-checkout-v1-' + order.order_id);
+    },
+    async getSession(id) {
+      if (!sessionId.test(id ?? '')) throw new Error('Invalid Checkout session ID');
+      await confirmAccount();
+      return send('checkout/sessions/' + id + '?expand%5B%5D=line_items');
+    },
+    async expireSession(id) {
+      if (!sessionId.test(id ?? '')) throw new Error('Invalid Checkout session ID');
+      await confirmAccount();
+      return send('checkout/sessions/' + id + '/expire', {}, 'aryuki-expire-v1-' + id);
+    },
+  };
+}

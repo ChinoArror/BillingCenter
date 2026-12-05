@@ -16,6 +16,7 @@ const props = defineProps<{
   notificationsState: ResourceState<NotificationsResponse>;
   preferencesState: ResourceState<NotificationPreferencesResponse>;
   retrying: boolean;
+  loginUrl?: string;
 }>();
 
 const emit = defineEmits<{
@@ -90,6 +91,7 @@ function handleTabKeydown(event: KeyboardEvent, index: number) {
         v-if="notificationsState.kind !== 'ready'"
         :state="notificationsState"
         :endpoint="BILLING_ENDPOINTS.notifications"
+        :login-url="loginUrl"
         :retrying="retrying"
         doc-href="/user/docs"
         doc-label="User documentation"
@@ -175,6 +177,7 @@ function handleTabKeydown(event: KeyboardEvent, index: number) {
         v-if="preferencesState.kind !== 'ready'"
         :state="preferencesState"
         :endpoint="BILLING_ENDPOINTS.notificationPreferences"
+        :login-url="loginUrl"
         :retrying="retrying"
         @retry="emit('retryPreferences')"
       />

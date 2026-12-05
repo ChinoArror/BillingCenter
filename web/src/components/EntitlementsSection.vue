@@ -7,6 +7,7 @@ import StateCard from './StateCard.vue';
 const props = defineProps<{
   state: ResourceState<EntitlementsResponse>;
   retrying: boolean;
+  loginUrl?: string;
 }>();
 
 const emit = defineEmits<{
@@ -64,6 +65,7 @@ function handleTabKeydown(event: KeyboardEvent, index: number) {
       v-if="state.kind !== 'ready'"
       :state="state"
       :endpoint="BILLING_ENDPOINTS.entitlements"
+      :login-url="loginUrl"
       :retrying="retrying"
       doc-href="/user/docs/payments.html"
       doc-label="Entitlements & apps guide"

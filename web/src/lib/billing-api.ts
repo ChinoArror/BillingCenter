@@ -1,27 +1,46 @@
 import type {
   CatalogItem,
   CatalogResponse,
+  CheckoutSessionRequest,
+  CheckoutSessionResult,
   EntitlementItem,
   EntitlementsResponse,
+  LogoutResult,
+  NavSection,
   NotificationCategory,
   NotificationItem,
   NotificationPreferenceRow,
   NotificationPreferencesResponse,
   NotificationsResponse,
+  OrderItem,
+  OrdersResponse,
   QuotaWindow,
   ResourceState,
+  SessionResponse,
   UsageSummary,
 } from './api-types';
 
 export const ACCOUNT_LOGIN_URL = 'https://accounts.aryuki.com/login';
 
+export const BILLING_AUTH_ENDPOINTS = {
+  login: '/auth/login',
+  logout: '/auth/logout',
+} as const;
+
+export const BILLING_LOGIN_URL = '/auth/login?return_to=%2F%23billing';
+
 export const BILLING_ENDPOINTS = {
+  session: '/v1/me/session',
   catalog: '/v1/catalog',
+  orders: '/v1/me/orders',
+  checkoutSession: '/v1/checkout/session',
   usage: '/v1/me/usage',
   entitlements: '/v1/me/entitlements',
   notifications: '/v1/me/notifications',
   notificationPreferences: '/v1/me/notification-preferences',
 } as const;
+
+export const STRIPE_CHECKOUT_ORIGIN_PREFIX = 'https://checkout.stripe.com/';
 
 type UnknownRecord = Record<string, unknown>;
 
@@ -35,11 +54,41 @@ function asNonEmptyString(value: unknown): string | null {
   return trimmed.length > 0 ? trimmed : null;
 }
 
+function asSafeDetail(value: unknown): string | null {
+  const raw = asNonEmptyString(value);
+  if (!raw) return null;
+  return raw.length > 240 ? `${raw.slice(0, 237)}…` : raw;
+}
+
 function isQuantity(value: unknown): value is number | string {
   return (
     (typeof value === 'number' && Number.isSafeInteger(value) && value >= 0) ||
     (typeof value === 'string' && /^\d+$/.test(value))
   );
+}
+
+function normalizeTimestamp(value: unknown): string | null {
+  if (typeof value === 'string') {
+    const trimmed = value.trim();
+    return trimmed.length > 0 ? trimmed : null;
+  }
+  if (typeof value === 'number' && Number.isFinite(value) && value > 0) {
+    const ms = value > 1e12 ? value : value * 1000;
+    const date = new Date(ms);
+    return Number.isNaN(date.getTime()) ? null : date.toISOString();
+  }
+  return null;
+}
+
+export function buildLoginUrl(section: NavSection = 'billing'): string {
+  const safeSection: NavSection =
+    section === 'orders' ||
+    section === 'usage' ||
+    section === 'entitlements' ||
+    section === 'notifications'
+      ? section
+      : 'billing';
+  return `${BILLING_AUTH_ENDPOINTS.login}?return_to=${encodeURIComponent(`/#${safeSection}`)}`;
 }
 
 export function sanitizeActionUrl(value: unknown): string | null {
@@ -53,6 +102,89 @@ export function sanitizeActionUrl(value: unknown): string | null {
     return null;
   }
   return null;
+}
+
+export function validateStripeCheckoutUrl(value: unknown): string | null {
+  const raw = asNonEmptyString(value);
+  if (!raw) return null;
+  let parsed: URL;
+  try {
+    parsed = new URL(raw);
+  } catch {
+    return null;
+  }
+  if (parsed.protocol !== 'https:') return null;
+  if (parsed.hostname !== 'checkout.stripe.com') return null;
+  if (parsed.username !== '' || parsed.password !== '') return null;
+  if (parsed.port !== '') return null;
+  if (!parsed.pathname.startsWith('/') || parsed.pathname === '/') return null;
+  const normalized = parsed.toString();
+  if (!normalized.startsWith(STRIPE_CHECKOUT_ORIGIN_PREFIX)) return null;
+  return normalized;
+}
+
+export function createOperationId(): string {
+  const cryptoApi = globalThis.crypto;
+  if (cryptoApi && typeof cryptoApi.randomUUID === 'function') {
+    return cryptoApi.randomUUID();
+  }
+  const bytes = new Uint8Array(16);
+  if (cryptoApi && typeof cryptoApi.getRandomValues === 'function') {
+    cryptoApi.getRandomValues(bytes);
+  } else {
+    for (let i = 0; i < bytes.length; i += 1) {
+      bytes[i] = Math.floor(Math.random() * 256);
+    }
+  }
+  bytes[6] = (bytes[6] & 0x0f) | 0x40;
+  bytes[8] = (bytes[8] & 0x3f) | 0x80;
+  const hex = Array.from(bytes, (b) => b.toString(16).padStart(2, '0')).join('');
+  return `${hex.slice(0, 8)}-${hex.slice(8, 12)}-${hex.slice(12, 16)}-${hex.slice(16, 20)}-${hex.slice(20)}`;
+}
+
+export class CheckoutOperationTracker {
+  private readonly operations = new Map<string, string>();
+  private readonly generateId: () => string;
+
+  constructor(generateId: () => string = createOperationId) {
+    this.generateId = generateId;
+  }
+
+  private key(priceCode: string, quantity: number): string {
+    return `${priceCode}::${quantity}`;
+  }
+
+  getOrCreate(priceCode: string, quantity: number): string {
+    const k = this.key(priceCode, quantity);
+    const existing = this.operations.get(k);
+    if (existing) return existing;
+    const created = this.generateId();
+    this.operations.set(k, created);
+    return created;
+  }
+
+  peek(priceCode: string, quantity: number): string | null {
+    return this.operations.get(this.key(priceCode, quantity)) ?? null;
+  }
+
+  reset(priceCode: string, quantity: number): void {
+    this.operations.delete(this.key(priceCode, quantity));
+  }
+
+  clearAll(): void {
+    this.operations.clear();
+  }
+}
+
+export function parseSessionResponse(payload: unknown): SessionResponse | null {
+  if (!isRecord(payload) || typeof payload.authenticated !== 'boolean') return null;
+  return {
+    authenticated: payload.authenticated,
+    user_uuid: asNonEmptyString(payload.user_uuid) ?? asNonEmptyString(payload.sub),
+    email: asNonEmptyString(payload.email),
+    display_name: asNonEmptyString(payload.display_name) ?? asNonEmptyString(payload.name),
+    sid: asNonEmptyString(payload.sid),
+  };
 }
 
 export function parseCatalogResponse(payload: unknown): CatalogResponse | null {
@@ -88,6 +220,44 @@ export function parseCatalogResponse(payload: unknown): CatalogResponse | null {
       status: asNonEmptyString(entry.status),
       appId: asNonEmptyString(entry.app_id),
       priceCode: asNonEmptyString(entry.price_code),
+    });
+  }
+  return { items };
+}
+
+export function parseOrdersResponse(payload: unknown): OrdersResponse | null {
+  if (!isRecord(payload) || !Array.isArray(payload.items)) return null;
+  const items: OrderItem[] = [];
+  for (const entry of payload.items) {
+    if (!isRecord(entry)) continue;
+    const orderId = asNonEmptyString(entry.order_id);
+    const priceCode = asNonEmptyString(entry.price_code);
+    const currency = asNonEmptyString(entry.currency)?.toUpperCase() ?? null;
+    const status = asNonEmptyString(entry.status);
+    const quantity = entry.quantity;
+    const unitAmount = entry.unit_amount;
+    if (
+      !orderId ||
+      !priceCode ||
+      !currency ||
+      !status ||
+      typeof quantity !== 'number' ||
+      !Number.isSafeInteger(quantity) ||
+      quantity < 1 ||
+      typeof unitAmount !== 'number' ||
+      !Number.isFinite(unitAmount) ||
+      unitAmount < 0
+    ) {
+      continue;
+    }
+    items.push({
+      order_id: orderId,
+      price_code: priceCode,
+      quantity,
+      currency,
+      unit_amount: unitAmount,
+      status,
+      created_at: normalizeTimestamp(entry.created_at),
     });
   }
   return { items };
@@ -152,12 +322,7 @@ export function parseEntitlementsResponse(payload: unknown): EntitlementsRespons
     const appId = asNonEmptyString(entry.app_id);
     if (!appId || typeof entry.access !== 'boolean') continue;
     const id = asNonEmptyString(entry.entitlement_id) ?? asNonEmptyString(entry.id) ?? `${appId}-${i + 1}`;
-    const validUntil =
-      typeof entry.valid_until === 'string'
-        ? entry.valid_until
-        : typeof entry.valid_until === 'number' && Number.isFinite(entry.valid_until)
-          ? new Date(entry.valid_until > 1e12 ? entry.valid_until : entry.valid_until * 1000).toISOString()
-          : null;
+    const validUntil = normalizeTimestamp(entry.valid_until);
     items.push({
       id,
       app_id: appId,
@@ -293,30 +458,45 @@ export function parseNotificationPreferencesResponse(payload: unknown): Notifica
   return { rows, rawKeysCount: entries.length };
 }
 
+function extractErrorMeta(body: unknown, headers: Headers) {
+  const record = isRecord(body) ? body : null;
+  const code = asNonEmptyString(record?.code) ?? undefined;
+  const detail = asSafeDetail(record?.message) ?? asSafeDetail(record?.error) ?? undefined;
+  const requestId =
+    asNonEmptyString(record?.request_id) ??
+    asNonEmptyString(headers.get('x-request-id')) ??
+    undefined;
+  const retryAfter = asNonEmptyString(headers.get('retry-after')) ?? undefined;
+  return { code, detail, requestId, retryAfter };
+}
+
 export function classifyHttpFailure<T>(
   status: number,
   body: unknown,
   headers: Headers,
   endpoint: string,
 ): ResourceState<T> {
-  const record = isRecord(body) ? body : null;
-  const code = asNonEmptyString(record?.code) ?? undefined;
-  const requestId =
-    asNonEmptyString(record?.request_id) ??
-    asNonEmptyString(headers.get('x-request-id')) ??
-    undefined;
-  const retryAfter = asNonEmptyString(headers.get('retry-after')) ?? undefined;
+  const { code, detail, requestId, retryAfter } = extractErrorMeta(body, headers);
 
-  if (status === 401 || status === 403) {
+  if (status === 401) {
     return {
       kind: 'unauthenticated',
-      status,
+      status: 401,
+      code,
+      requestId,
+      message: detail ?? 'Sign in with your Aryuki account to view this billing data.',
+    };
+  }
+
+  if (status === 403) {
+    return {
+      kind: 'forbidden',
+      status: 403,
       code,
       requestId,
       message:
-        status === 401
-          ? 'Sign in with your Aryuki account to view this account data.'
-          : 'Your current session does not have permission to access this resource.',
+        detail ??
+        'Access was denied by the billing service. Commercial features may be disabled or unavailable for this session.',
     };
   }
 
@@ -326,7 +506,7 @@ export function classifyHttpFailure<T>(
       status,
       code,
       requestId,
-      message: `The ${endpoint} route is not enabled on this deployment yet.`,
+      message: detail ?? `The ${endpoint} route is not enabled on this deployment yet.`,
     };
   }
 
@@ -337,7 +517,9 @@ export function classifyHttpFailure<T>(
       code,
       requestId,
       retryAfter,
-      message: 'This billing service endpoint is temporarily unavailable. Try again shortly.',
+      message:
+        detail ??
+        'This billing service endpoint is temporarily unavailable or disabled. Try again shortly.',
     };
   }
 
@@ -346,7 +528,7 @@ export function classifyHttpFailure<T>(
     status,
     code,
     requestId,
-    message: `Unexpected response (HTTP ${status}) from ${endpoint}.`,
+    message: detail ?? `Unexpected response (HTTP ${status}) from ${endpoint}.`,
   };
 }
 
@@ -361,7 +543,7 @@ export async function fetchResource<T>(
   try {
     const response = await fetcher(endpoint, {
       method: 'GET',
-      credentials: 'include',
+      credentials: 'same-origin',
       cache: 'no-store',
       redirect: 'manual',
       headers: { Accept: 'application/json' },
@@ -426,6 +608,326 @@ export async function fetchResource<T>(
   } finally {
     globalThis.clearTimeout(timer);
   }
+}
+
+export async function logoutSession(
+  fetcher: typeof fetch = fetch,
+  timeoutMs = 10_000,
+): Promise<LogoutResult> {
+  const controller = new AbortController();
+  const timer = globalThis.setTimeout(() => controller.abort(), timeoutMs);
+  try {
+    const response = await fetcher(BILLING_AUTH_ENDPOINTS.logout, {
+      method: 'POST',
+      credentials: 'same-origin',
+      cache: 'no-store',
+      redirect: 'manual',
+      headers: { Accept: 'application/json' },
+      signal: controller.signal,
+    });
+
+    if (response.status === 204) {
+      return { kind: 'ok' };
+    }
+
+    const contentType = response.headers.get('content-type') ?? '';
+    const isJson = contentType.toLowerCase().includes('application/json');
+    const parsedBody: unknown = isJson ? await response.json().catch(() => null) : null;
+    const { code, detail, requestId } = extractErrorMeta(parsedBody, response.headers);
+
+    if (response.status === 403) {
+      return {
+        kind: 'error',
+        status: 403,
+        code,
+        requestId,
+        message: detail ?? 'Sign-out was rejected by the origin security check (HTTP 403). Reload and try again.',
+      };
+    }
+
+    if (response.status === 404 || response.status === 405 || response.status === 501) {
+      return {
+        kind: 'error',
+        status: response.status,
+        code,
+        requestId,
+        message: detail ?? 'POST /auth/logout is not enabled on this deployment yet.',
+      };
+    }
+
+    return {
+      kind: 'error',
+      status: response.status,
+      code,
+      requestId,
+      message: detail ?? `Sign-out did not complete cleanly (HTTP ${response.status}).`,
+    };
+  } catch (error) {
+    if (error instanceof DOMException && error.name === 'AbortError') {
+      return {
+        kind: 'error',
+        status: 504,
+        code: 'request_timeout',
+        message: 'Sign-out request timed out before the server responded.',
+      };
+    }
+    return {
+      kind: 'error',
+      code: 'network_error',
+      message: 'Could not reach /auth/logout. Check your connection and try again.',
+    };
+  } finally {
+    globalThis.clearTimeout(timer);
+  }
+}
+
+export async function createCheckoutSession(
+  request: CheckoutSessionRequest,
+  fetcher: typeof fetch = fetch,
+  timeoutMs = 15_000,
+): Promise<CheckoutSessionResult> {
+  const priceCode = asNonEmptyString(request.price_code);
+  const operationId = asNonEmptyString(request.operation_id);
+  const quantity = request.quantity;
+
+  if (!priceCode || !operationId || !Number.isSafeInteger(quantity) || quantity < 1) {
+    return {
+      kind: 'error',
+      code: 'invalid_checkout_request',
+      operationId: operationId ?? '',
+      message: 'Checkout requires a valid price_code, positive integer quantity, and operation_id.',
+    };
+  }
+
+  const controller = new AbortController();
+  const timer = globalThis.setTimeout(() => controller.abort(), timeoutMs);
+  try {
+    const response = await fetcher(BILLING_ENDPOINTS.checkoutSession, {
+      method: 'POST',
+      credentials: 'same-origin',
+      cache: 'no-store',
+      redirect: 'manual',
+      headers: {
+        'Content-Type': 'application/json',
+        Accept: 'application/json',
+        'Idempotency-Key': operationId,
+      },
+      body: JSON.stringify({
+        price_code: priceCode,
+        quantity,
+        operation_id: operationId,
+      }),
+      signal: controller.signal,
+    });
+
+    if (response.type === 'opaqueredirect' || (response.status >= 300 && response.status < 400)) {
+      return {
+        kind: 'unauthenticated',
+        status: 401,
+        code: 'redirect_required',
+        operationId,
+        message: 'Your session is not signed in. Sign in with Aryuki Account and retry checkout.',
+      };
+    }
+
+    const contentType = response.headers.get('content-type') ?? '';
+    const isJson = contentType.toLowerCase().includes('application/json');
+    const parsedBody: unknown = isJson ? await response.json().catch(() => null) : null;
+
+    if (!response.ok) {
+      const { code, detail, requestId, retryAfter } = extractErrorMeta(parsedBody, response.headers);
+
+      if (response.status === 401) {
+        return {
+          kind: 'unauthenticated',
+          status: 401,
+          code,
+          requestId,
+          operationId,
+          message: detail ?? 'Your billing session has expired or is missing. Sign in to continue checkout.',
+        };
+      }
+
+      if (response.status === 403) {
+        return {
+          kind: 'forbidden',
+          status: 403,
+          code,
+          requestId,
+          operationId,
+          message:
+            detail ??
+            'Checkout is currently forbidden (HTTP 403). Commercial purchases may be disabled on this Billing Worker or restricted for this session.',
+        };
+      }
+
+      if (response.status === 409) {
+        return {
+          kind: 'conflict',
+          status: 409,
+          code,
+          requestId,
+          operationId,
+          message:
+            detail ??
+            'Checkout conflict (HTTP 409). An operation with this key or order state already exists; retrying will keep the original operation ID.',
+        };
+      }
+
+      if (response.status === 404 || response.status === 405 || response.status === 501) {
+        return {
+          kind: 'not_enabled',
+          status: response.status,
+          code,
+          requestId,
+          operationId,
+          message: detail ?? 'POST /v1/checkout/session is not enabled on this deployment yet.',
+        };
+      }
+
+      if (response.status === 429 || response.status === 502 || response.status === 503 || response.status === 504) {
+        return {
+          kind: 'unavailable',
+          status: response.status,
+          code,
+          requestId,
+          retryAfter,
+          operationId,
+          message:
+            detail ??
+            (response.status === 429
+              ? 'Too many checkout requests. Wait briefly and retry with the same operation ID.'
+              : 'Checkout is temporarily unavailable or disabled on the Billing Worker (HTTP ' +
+                response.status +
+                '). Retry shortly with the same operation ID.'),
+        };
+      }
+
+      return {
+        kind: 'error',
+        status: response.status,
+        code,
+        requestId,
+        retryAfter,
+        operationId,
+        message: detail ?? `Checkout request failed with HTTP ${response.status}.`,
+      };
+    }
+
+    if (!isJson || !isRecord(parsedBody)) {
+      return {
+        kind: 'error',
+        status: response.status,
+        code: 'invalid_content_type',
+        operationId,
+        message: 'POST /v1/checkout/session returned a non-JSON response.',
+      };
+    }
+
+    const orderId = asNonEmptyString(parsedBody.order_id);
+    const rawUrl = asNonEmptyString(parsedBody.url);
+    if (!orderId || !rawUrl) {
+      return {
+        kind: 'error',
+        status: response.status,
+        code: 'invalid_response_schema',
+        operationId,
+        message: 'Checkout response did not include both order_id and url.',
+      };
+    }
+
+    const trustedUrl = validateStripeCheckoutUrl(rawUrl);
+    if (!trustedUrl) {
+      return {
+        kind: 'untrusted_redirect',
+        status: 200,
+        orderId,
+        operationId,
+        message:
+          'Redirect blocked: the server returned a checkout URL outside https://checkout.stripe.com/.',
+      };
+    }
+
+    return {
+      kind: 'ready',
+      data: {
+        order_id: orderId,
+        url: trustedUrl,
+      },
+      operationId,
+    };
+  } catch (error) {
+    if (error instanceof DOMException && error.name === 'AbortError') {
+      return {
+        kind: 'unavailable',
+        status: 504,
+        code: 'request_timeout',
+        operationId,
+        message:
+          'Checkout creation timed out before the server responded. Retry safely using the same operation ID.',
+      };
+    }
+    return {
+      kind: 'error',
+      code: 'network_error',
+      operationId,
+      message:
+        'Could not reach /v1/checkout/session. Retry safely using the same operation ID once reconnected.',
+    };
+  } finally {
+    globalThis.clearTimeout(timer);
+  }
+}
+
+export type OrderStatusTone = 'success' | 'warning' | 'danger' | 'neutral';
+
+export function classifyOrderStatusTone(status: string): OrderStatusTone {
+  const normalized = status.trim().toLowerCase().replace(/[\s-]+/g, '_');
+  if (['paid', 'fulfilled', 'succeeded', 'active'].includes(normalized)) {
+    return 'success';
+  }
+  if (
+    [
+      'pending',
+      'open',
+      'created',
+      'checkout_created',
+      'checkout_open',
+      'dispatching',
+      'complete',
+      'review',
+      'manual_review',
+      'held',
+      'unknown',
+      'processing',
+      'requires_payment',
+      'unpaid',
+    ].includes(normalized)
+  ) {
+    return 'warning';
+  }
+  if (
+    [
+      'failed',
+      'expired',
+      'canceled',
+      'cancelled',
+      'refunded',
+      'disputed',
+      'void',
+      'revoked',
+    ].includes(normalized)
+  ) {
+    return 'danger';
+  }
+  return 'neutral';
+}
+
+export function formatOrderStatus(status: string): string {
+  return status
+    .trim()
+    .replace(/[_-]+/g, ' ')
+    .replace(/\b\w/g, (char) => char.toUpperCase());
 }
 
 export function formatDateTime(value: string | null | undefined): string {

@@ -4,18 +4,35 @@ import { resolve } from 'node:path';
 import test from 'node:test';
 import {
   ACCOUNT_LOGIN_URL,
+  BILLING_AUTH_ENDPOINTS,
   BILLING_ENDPOINTS,
+  BILLING_LOGIN_URL,
+  CheckoutOperationTracker,
+  buildLoginUrl,
+  classifyOrderStatusTone,
+  createCheckoutSession,
   fetchResource,
   formatBytes,
   formatMoney,
+  formatOrderStatus,
+  logoutSession,
   parseCatalogResponse,
   parseEntitlementsResponse,
   parseNotificationPreferencesResponse,
   parseNotificationsResponse,
+  parseOrdersResponse,
+  parseSessionResponse,
   parseUsageResponse,
   sanitizeActionUrl,
+  validateStripeCheckoutUrl,
 } from '../web/src/lib/billing-api.ts';
 import { resolveInitialTheme } from '../web/src/lib/theme.ts';
+
+const jsonResponse = (body, status = 200, headers = {}) =>
+  new Response(JSON.stringify(body), {
+    status,
+    headers: { 'content-type': 'application/json', ...headers },
+  });
 
 test('theme resolution preserves AuthCenter query > storage > system priority', () => {
   assert.equal(resolveInitialTheme('?theme=dark', 'light', false), 'dark');
@@ -24,6 +41,14 @@ test('theme resolution preserves AuthCenter query > storage > system priority', 
   assert.equal(resolveInitialTheme('', null, true), 'dark');
   assert.equal(resolveInitialTheme('', null, false), 'light');
   assert.equal(resolveInitialTheme('?theme=invalid', null, true), 'dark');
+});
+
+test('login URLs build top-level BFF return_to paths safely', () => {
+  assert.equal(BILLING_LOGIN_URL, '/auth/login?return_to=%2F%23billing');
+  assert.equal(buildLoginUrl('billing'), '/auth/login?return_to=%2F%23billing');
+  assert.equal(buildLoginUrl('orders'), '/auth/login?return_to=%2F%23orders');
+  assert.equal(buildLoginUrl('entitlements'), '/auth/login?return_to=%2F%23entitlements');
+  assert.equal(BILLING_AUTH_ENDPOINTS.logout, '/auth/logout');
 });
 
 test('billing API parsers validate live shapes and sanitize unsafe URLs', () => {
@@ -39,12 +64,59 @@ test('billing API parsers validate live shapes and sanitize unsafe URLs', () => 
         unit_amount: 1200,
         interval: 'month',
         access_model: 'subscription',
+        price_code: 'pro_monthly',
       },
     ],
   });
   assert.equal(catalog?.items.length, 1);
   assert.equal(catalog?.items[0].currency, 'USD');
+  assert.equal(catalog?.items[0].priceCode, 'pro_monthly');
   assert.equal(formatMoney(1200, 'USD')?.includes('12'), true);
+
+  const session = parseSessionResponse({ authenticated: true, user_uuid: 'u-1', email: 'a@example.com' });
+  assert.equal(session?.authenticated, true);
+  assert.equal(session?.user_uuid, 'u-1');
+  assert.equal(session?.email, 'a@example.com');
+  assert.equal(parseSessionResponse({ authenticated: 'yes' }), null);
+
+  const orders = parseOrdersResponse({
+    items: [
+      {
+        order_id: 'ord_001',
+        price_code: 'credits_1000',
+        quantity: 2,
+        currency: 'usd',
+        unit_amount: 500,
+        status: 'pending',
+        created_at: '2026-12-05T08:00:00Z',
+      },
+      {
+        order_id: 'ord_002',
+        price_code: 'pro_monthly',
+        quantity: 1,
+        currency: 'USD',
+        unit_amount: 1200,
+        status: 'paid',
+        created_at: 1764921600,
+      },
+      {
+        order_id: 'bad_qty',
+        price_code: 'pro_monthly',
+        quantity: 0,
+        currency: 'usd',
+        unit_amount: 1200,
+        status: 'paid',
+      },
+    ],
+  });
+  assert.equal(orders?.items.length, 2);
+  assert.equal(orders?.items[0].currency, 'USD');
+  assert.equal(orders?.items[0].quantity, 2);
+  assert.equal(orders?.items[1].created_at, new Date(1764921600 * 1000).toISOString());
+  assert.equal(classifyOrderStatusTone('paid'), 'success');
+  assert.equal(classifyOrderStatusTone('pending'), 'warning');
+  assert.equal(classifyOrderStatusTone('expired'), 'danger');
+  assert.equal(formatOrderStatus('checkout_created'), 'Checkout Created');
 
   const usage = parseUsageResponse({
     session: { remaining_percent: 82, resets_at: '2026-12-05T08:00:00Z' },
@@ -103,20 +175,35 @@ test('billing API parsers validate live shapes and sanitize unsafe URLs', () => 
   assert.equal(prefs?.rows.length, 2);
 });
 
-test('fetchResource classifies 200, 401, 404, 503, redirects, and invalid JSON honestly', async () => {
-  const jsonResponse = (body, status = 200, headers = {}) =>
-    new Response(JSON.stringify(body), {
-      status,
-      headers: { 'content-type': 'application/json', ...headers },
-    });
-
-  const ok = await fetchResource(
-    BILLING_ENDPOINTS.catalog,
-    parseCatalogResponse,
-    async () => jsonResponse({ items: [] }),
+test('validateStripeCheckoutUrl only trusts https://checkout.stripe.com/ paths', () => {
+  assert.equal(
+    validateStripeCheckoutUrl('https://checkout.stripe.com/c/pay/cs_test_12345'),
+    'https://checkout.stripe.com/c/pay/cs_test_12345',
   );
+  assert.equal(validateStripeCheckoutUrl('http://checkout.stripe.com/c/pay/cs_test_12345'), null);
+  assert.equal(validateStripeCheckoutUrl('https://checkout.stripe.com/'), null);
+  assert.equal(validateStripeCheckoutUrl('https://checkout.stripe.com.evil.example/c/pay/cs_test'), null);
+  assert.equal(validateStripeCheckoutUrl('https://checkout.stripe.com@evil.example/c/pay/cs_test'), null);
+  assert.equal(validateStripeCheckoutUrl('https://user:pass@checkout.stripe.com/c/pay/cs_test'), null);
+  assert.equal(validateStripeCheckoutUrl('https://checkout.stripe.com:8443/c/pay/cs_test'), null);
+  assert.equal(validateStripeCheckoutUrl('https://stripe.com/c/pay/cs_test'), null);
+  assert.equal(validateStripeCheckoutUrl('javascript:alert(1)'), null);
+  assert.equal(validateStripeCheckoutUrl('/c/pay/cs_test'), null);
+});
+
+test('fetchResource uses same-origin credentials and classifies 200, 401, 403, 404, 503, and invalid JSON honestly', async () => {
+  let seenCredentials = null;
+  const ok = await fetchResource(
+    BILLING_ENDPOINTS.session,
+    parseSessionResponse,
+    async (_url, init) => {
+      seenCredentials = init?.credentials ?? null;
+      return jsonResponse({ authenticated: true });
+    },
+  );
+  assert.equal(seenCredentials, 'same-origin');
   assert.equal(ok.kind, 'ready');
-  assert.deepEqual(ok.data, { items: [] });
+  assert.equal(ok.data.authenticated, true);
 
   const unauth = await fetchResource(
     BILLING_ENDPOINTS.usage,
@@ -126,6 +213,15 @@ test('fetchResource classifies 200, 401, 404, 503, redirects, and invalid JSON h
   assert.equal(unauth.kind, 'unauthenticated');
   assert.equal(unauth.status, 401);
   assert.equal(unauth.requestId, 'req-401');
+
+  const forbidden = await fetchResource(
+    BILLING_ENDPOINTS.orders,
+    parseOrdersResponse,
+    async () => jsonResponse({ code: 'commercial_disabled', request_id: 'req-403' }, 403),
+  );
+  assert.equal(forbidden.kind, 'forbidden');
+  assert.equal(forbidden.status, 403);
+  assert.equal(forbidden.code, 'commercial_disabled');
 
   const missing = await fetchResource(
     BILLING_ENDPOINTS.entitlements,
@@ -150,6 +246,117 @@ test('fetchResource classifies 200, 401, 404, 503, redirects, and invalid JSON h
   );
   assert.equal(htmlError.kind, 'error');
   assert.equal(htmlError.code, 'invalid_content_type');
+});
+
+test('logoutSession posts to /auth/logout with same-origin credentials and handles 204 and failures', async () => {
+  const calls = [];
+  const ok = await logoutSession(async (url, init) => {
+    calls.push({ url, method: init?.method, credentials: init?.credentials });
+    return new Response(null, { status: 204 });
+  });
+  assert.deepEqual(ok, { kind: 'ok' });
+  assert.deepEqual(calls, [{ url: '/auth/logout', method: 'POST', credentials: 'same-origin' }]);
+
+  const rejected = await logoutSession(async () => jsonResponse({ code: 'origin_mismatch' }, 403));
+  assert.equal(rejected.kind, 'error');
+  assert.equal(rejected.status, 403);
+  assert.equal(rejected.code, 'origin_mismatch');
+});
+
+test('createCheckoutSession sends matching Idempotency-Key, preserves operation_id on retry, and blocks untrusted URLs', async () => {
+  let seq = 0;
+  const tracker = new CheckoutOperationTracker(() => `op-test-${++seq}`);
+
+  const op1 = tracker.getOrCreate('pro_monthly', 1);
+  assert.equal(op1, 'op-test-1');
+
+  const captured = [];
+  const firstAttempt = await createCheckoutSession(
+    { price_code: 'pro_monthly', quantity: 1, operation_id: op1 },
+    async (url, init) => {
+      captured.push({
+        url,
+        method: init?.method,
+        credentials: init?.credentials,
+        idempotencyKey: new Headers(init?.headers).get('idempotency-key'),
+        body: JSON.parse(String(init?.body ?? '{}')),
+      });
+      return jsonResponse({ code: 'checkout_disabled' }, 503, { 'retry-after': '15' });
+    },
+  );
+  assert.equal(firstAttempt.kind, 'unavailable');
+  assert.equal(firstAttempt.status, 503);
+  assert.equal(firstAttempt.retryAfter, '15');
+  assert.equal(firstAttempt.operationId, 'op-test-1');
+
+  // Retrying the same (price_code, quantity) reuses the exact original operation_id
+  const op1Retry = tracker.getOrCreate('pro_monthly', 1);
+  assert.equal(op1Retry, 'op-test-1');
+
+  const conflictAttempt = await createCheckoutSession(
+    { price_code: 'pro_monthly', quantity: 1, operation_id: op1Retry },
+    async (url, init) => {
+      captured.push({
+        url,
+        method: init?.method,
+        credentials: init?.credentials,
+        idempotencyKey: new Headers(init?.headers).get('idempotency-key'),
+        body: JSON.parse(String(init?.body ?? '{}')),
+      });
+      return jsonResponse({ code: 'idempotency_conflict', request_id: 'req-409' }, 409);
+    },
+  );
+  assert.equal(conflictAttempt.kind, 'conflict');
+  assert.equal(conflictAttempt.status, 409);
+  assert.equal(conflictAttempt.code, 'idempotency_conflict');
+  assert.equal(conflictAttempt.operationId, 'op-test-1');
+
+  const forbiddenAttempt = await createCheckoutSession(
+    { price_code: 'pro_monthly', quantity: 1, operation_id: op1Retry },
+    async () => jsonResponse({ code: 'commercial_disabled' }, 403),
+  );
+  assert.equal(forbiddenAttempt.kind, 'forbidden');
+  assert.equal(forbiddenAttempt.status, 403);
+  assert.equal(forbiddenAttempt.code, 'commercial_disabled');
+
+  // Untrusted redirect URL must be blocked
+  const untrusted = await createCheckoutSession(
+    { price_code: 'pro_monthly', quantity: 1, operation_id: op1Retry },
+    async () => jsonResponse({ order_id: 'ord_bad', url: 'https://checkout.stripe.com.evil.example/c/pay/1' }, 200),
+  );
+  assert.equal(untrusted.kind, 'untrusted_redirect');
+  assert.equal(untrusted.orderId, 'ord_bad');
+
+  // Valid Stripe Checkout URL succeeds
+  const valid = await createCheckoutSession(
+    { price_code: 'pro_monthly', quantity: 1, operation_id: op1Retry },
+    async () =>
+      jsonResponse(
+        { order_id: 'ord_ok', url: 'https://checkout.stripe.com/c/pay/cs_test_valid123' },
+        200,
+      ),
+  );
+  assert.equal(valid.kind, 'ready');
+  assert.equal(valid.data.order_id, 'ord_ok');
+  assert.equal(valid.data.url, 'https://checkout.stripe.com/c/pay/cs_test_valid123');
+
+  // Confirm same-origin, POST, and matching Idempotency-Key === operation_id on both initial and retry calls
+  assert.equal(captured.length, 2);
+  for (const call of captured) {
+    assert.equal(call.url, '/v1/checkout/session');
+    assert.equal(call.method, 'POST');
+    assert.equal(call.credentials, 'same-origin');
+    assert.equal(call.idempotencyKey, 'op-test-1');
+    assert.deepEqual(call.body, {
+      price_code: 'pro_monthly',
+      quantity: 1,
+      operation_id: 'op-test-1',
+    });
+  }
+
+  // Changing quantity allocates a distinct operation_id
+  const op2 = tracker.getOrCreate('pro_monthly', 2);
+  assert.equal(op2, 'op-test-2');
 });
 
 test('compiled public/app assets are deterministic, CSP-safe, and coexist with docs', () => {

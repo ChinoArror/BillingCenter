@@ -1,75 +1,94 @@
 <script setup lang="ts">
 import { computed, onMounted, onUnmounted, ref } from 'vue';
 import {
-  Activity,
+  AlertCircle,
   Bell,
   BookOpen,
   Code2,
   CreditCard,
-  ExternalLink,
   Gauge,
   LayoutGrid,
   LogIn,
+  LogOut,
+  Receipt,
   RefreshCw,
+  UserCheck,
+  X,
 } from '@lucide/vue';
 import type {
+  CatalogItem,
   CatalogResponse,
+  CheckoutSessionResult,
   EndpointDiagnostic,
   EntitlementsResponse,
   NavSection,
   NotificationPreferencesResponse,
   NotificationsResponse,
+  OrdersResponse,
   ResourceState,
+  SessionResponse,
   UsageSummary,
 } from './lib/api-types';
 import {
   ACCOUNT_LOGIN_URL,
   BILLING_ENDPOINTS,
+  BILLING_LOGIN_URL,
+  CheckoutOperationTracker,
+  buildLoginUrl,
+  createCheckoutSession,
   fetchResource,
+  logoutSession,
   parseCatalogResponse,
   parseEntitlementsResponse,
   parseNotificationPreferencesResponse,
   parseNotificationsResponse,
+  parseOrdersResponse,
+  parseSessionResponse,
   parseUsageResponse,
+  validateStripeCheckoutUrl,
 } from './lib/billing-api';
 import { useThemeMode } from './lib/theme';
 import AppDialog from './components/AppDialog.vue';
 import BillingSection from './components/BillingSection.vue';
+import CheckoutDialog from './components/CheckoutDialog.vue';
 import EntitlementsSection from './components/EntitlementsSection.vue';
 import NotificationsSection from './components/NotificationsSection.vue';
+import OrdersSection from './components/OrdersSection.vue';
 import ThemeToggle from './components/ThemeToggle.vue';
 import UsageSection from './components/UsageSection.vue';
 
-const VALID_SECTIONS: NavSection[] = ['billing', 'usage', 'entitlements', 'notifications'];
+const VALID_SECTIONS: NavSection[] = ['billing', 'orders', 'usage', 'entitlements', 'notifications'];
 
 const SECTION_META: Record<
   NavSection,
-  { label: string; eyebrow: string; title: string; description: string }
+  { label: string; title: string; description: string }
 > = {
   billing: {
     label: 'Billing',
-    eyebrow: 'Billing Workspace',
-    title: 'Plans, catalog, and billing status',
+    title: 'Plans, catalog, and checkout',
     description:
-      'Review live offers from the billing catalog, check account service availability, or open customer and developer documentation.',
+      'Review live offers from the billing catalog, launch Stripe Checkout, and inspect your live order status.',
+  },
+  orders: {
+    label: 'Orders',
+    title: 'Orders and transactions',
+    description:
+      'Review live checkout orders, pricing, quantities, and server-confirmed payment statuses from your account.',
   },
   usage: {
     label: 'Usage',
-    eyebrow: 'Plan & Quotas',
     title: 'Usage windows and AI credits',
     description:
       'Track your 5-hour session and 7-day weekly remaining percentages separately from purchased Extra AI Credits and storage.',
   },
   entitlements: {
     label: 'Entitlements',
-    eyebrow: 'App Access',
     title: 'Application entitlements',
     description:
       'Inspect active subscriptions, permanent one-time app grants, and access sources attached to your Aryuki account.',
   },
   notifications: {
     label: 'Notifications',
-    eyebrow: 'Message Center',
     title: 'Billing notifications and preferences',
     description:
       'Read billing, quota, storage, and app release messages alongside your active notification delivery preferences.',
@@ -78,6 +97,7 @@ const SECTION_META: Record<
 
 const NAV_ITEMS = [
   { id: 'billing' as const, label: 'Billing', icon: CreditCard },
+  { id: 'orders' as const, label: 'Orders', icon: Receipt },
   { id: 'usage' as const, label: 'Usage', icon: Gauge },
   { id: 'entitlements' as const, label: 'Entitlements', icon: LayoutGrid },
   { id: 'notifications' as const, label: 'Notifications', icon: Bell },
@@ -88,21 +108,73 @@ const { theme, setTheme } = useThemeMode();
 function parseHashSection(): NavSection {
   if (typeof window === 'undefined') return 'billing';
   const cleaned = window.location.hash.replace(/^#\/?/, '').trim().toLowerCase();
+  if (cleaned === 'transactions') return 'orders';
   return (VALID_SECTIONS as string[]).includes(cleaned) ? (cleaned as NavSection) : 'billing';
+}
+
+function detectCheckoutReturn(): 'returned' | 'canceled' | null {
+  if (typeof window === 'undefined') return null;
+  const params = new URLSearchParams(window.location.search);
+  const checkout = params.get('checkout')?.trim().toLowerCase();
+  if (
+    checkout === 'cancel' ||
+    checkout === 'canceled' ||
+    checkout === 'cancelled' ||
+    params.get('canceled') === '1'
+  ) {
+    return 'canceled';
+  }
+  if (
+    checkout === 'success' ||
+    checkout === 'return' ||
+    checkout === 'complete' ||
+    params.has('session_id')
+  ) {
+    return 'returned';
+  }
+  return null;
 }
 
 const activeSection = ref<NavSection>(parseHashSection());
 const refreshing = ref(false);
+const signingOut = ref(false);
+const logoutError = ref<string | null>(null);
 const statusAnnouncement = ref('');
 const showDiagnostics = ref(false);
+const checkoutReturnNotice = ref<'returned' | 'canceled' | null>(detectCheckoutReturn());
 
+const sessionState = ref<ResourceState<SessionResponse>>({ kind: 'loading' });
 const catalogState = ref<ResourceState<CatalogResponse>>({ kind: 'loading' });
+const ordersState = ref<ResourceState<OrdersResponse>>({ kind: 'loading' });
 const usageState = ref<ResourceState<UsageSummary>>({ kind: 'loading' });
 const entitlementsState = ref<ResourceState<EntitlementsResponse>>({ kind: 'loading' });
 const notificationsState = ref<ResourceState<NotificationsResponse>>({ kind: 'loading' });
 const preferencesState = ref<ResourceState<NotificationPreferencesResponse>>({ kind: 'loading' });
 
+const operationTracker = new CheckoutOperationTracker();
+const checkoutItem = ref<CatalogItem | null>(null);
+const checkoutQuantity = ref(1);
+const checkoutSubmitting = ref(false);
+const checkoutResult = ref<CheckoutSessionResult | null>(null);
+const activeOperationId = ref<string | null>(null);
+
 const currentMeta = computed(() => SECTION_META[activeSection.value]);
+const loginUrl = computed(() => buildLoginUrl(activeSection.value));
+
+const isAuthenticated = computed(
+  () => sessionState.value.kind === 'ready' && sessionState.value.data.authenticated,
+);
+
+const sessionDisplayLabel = computed(() => {
+  if (sessionState.value.kind !== 'ready' || !sessionState.value.data.authenticated) {
+    return null;
+  }
+  return (
+    sessionState.value.data.display_name ||
+    sessionState.value.data.email ||
+    'Signed in'
+  );
+});
 
 const unreadCount = computed(() =>
   notificationsState.value.kind === 'ready' ? notificationsState.value.data.unread_count : 0,
@@ -110,11 +182,25 @@ const unreadCount = computed(() =>
 
 const diagnostics = computed<EndpointDiagnostic[]>(() => [
   {
+    id: 'session',
+    label: 'Billing Session',
+    endpoint: BILLING_ENDPOINTS.session,
+    requiresAuth: true,
+    state: sessionState.value,
+  },
+  {
     id: 'catalog',
     label: 'Public Catalog',
     endpoint: BILLING_ENDPOINTS.catalog,
     requiresAuth: false,
     state: catalogState.value,
+  },
+  {
+    id: 'orders',
+    label: 'Orders & Transactions',
+    endpoint: BILLING_ENDPOINTS.orders,
+    requiresAuth: true,
+    state: ordersState.value,
   },
   {
     id: 'usage',
@@ -154,6 +240,8 @@ function diagnosticLabel(state: ResourceState<unknown>): string {
       return 'HTTP 200 · Ready';
     case 'unauthenticated':
       return `HTTP ${state.status} · Sign in required`;
+    case 'forbidden':
+      return `HTTP ${state.status} · Forbidden`;
     case 'not_enabled':
       return `HTTP ${state.status} · Not enabled`;
     case 'unavailable':
@@ -163,9 +251,19 @@ function diagnosticLabel(state: ResourceState<unknown>): string {
   }
 }
 
+async function loadSession() {
+  sessionState.value = { kind: 'loading' };
+  sessionState.value = await fetchResource(BILLING_ENDPOINTS.session, parseSessionResponse);
+}
+
 async function loadCatalog() {
   catalogState.value = { kind: 'loading' };
   catalogState.value = await fetchResource(BILLING_ENDPOINTS.catalog, parseCatalogResponse);
+}
+
+async function loadOrders() {
+  ordersState.value = { kind: 'loading' };
+  ordersState.value = await fetchResource(BILLING_ENDPOINTS.orders, parseOrdersResponse);
 }
 
 async function loadUsage() {
@@ -200,7 +298,9 @@ async function loadPreferences() {
 async function refreshAll(announce = false) {
   refreshing.value = true;
   await Promise.all([
+    loadSession(),
     loadCatalog(),
+    loadOrders(),
     loadUsage(),
     loadEntitlements(),
     loadNotifications(),
@@ -209,6 +309,96 @@ async function refreshAll(announce = false) {
   refreshing.value = false;
   if (announce) {
     statusAnnouncement.value = 'Refreshed live billing endpoints.';
+  }
+}
+
+async function handleSignOut() {
+  if (signingOut.value) return;
+  signingOut.value = true;
+  logoutError.value = null;
+  const result = await logoutSession();
+  signingOut.value = false;
+
+  if (result.kind === 'ok') {
+    operationTracker.clearAll();
+    checkoutItem.value = null;
+    checkoutResult.value = null;
+    activeOperationId.value = null;
+    statusAnnouncement.value = 'Signed out of Aryuki Billing.';
+    await refreshAll(false);
+    return;
+  }
+
+  logoutError.value = result.message;
+  statusAnnouncement.value = 'Sign out failed.';
+}
+
+function openCheckout(item: CatalogItem) {
+  if (!item.priceCode) return;
+  checkoutItem.value = item;
+  checkoutQuantity.value = 1;
+  checkoutResult.value = null;
+  activeOperationId.value = operationTracker.peek(item.priceCode, 1);
+}
+
+function closeCheckout() {
+  if (checkoutSubmitting.value) return;
+  checkoutItem.value = null;
+  checkoutResult.value = null;
+  activeOperationId.value = null;
+}
+
+function handleCheckoutQuantityChange(nextQuantity: number) {
+  checkoutQuantity.value = nextQuantity;
+  checkoutResult.value = null;
+  const priceCode = checkoutItem.value?.priceCode;
+  activeOperationId.value = priceCode ? operationTracker.peek(priceCode, nextQuantity) : null;
+}
+
+async function submitCheckout() {
+  const item = checkoutItem.value;
+  if (!item || !item.priceCode || checkoutSubmitting.value) return;
+
+  const priceCode = item.priceCode;
+  const quantity = checkoutQuantity.value;
+  const operationId = operationTracker.getOrCreate(priceCode, quantity);
+
+  activeOperationId.value = operationId;
+  checkoutSubmitting.value = true;
+  checkoutResult.value = null;
+
+  const result = await createCheckoutSession({
+    price_code: priceCode,
+    quantity,
+    operation_id: operationId,
+  });
+
+  checkoutSubmitting.value = false;
+  checkoutResult.value = result;
+
+  if (result.kind === 'ready') {
+    const trustedUrl = validateStripeCheckoutUrl(result.data.url);
+    if (!trustedUrl) {
+      checkoutResult.value = {
+        kind: 'untrusted_redirect',
+        status: 200,
+        orderId: result.data.order_id,
+        operationId,
+        message:
+          'Redirect blocked: the server returned a checkout URL outside https://checkout.stripe.com/.',
+      };
+      return;
+    }
+    operationTracker.reset(priceCode, quantity);
+    statusAnnouncement.value = 'Stripe Checkout session ready. Redirecting.';
+    if (typeof window !== 'undefined') {
+      window.location.assign(trustedUrl);
+    }
+    return;
+  }
+
+  if (result.kind === 'unauthenticated') {
+    void loadSession();
   }
 }
 
@@ -290,7 +480,7 @@ onUnmounted(() => {
       </div>
 
       <div class="sidebar-footer">
-        <p class="nav-section-label">Documentation &amp; Account</p>
+        <p class="nav-section-label">Documentation &amp; Session</p>
         <a class="sidebar-link" href="/user/docs">
           <span class="sidebar-link-lead">
             <BookOpen :size="16" :stroke-width="1.75" aria-hidden="true" />
@@ -303,16 +493,27 @@ onUnmounted(() => {
             <span>Developer Docs</span>
           </span>
         </a>
+        <button
+          v-if="isAuthenticated"
+          type="button"
+          class="sidebar-link sidebar-action-btn"
+          :disabled="signingOut"
+          @click="handleSignOut"
+        >
+          <span class="sidebar-link-lead">
+            <LogOut :size="16" :stroke-width="1.75" aria-hidden="true" />
+            <span>{{ signingOut ? 'Signing out…' : 'Sign Out' }}</span>
+          </span>
+        </button>
         <a
+          v-else
           class="sidebar-link"
-          :href="ACCOUNT_LOGIN_URL"
-          rel="noopener noreferrer"
+          :href="BILLING_LOGIN_URL"
         >
           <span class="sidebar-link-lead">
             <LogIn :size="16" :stroke-width="1.75" aria-hidden="true" />
-            <span>Account Sign In</span>
+            <span>Sign In</span>
           </span>
-          <ExternalLink :size="14" :stroke-width="1.75" aria-hidden="true" />
         </a>
       </div>
     </aside>
@@ -321,10 +522,6 @@ onUnmounted(() => {
       <main id="main-content" tabindex="-1" class="billing-container">
         <header class="ui-page-header">
           <div class="header-copy">
-            <div class="eyebrow-pill">
-              <Activity :size="14" :stroke-width="1.75" aria-hidden="true" />
-              <span>{{ currentMeta.eyebrow }}</span>
-            </div>
             <h1 class="page-title">{{ currentMeta.title }}</h1>
             <p class="page-description">{{ currentMeta.description }}</p>
           </div>
@@ -346,10 +543,35 @@ onUnmounted(() => {
               />
               <span>Refresh</span>
             </button>
+
+            <template v-if="sessionState.kind === 'loading'">
+              <span class="status-pill session-pill" aria-live="polite">
+                <RefreshCw :size="14" :stroke-width="1.75" class="spin-icon" aria-hidden="true" />
+                <span>Checking session…</span>
+              </span>
+            </template>
+
+            <template v-else-if="isAuthenticated">
+              <span class="status-pill status-pill--success session-pill">
+                <UserCheck :size="14" :stroke-width="1.75" aria-hidden="true" />
+                <span class="session-pill-label">{{ sessionDisplayLabel }}</span>
+              </span>
+              <button
+                type="button"
+                class="ui-button-secondary"
+                :disabled="signingOut"
+                :aria-busy="signingOut"
+                @click="handleSignOut"
+              >
+                <LogOut :size="16" :stroke-width="1.75" aria-hidden="true" />
+                <span>{{ signingOut ? 'Signing out…' : 'Sign Out' }}</span>
+              </button>
+            </template>
+
             <a
+              v-else
               class="ui-button-primary"
-              :href="ACCOUNT_LOGIN_URL"
-              rel="noopener noreferrer"
+              :href="loginUrl"
             >
               <LogIn :size="16" :stroke-width="1.75" aria-hidden="true" />
               <span>Sign In</span>
@@ -357,24 +579,64 @@ onUnmounted(() => {
           </div>
         </header>
 
+        <div
+          v-if="logoutError"
+          class="inline-notice inline-notice--danger"
+          role="alert"
+        >
+          <div class="inline-notice-row">
+            <div class="inline-notice-copy">
+              <div class="inline-notice-head">
+                <AlertCircle :size="16" :stroke-width="1.75" aria-hidden="true" />
+                <strong>Unable to sign out</strong>
+              </div>
+              <p class="inline-notice-body">{{ logoutError }}</p>
+            </div>
+            <button
+              type="button"
+              class="ui-icon-button"
+              aria-label="Dismiss sign-out error"
+              @click="logoutError = null"
+            >
+              <X :size="16" :stroke-width="1.75" aria-hidden="true" />
+            </button>
+          </div>
+        </div>
+
         <p class="sr-only" role="status" aria-live="polite">{{ statusAnnouncement }}</p>
 
         <div :key="activeSection" class="section-panel">
           <BillingSection
             v-if="activeSection === 'billing'"
+            :session-state="sessionState"
             :catalog-state="catalogState"
+            :orders-state="ordersState"
             :usage-state="usageState"
             :entitlements-state="entitlementsState"
-            :notifications-state="notificationsState"
             :retrying="refreshing"
+            :login-url="BILLING_LOGIN_URL"
+            :checkout-return-notice="checkoutReturnNotice"
             @navigate="navigateTo"
             @retry-catalog="loadCatalog"
+            @retry-orders="loadOrders"
+            @refresh-all="refreshAll(true)"
+            @dismiss-return-notice="checkoutReturnNotice = null"
+            @start-checkout="openCheckout"
+          />
+
+          <OrdersSection
+            v-else-if="activeSection === 'orders'"
+            :state="ordersState"
+            :retrying="refreshing"
+            :login-url="buildLoginUrl('orders')"
+            @retry="loadOrders"
           />
 
           <UsageSection
             v-else-if="activeSection === 'usage'"
             :state="usageState"
             :retrying="refreshing"
+            :login-url="buildLoginUrl('usage')"
             @retry="loadUsage"
           />
 
@@ -382,6 +644,7 @@ onUnmounted(() => {
             v-else-if="activeSection === 'entitlements'"
             :state="entitlementsState"
             :retrying="refreshing"
+            :login-url="buildLoginUrl('entitlements')"
             @retry="loadEntitlements"
           />
 
@@ -390,6 +653,7 @@ onUnmounted(() => {
             :notifications-state="notificationsState"
             :preferences-state="preferencesState"
             :retrying="refreshing"
+            :login-url="buildLoginUrl('notifications')"
             @retry-notifications="loadNotifications"
             @retry-preferences="loadPreferences"
           />
@@ -414,6 +678,19 @@ onUnmounted(() => {
     </div>
   </div>
 
+  <CheckoutDialog
+    :open="checkoutItem !== null"
+    :item="checkoutItem"
+    :quantity="checkoutQuantity"
+    :submitting="checkoutSubmitting"
+    :operation-id="activeOperationId"
+    :result="checkoutResult"
+    :login-url="BILLING_LOGIN_URL"
+    @close="closeCheckout"
+    @update:quantity="handleCheckoutQuantityChange"
+    @submit="submitCheckout"
+  />
+
   <AppDialog
     :open="showDiagnostics"
     title="Billing API Endpoint Status"
@@ -421,7 +698,7 @@ onUnmounted(() => {
     @close="showDiagnostics = false"
   >
     <p>
-      This shell reads exclusively from live Billing API routes and never displays placeholder balances or fabricated records.
+      This shell reads exclusively from live Billing API routes and never displays placeholder balances, fabricated orders, or simulated checkout states.
     </p>
     <div class="grouped-list">
       <div v-for="entry in diagnostics" :key="entry.id" class="list-row">
@@ -435,7 +712,9 @@ onUnmounted(() => {
             :class="{
               'status-pill--success': entry.state.kind === 'ready',
               'status-pill--warning':
-                entry.state.kind === 'not_enabled' || entry.state.kind === 'unavailable',
+                entry.state.kind === 'not_enabled' ||
+                entry.state.kind === 'unavailable' ||
+                entry.state.kind === 'forbidden',
               'status-pill--danger': entry.state.kind === 'error',
             }"
           >
