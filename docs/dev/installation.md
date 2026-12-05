@@ -1,8 +1,8 @@
 ## 安装正式 SDK
 
-Auth、Billing、Storage 的 0.1.0-alpha.2 是未发布候选。候选采用 App 范围撤销、PP attachment 方法，以及仅限 Billing 同源页面使用的 BillingBrowserClient Checkout/Portal。下文 GitHub Packages 指令仍用于已发布版本。
+Auth、Billing、Storage 的 0.1.0-alpha.2 支持 App 范围撤销、PP attachment 方法，以及通过 Billing 同源页面的 BillingBrowserClient 启动 Checkout 或 Portal。
 
-七个预发行包的版本统一为 `0.1.0-alpha.1`，通过 GitHub Packages 上 `aryuki-dev` 组织的包读取授权安装。在项目 `.npmrc` 添加：
+Auth、Billing、Storage 为 `0.1.0-alpha.2`，其余四个包为 `0.1.0-alpha.1`，通过 GitHub Packages 上 `aryuki-dev` 组织的包读取授权安装。在项目 `.npmrc` 添加：
 
 ~~~ini
 @aryuki-dev:registry=https://npm.pkg.github.com
@@ -12,7 +12,7 @@ Auth、Billing、Storage 的 0.1.0-alpha.2 是未发布候选。候选采用 App
 
 ~~~powershell
 npm.cmd login --scope=@aryuki-dev --auth-type=legacy --registry=https://npm.pkg.github.com
-npm.cmd install --save-exact @aryuki-dev/shared-types@0.1.0-alpha.1 @aryuki-dev/auth-sdk@0.1.0-alpha.1 @aryuki-dev/billing-sdk@0.1.0-alpha.1
+npm.cmd install --save-exact @aryuki-dev/shared-types@0.1.0-alpha.1 @aryuki-dev/auth-sdk@0.1.0-alpha.2 @aryuki-dev/billing-sdk@0.1.0-alpha.2
 ~~~
 
 项目可按需安装 `@aryuki-dev/ai-sdk`、`@aryuki-dev/storage-sdk`、`@aryuki-dev/transfer-client` 和 `@aryuki-dev/storage-vue`。各包链接、Cloudflare Workers Builds 配置和可运行示例见 [AuthCenter SDK 接入指南](https://accounts.aryuki.com/dev/docs/en/sdk-packages-and-subapp-integration)。

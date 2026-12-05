@@ -51,6 +51,16 @@ export function stripeClient(env) {
       await confirmAccount();
       return send('checkout/sessions/' + id + '?expand%5B%5D=line_items');
     },
+    async getRefund(id) {
+      if (!/^re_[A-Za-z0-9_]{1,125}$/.test(id ?? '')) throw new Error('Invalid refund ID');
+      await confirmAccount();
+      return send('refunds/' + id);
+    },
+    async getCharge(id) {
+      if (!/^ch_[A-Za-z0-9_]{1,125}$/.test(id ?? '')) throw new Error('Invalid charge ID');
+      await confirmAccount();
+      return send('charges/' + id);
+    },
     async expireSession(id) {
       if (!sessionId.test(id ?? '')) throw new Error('Invalid Checkout session ID');
       await confirmAccount();

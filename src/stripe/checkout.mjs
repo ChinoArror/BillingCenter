@@ -1,11 +1,13 @@
 import { accountPrincipal, apiError, noStore, validWriteOrigin } from '../account-session.mjs';
 import { readJsonBody } from '../json-body.mjs';
 import { stripeClient } from './adapter.mjs';
+import { checkoutCurrency } from './currency.mjs';
 
 const validCode = /^[A-Za-z0-9_-]{1,128}$/;
 const validOperation = /^[A-Za-z0-9_-]{12,128}$/;
 const eligible = `p.kind = 'lifetime_access' AND p.state = 'live' AND a.status = 'active' AND a.access_model = 'lifetime'
-  AND r.active = 1 AND r.billing_interval IS NULL AND r.unit_amount > 0 AND p.generation = r.product_generation
+  AND r.active = 1 AND r.billing_interval IS NULL AND r.unit_amount > 0 AND r.currency = '${checkoutCurrency}'
+  AND p.generation = r.product_generation
   AND p.stripe_account = r.stripe_account AND p.stripe_mode = r.stripe_mode`;
 const purchasable = `EXISTS (SELECT 1 FROM prices r JOIN products p ON p.product_id = r.product_id
   JOIN registered_apps a ON a.app_id = p.app_id WHERE r.price_code = orders.price_code AND r.version = orders.price_version
@@ -77,7 +79,9 @@ async function closeHeld(env, stripe, orderId, sessionId) {
 }
 
 export async function startCheckout(env, stripe, userUuid, input, publicOrigin) {
-  if (!stripe || env.STRIPE_CHECKOUT_ENABLED !== 'true') return apiError('checkout_unavailable', 503);
+  if (!stripe || env.STRIPE_CHECKOUT_ENABLED !== 'true' || (env.ENVIRONMENT === 'production' && !env.STRIPE_WEBHOOK_SECRET)) {
+    return apiError('checkout_unavailable', 503);
+  }
   const { price_code: priceCode, operation_id: operation, quantity } = input ?? {};
   if (typeof priceCode !== 'string' || !validCode.test(priceCode) || typeof operation !== 'string'
       || !validOperation.test(operation) || quantity !== 1) return apiError('invalid_checkout_request', 400);
@@ -158,18 +162,24 @@ export async function settleCheckoutEvent(env, stripe, event) {
     return;
   }
   const lines = session.line_items;
-  if (!hasQuote(session, order)
+  const paymentIntent = session.payment_intent;
+  if (!hasQuote(session, order) || !/^pi_[A-Za-z0-9_]{1,125}$/.test(paymentIntent ?? '')
+      || (order.stripe_payment_intent_id && order.stripe_payment_intent_id !== paymentIntent)
       || !lines || lines.has_more || lines.data?.length !== 1 || lines.data[0].price?.id !== order.stripe_price_id
       || lines.data[0].quantity !== order.quantity) throw new Error('Unexpected Checkout settlement totals');
   await db.batch([
-    db.prepare(`UPDATE orders SET stripe_session_id = ?, checkout_state = 'complete', checkout_url = NULL,
-      payment_status = 'paid', updated_at = ? WHERE order_id = ? AND (stripe_session_id IS NULL OR stripe_session_id = ?)`)
-      .bind(session.id, now(), orderId, session.id),
+    db.prepare(`UPDATE orders SET stripe_session_id = ?, stripe_payment_intent_id = ?, checkout_state = 'complete', checkout_url = NULL,
+      payment_status = 'paid', updated_at = ? WHERE order_id = ? AND (stripe_session_id IS NULL OR stripe_session_id = ?)
+        AND (stripe_payment_intent_id IS NULL OR stripe_payment_intent_id = ?)`)
+      .bind(session.id, paymentIntent, now(), orderId, session.id, paymentIntent),
     db.prepare(`INSERT INTO app_entitlements (entitlement_id, user_uuid, app_id, source, source_event_id, permanent)
       SELECT order_id, user_uuid, app_id, 'stripe_lifetime', order_id, 1 FROM orders
-      WHERE order_id = ? AND stripe_session_id = ? AND payment_status = 'paid' AND EXISTS (
+      WHERE order_id = ? AND stripe_session_id = ? AND stripe_payment_intent_id = ? AND payment_status = 'paid'
+      AND unit_amount * quantity > (SELECT COALESCE(SUM(amount),0) FROM stripe_refunds
+        WHERE order_id = orders.order_id AND status = 'succeeded')
+      AND EXISTS (
         SELECT 1 FROM registered_apps WHERE app_id = orders.app_id AND status = 'active')
-      ON CONFLICT(user_uuid,app_id,source,source_event_id) DO NOTHING`).bind(orderId, session.id),
+      ON CONFLICT(user_uuid,app_id,source,source_event_id) DO NOTHING`).bind(orderId, session.id, paymentIntent),
     db.prepare(`UPDATE orders SET fulfillment_status = CASE WHEN EXISTS (
       SELECT 1 FROM app_entitlements WHERE entitlement_id = orders.order_id AND source = 'stripe_lifetime'
     ) THEN 'fulfilled' ELSE 'manual_review' END, updated_at = ?
@@ -184,12 +194,20 @@ export async function commerceRoute(path, request, env, ingress) {
   if (checkout && !validWriteOrigin(request, ingress)) return apiError('invalid_origin', 403);
   const principal = await accountPrincipal(request, env, ingress);
   if (principal instanceof Response) return principal;
+  if (principal.userUuid === 'admin') return apiError('personal_account_required',403);
   try {
     if (!checkout) {
-      const { results } = await env.DB.prepare(`SELECT order_id, price_code, quantity, currency, unit_amount,
-        CASE WHEN fulfillment_status = 'fulfilled' THEN 'fulfilled' WHEN fulfillment_status = 'manual_review' THEN 'review'
+      const { results } = await env.DB.prepare(`SELECT order_id, price_code, quantity, currency, unit_amount, refunded_amount,
+        CASE WHEN refunded_amount = unit_amount * quantity THEN 'refunded'
+          WHEN refund_pending THEN 'refund_pending' WHEN refunded_amount > 0 THEN 'partially_refunded'
+          WHEN fulfillment_status = 'fulfilled' THEN 'fulfilled' WHEN fulfillment_status = 'manual_review' THEN 'review'
           WHEN payment_status <> 'unpaid' THEN payment_status ELSE checkout_state END AS status, created_at
-        FROM orders WHERE user_uuid = ? AND stripe_account = ? AND stripe_mode = ? ORDER BY created_at DESC, order_id LIMIT 50`)
+        FROM (SELECT o.*,
+          (SELECT COALESCE(SUM(amount),0) FROM stripe_refunds WHERE order_id=o.order_id AND status='succeeded') AS refunded_amount,
+          EXISTS(SELECT 1 FROM stripe_refunds WHERE order_id=o.order_id AND status IN ('requires_action','pending')) AS refund_pending
+          FROM orders o WHERE user_uuid = ? AND stripe_account = ? AND stripe_mode = ?
+          ORDER BY created_at DESC, order_id LIMIT 50)
+        ORDER BY created_at DESC, order_id`)
         .bind(principal.userUuid, env.STRIPE_ACCOUNT_ID ?? '', env.STRIPE_WEBHOOK_MODE ?? '').all();
       return json({ items: results.map(order => ({ ...order, created_at: new Date(order.created_at * 1000).toISOString() })) });
     }

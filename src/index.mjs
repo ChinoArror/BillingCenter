@@ -4,6 +4,9 @@ import { readCatalog } from './catalog.mjs';
 import { accountPrincipal, accountRoute, billingAdminScopes, noStore, workspacePath } from './account-session.mjs';
 import { accountData } from './account-data.mjs';
 import { commerceRoute } from './stripe/checkout.mjs';
+import { listRefunds } from './stripe/refunds.mjs';
+import { stripeClient } from './stripe/adapter.mjs';
+import { checkoutCurrency } from './stripe/currency.mjs';
 import { portalRoute } from './stripe/portal.mjs';
 import { drainStripeInbox } from './stripe/reconcile.mjs';
 import { aiRoute } from './ai/gateway.mjs';
@@ -29,6 +32,7 @@ export default {
     const ingress = await resolveIngress(request, env);
     if (!ingress) return rejectIngress();
     if (url.pathname==='/v1/admin/overview' && request.method==='GET') return adminOverview(request,env,ingress);
+    if (url.pathname==='/v1/admin/refunds') return listRefunds(request,env,ingress);
     if (url.pathname.startsWith('/v1/admin/storage/') || url.pathname === '/v1/storage/reconcile') {
       const response = await storageOperationsAdmin(url.pathname,request,env,ingress);
       if (response) return response;
@@ -134,7 +138,9 @@ async function health(env) {
     ]);
     const authReady = auth ? auth.ok : null;
     const ready = Boolean(schema) && authReady !== false;
-    return Response.json({ ready, service: 'aryuki-billing-worker', mode: env.RELEASE_MODE ?? 'local', authReady }, { status: ready ? 200 : 503, headers });
+    return Response.json({ ready, service: 'aryuki-billing-worker', mode: env.RELEASE_MODE ?? 'local', authReady,
+      checkout:{ enabled:env.STRIPE_CHECKOUT_ENABLED === 'true', currency:checkoutCurrency.toUpperCase(),
+        configured:Boolean(stripeClient(env) && env.STRIPE_WEBHOOK_SECRET) } }, { status: ready ? 200 : 503, headers });
   } catch {
     return Response.json({ ready: false, service: 'aryuki-billing-worker' }, { status: 503, headers });
   }

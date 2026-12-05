@@ -99,3 +99,13 @@ test('a signed checkout for another service is acknowledged without storing an e
     sqlite.close();
   }
 });
+
+test('a Stripe Dashboard refund can enter the signed inbox without service metadata', async () => {
+  const {sqlite,env} = database();
+  try {
+    const refund = {...event,id:'evt_refund_fixture',type:'refund.updated',
+      data:{object:{id:'re_fixture',object:'refund',reason:'requested_by_customer'}}};
+    assert.deepEqual(await (await worker.fetch(post(JSON.stringify(refund)),env)).json(),{received:true});
+    assert.equal(sqlite.prepare('SELECT stripe_object_id FROM stripe_events').get().stripe_object_id,'re_fixture');
+  } finally { sqlite.close(); }
+});

@@ -1,5 +1,6 @@
 import { stripeClient } from './adapter.mjs';
 import { settleCheckoutEvent } from './checkout.mjs';
+import { refundEvents, settleRefundEvent } from './refunds.mjs';
 
 const time = () => Math.floor(Date.now() / 1000);
 
@@ -16,10 +17,11 @@ export async function drainStripeInbox(env, stripe = stripeClient(env)) {
         SELECT account, mode, event_id FROM stripe_events WHERE account = ? AND mode = ?
           AND ((status = 'pending' AND retry_at <= ?) OR (status = 'processing' AND lease_until <= ?))
         ORDER BY received_at, event_id LIMIT 1
-      ) RETURNING event_id, event_type, stripe_object_id, attempts`).bind(lease, now + 120, account, mode, now, now).first();
+      ) RETURNING event_id, event_type, stripe_object_id, provider_created_at, attempts`).bind(lease, now + 120, account, mode, now, now).first();
     if (!event) break;
     try {
-      await settleCheckoutEvent(env, stripe, event);
+      if (refundEvents.has(event.event_type)) await settleRefundEvent(env, stripe, event);
+      else await settleCheckoutEvent(env, stripe, event);
       await db.prepare(`UPDATE stripe_events SET status = 'processed', lease_id = NULL, lease_until = NULL
         WHERE account = ? AND mode = ? AND event_id = ? AND lease_id = ?`).bind(account, mode, event.event_id, lease).run();
     } catch {

@@ -78,7 +78,7 @@ test('catalog admin independently configures listing and detail with scope check
   const f = fixture();
   try {
     f.sqlite.exec(`INSERT INTO products VALUES ('sample',NULL,'Base title','Base description','lifetime_access',1,'live','acct_fixture','test','prod_example');
-      INSERT INTO prices VALUES ('sample-offer',1,'sample',1,'usd',950,NULL,'acct_fixture','test','price_example',1);`);
+      INSERT INTO prices VALUES ('sample-offer',1,'sample',1,'hkd',950,NULL,'acct_fixture','test','price_example',1);`);
     const start = await f.call('/auth/login');
     const browser = start.headers.get('set-cookie').split(';')[0];
     const state = new URL(start.headers.get('location')).searchParams.get('state');

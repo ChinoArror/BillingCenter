@@ -17,6 +17,7 @@ test('the public catalog only exposes current-generation prices for active produ
       INSERT INTO prices VALUES ('sandbox',1,'p',2,'hkd',120,NULL,'acct_catalog','test','price_test',1);
       INSERT INTO prices VALUES ('other-account',1,'p',2,'hkd',120,NULL,'acct_other','live','price_other',1);
       INSERT INTO prices VALUES ('current',1,'p',2,'hkd',120,NULL,'acct_catalog','live','price_current',1);
+      INSERT INTO prices VALUES ('foreign',1,'p',2,'usd',120,NULL,'acct_catalog','live','price_foreign',1);
     `);
     const env = {
       STRIPE_ACCOUNT_ID: 'acct_catalog', STRIPE_WEBHOOK_MODE: 'live',

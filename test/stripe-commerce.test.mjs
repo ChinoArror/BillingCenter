@@ -3,16 +3,19 @@ import { readFileSync } from 'node:fs';
 import { DatabaseSync } from 'node:sqlite';
 import test from 'node:test';
 import { startCheckout, settleCheckoutEvent } from '../src/stripe/checkout.mjs';
+import { settleRefundEvent } from '../src/stripe/refunds.mjs';
 
 function fixture() {
   const sqlite = new DatabaseSync(':memory:');
   sqlite.exec('PRAGMA foreign_keys=ON');
-  for (const file of ['0001_billing_core.sql', '0002_stripe_events.sql', '0003_catalog.sql', '0005_checkout.sql']) {
+  for (const file of ['0001_billing_core.sql', '0002_stripe_events.sql', '0003_catalog.sql', '0005_checkout.sql',
+    '0013_stripe_refund_ledger.sql']) {
     sqlite.exec(readFileSync(new URL('../migrations/' + file, import.meta.url), 'utf8'));
   }
   sqlite.exec(`INSERT INTO registered_apps VALUES ('demo',1,'lifetime','active');
     INSERT INTO products VALUES ('product','demo','Private fixture',NULL,'lifetime_access',1,'live','acct_fixture','test','prod_fixture');
-    INSERT INTO prices VALUES ('buy',1,'product',1,'usd',950,NULL,'acct_fixture','test','price_fixture',1);`);
+    INSERT INTO prices VALUES ('buy',1,'product',1,'hkd',950,NULL,'acct_fixture','test','price_fixture',1);
+    INSERT INTO prices VALUES ('wrong-currency',1,'product',1,'usd',950,NULL,'acct_fixture','test','price_usd',1);`);
   const db = { prepare(sql) {
     let values = [];
     const statement = { bind(...args) { values = args; return statement; },
@@ -35,7 +38,8 @@ function fixture() {
     async createSession(order) {
       attempts++;
       session = { id:'cs_fixture', object:'checkout.session', mode:'payment', livemode:false, customer:'cus_fixture',
-        client_reference_id:order.order_id, status:'open', payment_status:'unpaid', currency:'usd', amount_total:950,
+        client_reference_id:order.order_id, status:'open', payment_status:'unpaid', currency:'hkd', amount_total:950,
+        payment_intent:'pi_fixture',
         url:'https://checkout.stripe.com/c/pay/cs_fixture', metadata:{aryuki_service:'billing',aryuki_order_id:order.order_id},
         line_items:{has_more:false,data:[{price:{id:'price_fixture'},quantity:1}]} };
       await creationHook?.();
@@ -47,12 +51,14 @@ function fixture() {
   const start = (operation = 'fixture-operation-1', price = 'buy') => startCheckout(env, stripe, 'user-a',
     { operation_id:operation, price_code:price, quantity:1 }, 'https://billing.example.invalid');
   const settle = () => settleCheckoutEvent(env, stripe, { stripe_object_id:'cs_fixture' });
-  return { sqlite, start, settle, attempts:()=>attempts, session:()=>session, hook:value=>{creationHook=value;} };
+  return { sqlite, env, stripe, start, settle, attempts:()=>attempts, session:()=>session, hook:value=>{creationHook=value;} };
 }
 
 test('Checkout reuses a persistent intent and only one paid Stripe session grants permanent access', async () => {
   const f = fixture();
   try {
+    assert.equal((await f.start('invalid-currency-op','wrong-currency')).status,409);
+    assert.equal(f.attempts(),0);
     const started = await f.start();
     assert.equal(started.status,200);
     assert.deepEqual(await (await f.start()).json(),await started.json());
@@ -65,6 +71,47 @@ test('Checkout reuses a persistent intent and only one paid Stripe session grant
     await f.settle(); await f.settle();
     assert.deepEqual({...f.sqlite.prepare('SELECT user_uuid, permanent, source FROM app_entitlements').get()},
       {user_uuid:'user-a',permanent:1,source:'stripe_lifetime'});
+  } finally { f.sqlite.close(); }
+});
+
+test('refunds preserve a partial grant, deduplicate provider updates, and revoke only the fully refunded order', async () => {
+  const f = fixture();
+  try {
+    const { order_id } = await (await f.start()).json();
+    const charge = {
+      object:'charge', id:'ch_fixture', livemode:false, paid:true, customer:'cus_fixture', amount_captured:950,
+      currency:'hkd', payment_intent:'pi_fixture',
+      metadata:{aryuki_service:'billing',aryuki_order_id:order_id},
+    };
+    const refund = { object:'refund', id:'re_partial', charge:charge.id, payment_intent:charge.payment_intent,
+      currency:'hkd', amount:300, status:'pending', reason:'requested_by_customer' };
+    f.stripe.getCharge = async () => charge;
+    f.stripe.getRefund = async () => refund;
+    const sync = time => settleRefundEvent(f.env,f.stripe,{stripe_object_id:refund.id,provider_created_at:time});
+    await assert.rejects(sync(100), /Waiting for Checkout/);
+    f.session().status='complete'; f.session().payment_status='paid';
+    await f.settle();
+    f.sqlite.exec(`INSERT INTO app_entitlements(entitlement_id,user_uuid,app_id,source,source_event_id,permanent)
+      VALUES ('grandfathered','user-a','demo','verified_import','legacy-order',1);`);
+    await sync(100);
+    refund.status='succeeded';
+    await sync(110);
+    await sync(110);
+    refund.status='pending';
+    await sync(100);
+    assert.equal(f.sqlite.prepare("SELECT status FROM stripe_refunds WHERE refund_id='re_partial'").get().status,'succeeded');
+    assert.equal(f.sqlite.prepare("SELECT revoked_at FROM app_entitlements WHERE entitlement_id=?").get(order_id).revoked_at,null);
+    refund.id='re_remaining'; refund.amount=650; refund.status='failed';
+    await sync(120);
+    assert.equal(f.sqlite.prepare("SELECT revoked_at FROM app_entitlements WHERE entitlement_id=?").get(order_id).revoked_at,null);
+    refund.id='re_full'; refund.status='succeeded'; refund.currency='usd';
+    await assert.rejects(sync(130), /does not match/);
+    refund.currency='hkd';
+    await sync(130);
+    await f.settle();
+    assert.ok(f.sqlite.prepare("SELECT revoked_at FROM app_entitlements WHERE entitlement_id=?").get(order_id).revoked_at);
+    assert.equal(f.sqlite.prepare("SELECT revoked_at FROM app_entitlements WHERE entitlement_id='grandfathered'").get().revoked_at,null);
+    assert.equal(f.sqlite.prepare("SELECT SUM(amount) AS n FROM stripe_refunds WHERE status='succeeded'").get().n,950);
   } finally { f.sqlite.close(); }
 });
 

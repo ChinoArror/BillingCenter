@@ -39,7 +39,7 @@
       "vars": {
         "ENVIRONMENT": "production",
         "RELEASE_MODE": "active",
-        "STRIPE_CHECKOUT_ENABLED": "false",
+        "STRIPE_CHECKOUT_ENABLED": "true",
         "STRIPE_PORTAL_ENABLED": "false",
         "SIGNUP_GIFTS_ENABLED": "false",
         "PRIVATE_STORAGE_ENABLED": "false",
