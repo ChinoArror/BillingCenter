@@ -67,6 +67,7 @@ import ProductDetailView from './components/ProductDetailView.vue';
 import AdminCatalogView from './components/AdminCatalogView.vue';
 import AdminStorageCheck from './components/AdminStorageCheck.vue';
 import AdminWorkspace from './components/AdminWorkspace.vue';
+import AdminRefunds from './components/AdminRefunds.vue';
 
 const VALID_SECTIONS: NavSection[] = ['billing', 'orders', 'usage', 'entitlements', 'notifications'];
 
@@ -185,6 +186,8 @@ const loginUrl = computed(() => userWorkspace || adminWorkspace || page.kind !==
   ? buildLoginUrlForPath(location.pathname + location.search) : '/auth/login');
 const isCatalogAdmin = computed(() => sessionState.value.kind === 'ready' && sessionState.value.data.catalog_admin);
 const isStorageAdmin = computed(() => sessionState.value.kind === 'ready' && sessionState.value.data.storage_admin);
+const canReviewRefunds = computed(() => sessionState.value.kind === 'ready' &&
+  sessionState.value.data.admin_scopes?.includes('payments:refund'));
 const workspace = computed(() => sessionState.value.kind === 'ready' ? sessionState.value.data.workspace : undefined);
 const workspaceDenied = computed(() => sessionState.value.kind === 'ready' && (adminWorkspace
   ? sessionState.value.data.principal_kind!=='admin'
@@ -525,6 +528,7 @@ onUnmounted(() => {
           <a class="ui-nav-pill" href="/dash" :aria-current="!adminArea?'page':undefined">Overview</a>
           <a v-if="isCatalogAdmin" class="ui-nav-pill" href="/dash/products" :aria-current="adminArea==='products'?'page':undefined">Products</a>
           <a v-if="isStorageAdmin" class="ui-nav-pill" href="/dash/storage" :aria-current="adminArea==='storage'?'page':undefined">Storage</a>
+          <a v-if="canReviewRefunds" class="ui-nav-pill" href="/dash/refunds" :aria-current="adminArea==='refunds'?'page':undefined">Refunds</a>
           <a class="ui-nav-pill" href="/">Public store</a>
         </nav>
         <nav v-else-if="userWorkspace && !workspaceDenied" class="nav-list" aria-label="Your Billing workspace">
@@ -606,13 +610,14 @@ onUnmounted(() => {
       <main id="main-content" tabindex="-1" class="billing-container">
         <header class="ui-page-header">
           <div class="header-copy">
-            <h1 v-if="page.kind !== 'product'" class="page-title">{{ adminWorkspace ? 'Billing administration' : userWorkspace ? (userNavigation.find(item=>item[0]===(userArea || ''))?.[1] || 'Your Billing') : page.kind === 'admin_catalog' ? 'Catalog administration' : page.kind === 'admin_storage' ? 'Storage integration check' : currentMeta.title }}</h1>
+            <h1 v-if="page.kind !== 'product'" class="page-title">{{ adminWorkspace ? (adminArea==='refunds' ? 'Refunds' : 'Billing administration') : userWorkspace ? (userNavigation.find(item=>item[0]===(userArea || ''))?.[1] || 'Your Billing') : page.kind === 'admin_catalog' ? 'Catalog administration' : page.kind === 'admin_storage' ? 'Storage integration check' : currentMeta.title }}</h1>
             <p v-if="page.kind === 'section' && !adminWorkspace" class="page-description">{{ currentMeta.description }}</p>
           </div>
 
           <div class="header-actions">
             <ThemeToggle :theme="theme" @change="setTheme" />
             <button
+              v-if="adminArea!=='refunds'"
               type="button"
               class="ui-button-secondary"
               :disabled="refreshing"
@@ -698,6 +703,7 @@ onUnmounted(() => {
             <AdminWorkspace v-if="!adminArea"/>
             <AdminCatalogView v-else-if="adminArea==='products' || adminArea==='prices'" :login-url="loginUrl"/>
             <AdminStorageCheck v-else-if="adminArea==='storage'" :login-url="loginUrl"/>
+            <AdminRefunds v-else-if="adminArea==='refunds'" :login-url="loginUrl"/>
             <p v-else class="ui-card">This management area is unavailable.</p>
           </template>
           <p v-else-if="userArea && !userViews[userArea]" class="ui-card">This section is unavailable.</p>

@@ -112,6 +112,9 @@ test('refunds preserve a partial grant, deduplicate provider updates, and revoke
     assert.ok(f.sqlite.prepare("SELECT revoked_at FROM app_entitlements WHERE entitlement_id=?").get(order_id).revoked_at);
     assert.equal(f.sqlite.prepare("SELECT revoked_at FROM app_entitlements WHERE entitlement_id='grandfathered'").get().revoked_at,null);
     assert.equal(f.sqlite.prepare("SELECT SUM(amount) AS n FROM stripe_refunds WHERE status='succeeded'").get().n,950);
+    refund.id='re_excess'; refund.amount=100;
+    await assert.rejects(sync(140), /Refund total exceeds original order/);
+    assert.equal(f.sqlite.prepare("SELECT SUM(amount) AS n FROM stripe_refunds WHERE status='succeeded'").get().n,950);
   } finally { f.sqlite.close(); }
 });
 
