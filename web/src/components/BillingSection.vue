@@ -26,7 +26,12 @@ import type {
   SessionResponse,
   UsageSummary,
 } from '../lib/api-types';
-import { ACCOUNT_LOGIN_URL, BILLING_ENDPOINTS, formatMoney } from '../lib/billing-api';
+import {
+  ACCOUNT_LOGIN_URL,
+  BILLING_ENDPOINTS,
+  buildProductPath,
+  formatMoney,
+} from '../lib/billing-api';
 import OrdersSection from './OrdersSection.vue';
 import StateCard from './StateCard.vue';
 
@@ -43,12 +48,17 @@ const props = defineProps<{
 
 const emit = defineEmits<{
   navigate: [section: NavSection];
+  openProduct: [productId: string];
   retryCatalog: [];
   retryOrders: [];
   refreshAll: [];
   dismissReturnNotice: [];
   startCheckout: [item: CatalogItem];
 }>();
+
+function canOpenDetail(item: CatalogItem): boolean {
+  return Boolean(item.detailAvailable && item.productId);
+}
 
 const isAuthenticated = computed(
   () => props.sessionState.kind === 'ready' && props.sessionState.data.authenticated,
@@ -253,19 +263,62 @@ const entitlementsSummary = computed(() => {
           :key="item.id"
           class="ui-card catalog-card"
         >
-          <div>
-            <div class="section-head">
-              <h3 class="section-heading">{{ item.name }}</h3>
-              <span v-if="item.status" class="status-pill">{{ item.status }}</span>
-            </div>
-            <p v-if="item.description" class="section-sub">{{ item.description }}</p>
+          <a
+            v-if="item.listingImageUrl && canOpenDetail(item)"
+            class="catalog-card-media-link"
+            :href="buildProductPath(item.productId!)"
+            :aria-label="`View details for ${item.name}`"
+            @click.prevent="emit('openProduct', item.productId!)"
+          >
+            <img
+              class="catalog-card-media"
+              :src="item.listingImageUrl"
+              alt=""
+              loading="lazy"
+              decoding="async"
+            />
+          </a>
+          <div
+            v-else-if="item.listingImageUrl"
+            class="catalog-card-media-frame"
+          >
+            <img
+              class="catalog-card-media"
+              :src="item.listingImageUrl"
+              :alt="item.name"
+              loading="lazy"
+              decoding="async"
+            />
           </div>
 
-          <div class="state-meta-row">
-            <span v-if="item.kind" class="status-pill status-pill--primary">{{ item.kind }}</span>
-            <span v-if="item.accessModel" class="status-pill">{{ item.accessModel }}</span>
-            <span v-if="item.appId" class="status-pill mono">{{ item.appId }}</span>
-            <span v-if="item.priceCode" class="status-pill mono">{{ item.priceCode }}</span>
+          <div class="catalog-card-body">
+            <div class="catalog-card-head">
+              <h3 class="section-heading">
+                <a
+                  v-if="canOpenDetail(item)"
+                  class="catalog-title-link"
+                  :href="buildProductPath(item.productId!)"
+                  @click.prevent="emit('openProduct', item.productId!)"
+                >
+                  {{ item.name }}
+                </a>
+                <template v-else>{{ item.name }}</template>
+              </h3>
+              <div v-if="item.listingBadge || item.status" class="catalog-card-badges">
+                <span v-if="item.listingBadge" class="status-pill status-pill--primary">
+                  {{ item.listingBadge }}
+                </span>
+                <span v-if="item.status" class="status-pill">{{ item.status }}</span>
+              </div>
+            </div>
+            <p v-if="item.description" class="catalog-card-summary">{{ item.description }}</p>
+
+            <div class="state-meta-row">
+              <span v-if="item.kind" class="status-pill status-pill--primary">{{ item.kind }}</span>
+              <span v-if="item.accessModel" class="status-pill">{{ item.accessModel }}</span>
+              <span v-if="item.appId" class="status-pill mono">{{ item.appId }}</span>
+              <span v-if="item.priceCode" class="status-pill mono">{{ item.priceCode }}</span>
+            </div>
           </div>
 
           <div class="catalog-footer">
@@ -279,32 +332,44 @@ const entitlementsSummary = computed(() => {
               </template>
             </p>
 
-            <span v-if="!item.priceCode" class="status-pill">Not purchasable online</span>
-            <a
-              v-else-if="isClearlySignedOut"
-              class="ui-button-primary"
-              :href="loginUrl"
-            >
-              <LogIn :size="16" :stroke-width="1.75" aria-hidden="true" />
-              <span>Sign in to buy</span>
-            </a>
-            <button
-              v-else-if="sessionState.kind === 'loading'"
-              type="button"
-              class="ui-button-secondary"
-              disabled
-            >
-              Checking session…
-            </button>
-            <button
-              v-else
-              type="button"
-              class="ui-button-primary"
-              @click="emit('startCheckout', item)"
-            >
-              <ShoppingBag :size="16" :stroke-width="1.75" aria-hidden="true" />
-              <span>Checkout</span>
-            </button>
+            <div class="catalog-actions">
+              <a
+                v-if="canOpenDetail(item)"
+                class="ui-button-secondary"
+                :href="buildProductPath(item.productId!)"
+                @click.prevent="emit('openProduct', item.productId!)"
+              >
+                <span>Details</span>
+                <ChevronRight :size="15" :stroke-width="1.75" aria-hidden="true" />
+              </a>
+
+              <span v-if="!item.priceCode" class="status-pill">Not purchasable online</span>
+              <a
+                v-else-if="isClearlySignedOut"
+                class="ui-button-primary"
+                :href="loginUrl"
+              >
+                <LogIn :size="16" :stroke-width="1.75" aria-hidden="true" />
+                <span>Sign in to buy</span>
+              </a>
+              <button
+                v-else-if="sessionState.kind === 'loading'"
+                type="button"
+                class="ui-button-secondary"
+                disabled
+              >
+                Checking session…
+              </button>
+              <button
+                v-else
+                type="button"
+                class="ui-button-primary"
+                @click="emit('startCheckout', item)"
+              >
+                <ShoppingBag :size="16" :stroke-width="1.75" aria-hidden="true" />
+                <span>Checkout</span>
+              </button>
+            </div>
           </div>
         </article>
       </div>

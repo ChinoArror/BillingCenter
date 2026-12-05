@@ -40,6 +40,7 @@
         "ENVIRONMENT": "production",
         "RELEASE_MODE": "bootstrap",
         "STRIPE_CHECKOUT_ENABLED": "false",
+        "STRIPE_PORTAL_ENABLED": "false",
         "AI_GATEWAY_ENABLED": "false",
         "STRIPE_WEBHOOK_MODE": "live",
         "AUTH_BROWSER_ORIGIN": "https://accounts.aryuki.com",

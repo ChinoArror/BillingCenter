@@ -94,7 +94,8 @@ function safeReturn(value, publicOrigin) {
   if (!value) return '/';
   if (!value.startsWith('/') || value.startsWith('//') || /[\\\u0000-\u001f]/u.test(value) || value.length > 512) return null;
   const url = new URL(value, publicOrigin);
-  if (url.origin !== publicOrigin || !['/', '/app', '/app/'].includes(url.pathname)) return null;
+  const known = ['/', '/app', '/app/', '/admin/catalog'].includes(url.pathname) || /^\/products\/[A-Za-z0-9_-]{1,128}$/u.test(url.pathname);
+  if (url.origin !== publicOrigin || !known) return null;
   for (const param of ['code','state','token','session_id']) url.searchParams.delete(param);
   return url.pathname + url.search + url.hash;
 }

@@ -25,6 +25,7 @@ import type {
   NotificationPreferencesResponse,
   NotificationsResponse,
   OrdersResponse,
+  ProductDetailResponse,
   ResourceState,
   SessionResponse,
   UsageSummary,
@@ -35,6 +36,12 @@ import {
   BILLING_LOGIN_URL,
   CheckoutOperationTracker,
   buildLoginUrl,
+  buildLoginUrlForPath,
+  buildProductPath,
+  buildProductDetailEndpoint,
+  parseAppRoute,
+  parseProductDetailResponse,
+  ADMIN_CATALOG_PATH,
   createCheckoutSession,
   fetchResource,
   logoutSession,
@@ -56,6 +63,8 @@ import NotificationsSection from './components/NotificationsSection.vue';
 import OrdersSection from './components/OrdersSection.vue';
 import ThemeToggle from './components/ThemeToggle.vue';
 import UsageSection from './components/UsageSection.vue';
+import ProductDetailView from './components/ProductDetailView.vue';
+import AdminCatalogView from './components/AdminCatalogView.vue';
 
 const VALID_SECTIONS: NavSection[] = ['billing', 'orders', 'usage', 'entitlements', 'notifications'];
 
@@ -136,6 +145,9 @@ function detectCheckoutReturn(): 'returned' | 'canceled' | null {
 }
 
 const activeSection = ref<NavSection>(parseHashSection());
+const page = parseAppRoute(location.pathname, location.hash);
+const productId = page.kind === 'product' ? page.productId : '';
+const detailState = ref<ResourceState<ProductDetailResponse>>({ kind: 'loading' });
 const refreshing = ref(false);
 const signingOut = ref(false);
 const logoutError = ref<string | null>(null);
@@ -159,7 +171,40 @@ const checkoutResult = ref<CheckoutSessionResult | null>(null);
 const activeOperationId = ref<string | null>(null);
 
 const currentMeta = computed(() => SECTION_META[activeSection.value]);
-const loginUrl = computed(() => buildLoginUrl(activeSection.value));
+const loginUrl = computed(() => page.kind === 'section' ? buildLoginUrl(activeSection.value) : buildLoginUrlForPath(location.pathname + location.search));
+const isCatalogAdmin = computed(() => sessionState.value.kind === 'ready' && sessionState.value.data.catalog_admin);
+const showPortal = computed(() => sessionState.value.kind === 'ready' && sessionState.value.data.portal_available);
+const openingPortal = ref(false);
+const portalError = ref(false);
+
+async function openPortal() {
+  if (openingPortal.value) return;
+  openingPortal.value = true;
+  portalError.value = false;
+  try {
+    const response = await fetch('/v1/billing/portal', {
+      method: 'POST', credentials: 'same-origin', redirect: 'error', signal: AbortSignal.timeout(12000),
+    });
+    if (!response.ok) throw new Error('Portal request failed');
+    const target = new URL((await response.json()).url);
+    if (target.origin !== 'https://billing.stripe.com' || target.username || target.password
+        || !/^\/p\/session(?:\/|$)/.test(target.pathname)) throw new Error('Invalid Portal URL');
+    window.location.assign(target.href);
+  } catch {
+    portalError.value = true;
+  } finally {
+    openingPortal.value = false;
+  }
+}
+
+async function loadProduct() {
+  if (!productId) return;
+  detailState.value = { kind: 'loading' };
+  detailState.value = await fetchResource(buildProductDetailEndpoint(productId), parseProductDetailResponse);
+}
+
+const openProduct = (id: string) => location.assign(buildProductPath(id));
+const editProduct = (id: string) => location.assign(`${ADMIN_CATALOG_PATH}?product=${encodeURIComponent(id)}`);
 
 const isAuthenticated = computed(
   () => sessionState.value.kind === 'ready' && sessionState.value.data.authenticated,
@@ -403,6 +448,10 @@ async function submitCheckout() {
 }
 
 function navigateTo(section: NavSection) {
+  if (page.kind !== 'section') {
+    location.assign(`/#${section}`);
+    return;
+  }
   activeSection.value = section;
   if (typeof window !== 'undefined') {
     const nextHash = `#${section}`;
@@ -419,6 +468,7 @@ function handleHashChange() {
 onMounted(() => {
   window.addEventListener('hashchange', handleHashChange);
   void refreshAll(false);
+  void loadProduct();
 });
 
 onUnmounted(() => {
@@ -480,6 +530,7 @@ onUnmounted(() => {
       </div>
 
       <div class="sidebar-footer">
+        <a v-if="isCatalogAdmin" class="sidebar-link" :href="ADMIN_CATALOG_PATH">Catalog administration</a>
         <p class="nav-section-label">Documentation &amp; Session</p>
         <a class="sidebar-link" href="/user/docs">
           <span class="sidebar-link-lead">
@@ -522,8 +573,8 @@ onUnmounted(() => {
       <main id="main-content" tabindex="-1" class="billing-container">
         <header class="ui-page-header">
           <div class="header-copy">
-            <h1 class="page-title">{{ currentMeta.title }}</h1>
-            <p class="page-description">{{ currentMeta.description }}</p>
+            <h1 v-if="page.kind !== 'product'" class="page-title">{{ page.kind === 'admin_catalog' ? 'Catalog administration' : currentMeta.title }}</h1>
+            <p v-if="page.kind === 'section'" class="page-description">{{ currentMeta.description }}</p>
           </div>
 
           <div class="header-actions">
@@ -533,7 +584,7 @@ onUnmounted(() => {
               class="ui-button-secondary"
               :disabled="refreshing"
               aria-label="Refresh live billing data"
-              @click="refreshAll(true)"
+              @click="refreshAll(true); loadProduct()"
             >
               <RefreshCw
                 :size="16"
@@ -606,8 +657,13 @@ onUnmounted(() => {
         <p class="sr-only" role="status" aria-live="polite">{{ statusAnnouncement }}</p>
 
         <div :key="activeSection" class="section-panel">
+          <ProductDetailView v-if="page.kind === 'product'" :product-id="productId" :state="detailState"
+            :session-state="sessionState" :retrying="detailState.kind === 'loading'" :login-url="loginUrl"
+            :is-catalog-admin="isCatalogAdmin" @retry="loadProduct" @start-checkout="openCheckout"
+            @back-to-catalog="navigateTo('billing')" @open-admin="editProduct" />
+          <AdminCatalogView v-else-if="page.kind === 'admin_catalog'" :login-url="loginUrl" />
           <BillingSection
-            v-if="activeSection === 'billing'"
+            v-else-if="activeSection === 'billing'"
             :session-state="sessionState"
             :catalog-state="catalogState"
             :orders-state="ordersState"
@@ -622,15 +678,16 @@ onUnmounted(() => {
             @refresh-all="refreshAll(true)"
             @dismiss-return-notice="checkoutReturnNotice = null"
             @start-checkout="openCheckout"
+            @open-product="openProduct"
           />
 
-          <OrdersSection
-            v-else-if="activeSection === 'orders'"
-            :state="ordersState"
-            :retrying="refreshing"
-            :login-url="buildLoginUrl('orders')"
-            @retry="loadOrders"
-          />
+          <template v-else-if="activeSection === 'orders'">
+            <button v-if="showPortal" class="button button-secondary" type="button" :disabled="openingPortal" @click="openPortal">
+              <CreditCard :size="18" aria-hidden="true" /> {{ openingPortal ? 'Opening Stripe…' : 'Manage payment methods and invoices' }}
+            </button>
+            <p v-if="portalError" role="alert">Stripe could not open your billing portal. Please try again.</p>
+            <OrdersSection :state="ordersState" :retrying="refreshing" :login-url="buildLoginUrl('orders')" @retry="loadOrders" />
+          </template>
 
           <UsageSection
             v-else-if="activeSection === 'usage'"
@@ -685,7 +742,7 @@ onUnmounted(() => {
     :submitting="checkoutSubmitting"
     :operation-id="activeOperationId"
     :result="checkoutResult"
-    :login-url="BILLING_LOGIN_URL"
+    :login-url="loginUrl"
     @close="closeCheckout"
     @update:quantity="handleCheckoutQuantityChange"
     @submit="submitCheckout"

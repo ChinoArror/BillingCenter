@@ -1,5 +1,10 @@
 export type NavSection = 'billing' | 'orders' | 'usage' | 'entitlements' | 'notifications';
 
+export type AppRoute =
+  | { kind: 'section'; section: NavSection }
+  | { kind: 'product'; productId: string }
+  | { kind: 'admin_catalog' };
+
 export type ResourceState<T> =
   | { kind: 'loading' }
   | { kind: 'ready'; data: T; fetchedAt: string }
@@ -15,10 +20,13 @@ export interface SessionResponse {
   email: string | null;
   display_name: string | null;
   sid: string | null;
+  catalog_admin: boolean;
+  portal_available?: true;
 }
 
 export interface CatalogItem {
   id: string;
+  productId: string | null;
   name: string;
   description: string | null;
   kind: string | null;
@@ -29,11 +37,164 @@ export interface CatalogItem {
   status: string | null;
   appId: string | null;
   priceCode: string | null;
+  listingImageUrl: string | null;
+  listingBadge: string | null;
+  detailAvailable: boolean;
 }
 
 export interface CatalogResponse {
   items: CatalogItem[];
 }
+
+export interface ProductDetailResponse {
+  product_id: string;
+  title: string;
+  summary: string | null;
+  body: string | null;
+  images: string[];
+  features: string[];
+  offers: CatalogItem[];
+}
+
+export interface CatalogListingPresentation {
+  visible: boolean;
+  title: string;
+  summary: string;
+  image_url: string;
+  badge: string;
+  position: number;
+}
+
+export interface CatalogDetailPresentation {
+  visible: boolean;
+  title: string;
+  summary: string;
+  body: string;
+  images: string[];
+  features: string[];
+}
+
+export interface CatalogPresentation {
+  revision: number;
+  listing: CatalogListingPresentation;
+  detail: CatalogDetailPresentation;
+}
+
+export interface AdminCatalogProduct {
+  product_id: string;
+  name: string;
+  state: string;
+  presentation: CatalogPresentation;
+}
+
+export interface AdminCatalogProductsResponse {
+  items: AdminCatalogProduct[];
+}
+
+export type AdminCatalogSaveResult =
+  | {
+      kind: 'ready';
+      data: CatalogPresentation;
+    }
+  | {
+      kind: 'unauthenticated';
+      status: 401;
+      code?: string;
+      requestId?: string;
+      message: string;
+    }
+  | {
+      kind: 'forbidden';
+      status: 403;
+      code?: string;
+      requestId?: string;
+      message: string;
+    }
+  | {
+      kind: 'conflict';
+      status: 409;
+      code?: string;
+      requestId?: string;
+      message: string;
+    }
+  | {
+      kind: 'not_found';
+      status: 404;
+      code?: string;
+      requestId?: string;
+      message: string;
+    }
+  | {
+      kind: 'invalid';
+      status: 400;
+      code?: string;
+      requestId?: string;
+      message: string;
+    }
+  | {
+      kind: 'unavailable';
+      status: number;
+      code?: string;
+      requestId?: string;
+      retryAfter?: string;
+      message: string;
+    }
+  | {
+      kind: 'error';
+      status?: number;
+      code?: string;
+      requestId?: string;
+      message: string;
+    };
+
+export type CatalogMediaUploadResult =
+  | {
+      kind: 'ready';
+      url: string;
+    }
+  | {
+      kind: 'unauthenticated';
+      status: 401;
+      code?: string;
+      requestId?: string;
+      message: string;
+    }
+  | {
+      kind: 'forbidden';
+      status: 403;
+      code?: string;
+      requestId?: string;
+      message: string;
+    }
+  | {
+      kind: 'too_large';
+      status: 413;
+      code?: string;
+      requestId?: string;
+      message: string;
+    }
+  | {
+      kind: 'invalid';
+      status: 400;
+      code?: string;
+      requestId?: string;
+      message: string;
+    }
+  | {
+      kind: 'unavailable';
+      status: number;
+      code?: string;
+      requestId?: string;
+      retryAfter?: string;
+      message: string;
+    }
+  | {
+      kind: 'error';
+      status?: number;
+      code?: string;
+      requestId?: string;
+      message: string;
+    };
 
 export interface OrderItem {
   order_id: string;

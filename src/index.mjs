@@ -4,9 +4,11 @@ import { readCatalog } from './catalog.mjs';
 import { accountRoute } from './account-session.mjs';
 import { accountData } from './account-data.mjs';
 import { commerceRoute } from './stripe/checkout.mjs';
+import { portalRoute } from './stripe/portal.mjs';
 import { drainStripeInbox } from './stripe/reconcile.mjs';
 import { aiRoute } from './ai/gateway.mjs';
 import { scanQuotaOutboxes } from './quota/project.mjs';
+import { catalogAdmin, catalogPage, readCatalogMedia } from './catalog-presentation.mjs';
 export { ProviderRate } from './ai/provider-rate.mjs';
 export { UserQuota } from './quota/user-quota.mjs';
 const publicAsset = /^\/(?:dev|user)\/docs(?:\/(?:index\.html|[a-z-]+\.html))?$/;
@@ -27,18 +29,26 @@ export default {
     if (url.pathname === '/v1/catalog' && request.method === 'GET') {
       return readCatalog(env);
     }
+    const catalogDetail = /^\/v1\/catalog\/products\/([A-Za-z0-9_-]{1,128})$/u.exec(url.pathname);
+    if (catalogDetail && request.method === 'GET') return readCatalog(env, catalogDetail[1]);
+    if (url.pathname.startsWith('/catalog-media/')) return readCatalogMedia(url.pathname, request, env);
+    if (url.pathname.startsWith('/v1/admin/catalog/')) {
+      const admin = await catalogAdmin(url.pathname, request, env, ingress);
+      if (admin) return admin;
+    }
     if (url.pathname.startsWith('/auth/')) return accountRoute(url.pathname, request, env, ingress);
     if (url.pathname.startsWith('/v1/me/')) {
       const account = await accountData(url.pathname, request, env, ingress);
       if (account) return account;
     }
+    if (url.pathname === '/v1/billing/portal') return portalRoute(request, env, ingress);
     const commerce = await commerceRoute(url.pathname, request, env, ingress);
     if (commerce) return commerce;
     const ai = await aiRoute(url.pathname, request, env, ingress);
     if (ai) return ai;
     const readOnly = request.method === 'GET' || request.method === 'HEAD';
     const path = url.pathname.replace(/\/$/, '');
-    const appPage = path === '' || path === '/app' || path === '/app/index.html';
+    const appPage = path === '' || path === '/app' || path === '/app/index.html' || catalogPage.test(path) || path === '/admin/catalog';
     const appRequest = appPage || appAsset.test(path);
     const docsRequest = publicAsset.test(path) || path === '/docs.css';
     if ((!appRequest && !docsRequest) || !readOnly) {

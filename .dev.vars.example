@@ -1,6 +1,8 @@
 # Public docs need no credentials. Leave webhook receipt unconfigured by default.
 STRIPE_SECRET_KEY=
 STRIPE_CHECKOUT_ENABLED=false
+STRIPE_PORTAL_ENABLED=false
+STRIPE_PORTAL_CONFIGURATION_ID=
 STRIPE_WEBHOOK_SECRET=
 STRIPE_WEBHOOK_MODE=
 STRIPE_ACCOUNT_ID=

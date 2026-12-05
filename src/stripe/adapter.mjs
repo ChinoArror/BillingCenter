@@ -27,6 +27,10 @@ export function stripeClient(env) {
     return confirmed;
   }
   return {
+    async createPortalSession(customer, configuration, returnUrl) {
+      await confirmAccount();
+      return send('billing_portal/sessions', { customer, configuration, return_url: returnUrl });
+    },
     async createCustomer(id) {
       await confirmAccount();
       return send('customers', { 'metadata[aryuki_service]': 'billing', 'metadata[aryuki_customer_id]': id }, 'aryuki-customer-v1-' + id);

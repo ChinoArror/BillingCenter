@@ -7,7 +7,7 @@ import worker from '../src/index.mjs';
 test('the public catalog only exposes current-generation prices for active products and Apps in its Stripe environment', async () => {
   const db = new DatabaseSync(':memory:');
   try {
-    for (const name of ['0001_billing_core.sql', '0003_catalog.sql']) {
+    for (const name of ['0001_billing_core.sql', '0003_catalog.sql', '0007_catalog_presentation.sql']) {
       db.exec(readFileSync(new URL(`../migrations/${name}`, import.meta.url), 'utf8'));
     }
     db.exec(`

@@ -10,13 +10,14 @@ const userId = 'user-a';
 
 function fixture() {
   const sqlite = new DatabaseSync(':memory:');
-  for (const file of ['0001_billing_core.sql','0004_account_service.sql']) {
+  for (const file of ['0001_billing_core.sql','0003_catalog.sql','0004_account_service.sql','0007_catalog_presentation.sql']) {
     sqlite.exec(readFileSync(new URL('../migrations/' + file, import.meta.url), 'utf8'));
   }
   let revoked = false;
   const calls = [];
   const env = {
     AUTH_BROWSER_ORIGIN: accounts, AUTH_SERVER_ORIGIN: accounts,
+    STRIPE_ACCOUNT_ID: 'acct_fixture', STRIPE_WEBHOOK_MODE: 'test',
     BILLING_BFF_KEY: 'isolated-fixture-billing-bff-sealing-key', BILLING_AUTH_SERVICE_TOKEN: 'isolated-fixture-billing-service-token',
     DB: { prepare(sql) { return { bind(...args) { return {
       async first() { return sqlite.prepare(sql).get(...args) ?? null; },
@@ -70,5 +71,45 @@ test('Billing login validates callback state, keeps provider tokens out of cooki
     assert.equal((await f.call('/auth/logout',{method:'POST',headers:{cookie,origin:'https://foreign.example'}})).status,403);
     assert.equal((await f.call('/auth/logout',{method:'POST',headers:{cookie,origin:billing}})).status,204);
     assert.equal((await f.call('/v1/me/session',{headers:{cookie}})).status,401);
+  } finally { f.sqlite.close(); }
+});
+
+test('catalog admin independently configures listing and detail with scope checks, revisions and audit', async () => {
+  const f = fixture();
+  try {
+    f.sqlite.exec(`INSERT INTO products VALUES ('sample',NULL,'Base title','Base description','lifetime_access',1,'live','acct_fixture','test','prod_example');
+      INSERT INTO prices VALUES ('sample-offer',1,'sample',1,'usd',950,NULL,'acct_fixture','test','price_example',1);`);
+    const start = await f.call('/auth/login');
+    const browser = start.headers.get('set-cookie').split(';')[0];
+    const state = new URL(start.headers.get('location')).searchParams.get('state');
+    const login = await f.call('/auth/callback?' + new URLSearchParams({ code:'fixture-code', state }), { headers:{ cookie:browser } });
+    const cookie = login.headers.getSetCookie().find(line=>line.startsWith('__Host-billing_session=')).split(';')[0];
+    const adminPath = '/v1/admin/catalog/products';
+    assert.equal((await f.call(adminPath,{headers:{cookie}})).status,403);
+    f.sqlite.exec("INSERT INTO billing_admin_roles(user_uuid,scope) VALUES ('user-a','catalog:write')");
+    const initial = await (await f.call(adminPath,{headers:{cookie}})).json();
+    assert.equal(initial.items[0].presentation.revision,0);
+    assert.equal((await (await f.call('/v1/me/session',{headers:{cookie}})).json()).catalog_admin,true);
+    const payload = { revision:0,
+      listing:{visible:true,title:'Card title',summary:'Card summary',image_url:'',badge:'New',position:-1},
+      detail:{visible:true,title:'Full title',summary:'Full summary',body:'Line 1\n\nLine 2',images:[],features:['One detail']},
+    };
+    const update = (body,origin=billing) => f.call(adminPath + '/sample',{method:'PUT',headers:{cookie,origin,'content-type':'application/json'},body:JSON.stringify(body)});
+    assert.equal((await update(payload,'https://another.example.invalid')).status,403);
+    assert.equal((await update({...payload,listing:{...payload.listing,image_url:'https://another.example.invalid/image.png'}})).status,400);
+    assert.equal((await update(payload)).status,200);
+    assert.equal((await update(payload)).status,409);
+    const listed = await (await f.call('/v1/catalog')).json();
+    assert.equal(listed.items[0].name,'Card title');
+    assert.equal(listed.items[0].listing_badge,'New');
+    assert.equal(listed.items[0].detail_json,undefined);
+    const detail = await (await f.call('/v1/catalog/products/sample')).json();
+    assert.equal(detail.title,'Full title');
+    assert.equal(detail.body,'Line 1\n\nLine 2');
+    assert.equal(detail.offers[0].unit_amount,950);
+    assert.equal((await update({...payload,revision:1,listing:{...payload.listing,visible:false}})).status,200);
+    assert.deepEqual((await (await f.call('/v1/catalog')).json()).items,[]);
+    assert.equal((await f.call('/v1/catalog/products/sample')).status,200);
+    assert.equal(f.sqlite.prepare('SELECT count(*) AS count FROM catalog_presentation_audit').get().count,2);
   } finally { f.sqlite.close(); }
 });

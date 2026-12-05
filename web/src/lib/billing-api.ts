@@ -1,5 +1,11 @@
 import type {
+  AdminCatalogProduct,
+  AdminCatalogProductsResponse,
+  AdminCatalogSaveResult,
+  AppRoute,
   CatalogItem,
+  CatalogMediaUploadResult,
+  CatalogPresentation,
   CatalogResponse,
   CheckoutSessionRequest,
   CheckoutSessionResult,
@@ -14,6 +20,7 @@ import type {
   NotificationsResponse,
   OrderItem,
   OrdersResponse,
+  ProductDetailResponse,
   QuotaWindow,
   ResourceState,
   SessionResponse,
@@ -28,6 +35,7 @@ export const BILLING_AUTH_ENDPOINTS = {
 } as const;
 
 export const BILLING_LOGIN_URL = '/auth/login?return_to=%2F%23billing';
+export const ADMIN_CATALOG_PATH = '/admin/catalog';
 
 export const BILLING_ENDPOINTS = {
   session: '/v1/me/session',
@@ -38,7 +46,36 @@ export const BILLING_ENDPOINTS = {
   entitlements: '/v1/me/entitlements',
   notifications: '/v1/me/notifications',
   notificationPreferences: '/v1/me/notification-preferences',
+  adminCatalogProducts: '/v1/admin/catalog/products',
+  adminCatalogMedia: '/v1/admin/catalog/media',
 } as const;
+
+export const CATALOG_MEDIA_MAX_BYTES = 3 * 1024 * 1024;
+
+export const ALLOWED_CATALOG_IMAGE_TYPES = [
+  'image/png',
+  'image/jpeg',
+  'image/webp',
+  'image/gif',
+] as const;
+
+export const CATALOG_LIMITS = {
+  listingTitle: 120,
+  listingSummary: 320,
+  listingBadge: 40,
+  listingPositionMin: -100_000,
+  listingPositionMax: 100_000,
+  detailTitle: 160,
+  detailSummary: 640,
+  detailBody: 12_000,
+  detailFeature: 240,
+  detailFeaturesMax: 16,
+  detailImagesMax: 8,
+} as const;
+
+const CATALOG_PRODUCT_ID_PATTERN = /^[A-Za-z0-9_-]{1,128}$/;
+const CATALOG_MEDIA_PATH_PATTERN = /^\/catalog-media\/[A-Za-z0-9._-]+\.(?:png|jpe?g|webp|gif)$/i;
+const FORBIDDEN_CONTROL_CHARS = /[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f]/u;
 
 export const STRIPE_CHECKOUT_ORIGIN_PREFIX = 'https://checkout.stripe.com/';
 
@@ -89,6 +126,90 @@ export function buildLoginUrl(section: NavSection = 'billing'): string {
       ? section
       : 'billing';
   return `${BILLING_AUTH_ENDPOINTS.login}?return_to=${encodeURIComponent(`/#${safeSection}`)}`;
+}
+
+export function buildLoginUrlForPath(returnPath: string): string {
+  const raw = asNonEmptyString(returnPath);
+  if (
+    !raw ||
+    !raw.startsWith('/') ||
+    raw.startsWith('//') ||
+    raw.includes('\\') ||
+    FORBIDDEN_CONTROL_CHARS.test(raw)
+  ) {
+    return BILLING_LOGIN_URL;
+  }
+  return `${BILLING_AUTH_ENDPOINTS.login}?return_to=${encodeURIComponent(raw)}`;
+}
+
+export function isValidProductId(value: unknown): value is string {
+  return typeof value === 'string' && CATALOG_PRODUCT_ID_PATTERN.test(value);
+}
+
+export function buildProductPath(productId: string): string {
+  return `/products/${encodeURIComponent(productId)}`;
+}
+
+export function buildProductDetailEndpoint(productId: string): string {
+  return `/v1/catalog/products/${encodeURIComponent(productId)}`;
+}
+
+export function buildAdminCatalogProductEndpoint(productId: string): string {
+  return `${BILLING_ENDPOINTS.adminCatalogProducts}/${encodeURIComponent(productId)}`;
+}
+
+export function sanitizeCatalogMediaUrl(value: unknown): string | null {
+  const raw = asNonEmptyString(value);
+  if (!raw) return null;
+  if (raw.includes('..') || raw.includes('\\') || FORBIDDEN_CONTROL_CHARS.test(raw)) {
+    return null;
+  }
+  if (!CATALOG_MEDIA_PATH_PATTERN.test(raw)) return null;
+  return raw;
+}
+
+export function parseAppRoute(pathname: string, hash: string): AppRoute {
+  const normalizedPath = pathname.replace(/\/+$/, '') || '/';
+  if (normalizedPath === ADMIN_CATALOG_PATH) {
+    return { kind: 'admin_catalog' };
+  }
+  if (normalizedPath.startsWith('/products/')) {
+    const rawSegment = normalizedPath.slice('/products/'.length);
+    if (rawSegment && !rawSegment.includes('/')) {
+      try {
+        const decoded = decodeURIComponent(rawSegment);
+        if (isValidProductId(decoded)) {
+          return { kind: 'product', productId: decoded };
+        }
+      } catch {
+        // Fall through to default section on malformed percent-encoding
+      }
+    }
+  }
+  const cleanedHash = hash.replace(/^#\/?/, '').trim().toLowerCase();
+  if (cleanedHash === 'transactions') {
+    return { kind: 'section', section: 'orders' };
+  }
+  if (
+    cleanedHash === 'billing' ||
+    cleanedHash === 'orders' ||
+    cleanedHash === 'usage' ||
+    cleanedHash === 'entitlements' ||
+    cleanedHash === 'notifications'
+  ) {
+    return { kind: 'section', section: cleanedHash };
+  }
+  return { kind: 'section', section: 'billing' };
+}
+
+export function splitPlainTextParagraphs(body: string | null | undefined): string[] {
+  if (typeof body !== 'string') return [];
+  const trimmed = body.trim();
+  if (!trimmed) return [];
+  return trimmed
+    .split(/\r?\n\s*\r?\n/)
+    .map((paragraph) => paragraph.trim())
+    .filter((paragraph) => paragraph.length > 0);
 }
 
 export function sanitizeActionUrl(value: unknown): string | null {
@@ -184,6 +305,46 @@ export function parseSessionResponse(payload: unknown): SessionResponse | null {
     email: asNonEmptyString(payload.email),
     display_name: asNonEmptyString(payload.display_name) ?? asNonEmptyString(payload.name),
     sid: asNonEmptyString(payload.sid),
+    catalog_admin: payload.catalog_admin === true,
+    ...(payload.portal_available === true ? { portal_available: true } : {}),
+  };
+}
+
+function parseCatalogItem(entry: unknown, index: number): CatalogItem | null {
+  if (!isRecord(entry)) return null;
+  const rawProductId = asNonEmptyString(entry.product_id);
+  const productId = rawProductId && isValidProductId(rawProductId) ? rawProductId : null;
+  const id =
+    asNonEmptyString(entry.id) ??
+    productId ??
+    asNonEmptyString(entry.price_code) ??
+    `item-${index + 1}`;
+  const name =
+    asNonEmptyString(entry.name) ??
+    asNonEmptyString(entry.title) ??
+    asNonEmptyString(entry.label) ??
+    id;
+  const amountRaw = entry.unit_amount ?? entry.amount;
+  const unitAmount =
+    typeof amountRaw === 'number' && Number.isFinite(amountRaw) && amountRaw >= 0
+      ? amountRaw
+      : null;
+  return {
+    id,
+    productId,
+    name,
+    description: asNonEmptyString(entry.description) ?? asNonEmptyString(entry.summary),
+    kind: asNonEmptyString(entry.kind) ?? asNonEmptyString(entry.type),
+    accessModel: asNonEmptyString(entry.access_model),
+    currency: asNonEmptyString(entry.currency)?.toUpperCase() ?? null,
+    unitAmount,
+    interval: asNonEmptyString(entry.interval) ?? asNonEmptyString(entry.billing_interval),
+    status: asNonEmptyString(entry.status),
+    appId: asNonEmptyString(entry.app_id),
+    priceCode: asNonEmptyString(entry.price_code),
+    listingImageUrl: sanitizeCatalogMediaUrl(entry.listing_image_url),
+    listingBadge: asNonEmptyString(entry.listing_badge),
+    detailAvailable: entry.detail_available === true,
   };
 }
 
@@ -191,38 +352,227 @@ export function parseCatalogResponse(payload: unknown): CatalogResponse | null {
   if (!isRecord(payload) || !Array.isArray(payload.items)) return null;
   const items: CatalogItem[] = [];
   for (let i = 0; i < payload.items.length; i += 1) {
-    const entry = payload.items[i];
+    const parsed = parseCatalogItem(payload.items[i], i);
+    if (parsed) items.push(parsed);
+  }
+  return { items };
+}
+
+export function parseProductDetailResponse(payload: unknown): ProductDetailResponse | null {
+  if (!isRecord(payload)) return null;
+  const rawProductId = asNonEmptyString(payload.product_id);
+  const title = asNonEmptyString(payload.title);
+  if (
+    !rawProductId ||
+    !isValidProductId(rawProductId) ||
+    !title ||
+    !Array.isArray(payload.images) ||
+    !Array.isArray(payload.features) ||
+    !Array.isArray(payload.offers)
+  ) {
+    return null;
+  }
+
+  const images: string[] = [];
+  for (const img of payload.images) {
+    const safeUrl = sanitizeCatalogMediaUrl(img);
+    if (safeUrl) images.push(safeUrl);
+  }
+
+  const features: string[] = [];
+  for (const feat of payload.features) {
+    const cleaned = asNonEmptyString(feat);
+    if (cleaned) features.push(cleaned);
+  }
+
+  const offers: CatalogItem[] = [];
+  for (let i = 0; i < payload.offers.length; i += 1) {
+    const parsed = parseCatalogItem(payload.offers[i], i);
+    if (parsed) {
+      offers.push({
+        ...parsed,
+        productId: parsed.productId ?? rawProductId,
+      });
+    }
+  }
+
+  const rawBody = typeof payload.body === 'string' ? payload.body.trim() : '';
+
+  return {
+    product_id: rawProductId,
+    title,
+    summary: asNonEmptyString(payload.summary),
+    body: rawBody.length > 0 ? rawBody : null,
+    images,
+    features,
+    offers,
+  };
+}
+
+export function parseCatalogPresentation(payload: unknown): CatalogPresentation | null {
+  if (!isRecord(payload)) return null;
+  const revision = payload.revision;
+  const listing = payload.listing;
+  const detail = payload.detail;
+  if (
+    typeof revision !== 'number' ||
+    !Number.isSafeInteger(revision) ||
+    revision < 0 ||
+    !isRecord(listing) ||
+    !isRecord(detail) ||
+    typeof listing.visible !== 'boolean' ||
+    typeof detail.visible !== 'boolean' ||
+    typeof listing.position !== 'number' ||
+    !Number.isInteger(listing.position) ||
+    !Array.isArray(detail.images) ||
+    !Array.isArray(detail.features)
+  ) {
+    return null;
+  }
+
+  const rawImageUrl = typeof listing.image_url === 'string' ? listing.image_url.trim() : '';
+  const safeListingImageUrl = rawImageUrl ? (sanitizeCatalogMediaUrl(rawImageUrl) ?? '') : '';
+
+  const detailImages: string[] = [];
+  for (const img of detail.images) {
+    const safeUrl = sanitizeCatalogMediaUrl(img);
+    if (safeUrl) detailImages.push(safeUrl);
+  }
+
+  const detailFeatures: string[] = [];
+  for (const feat of detail.features) {
+    const cleaned = asNonEmptyString(feat);
+    if (cleaned) detailFeatures.push(cleaned);
+  }
+
+  return {
+    revision,
+    listing: {
+      visible: listing.visible,
+      title: typeof listing.title === 'string' ? listing.title : '',
+      summary: typeof listing.summary === 'string' ? listing.summary : '',
+      image_url: safeListingImageUrl,
+      badge: typeof listing.badge === 'string' ? listing.badge : '',
+      position: listing.position,
+    },
+    detail: {
+      visible: detail.visible,
+      title: typeof detail.title === 'string' ? detail.title : '',
+      summary: typeof detail.summary === 'string' ? detail.summary : '',
+      body: typeof detail.body === 'string' ? detail.body : '',
+      images: detailImages,
+      features: detailFeatures,
+    },
+  };
+}
+
+export function parseAdminCatalogProductsResponse(
+  payload: unknown,
+): AdminCatalogProductsResponse | null {
+  if (!isRecord(payload) || !Array.isArray(payload.items)) return null;
+  const items: AdminCatalogProduct[] = [];
+  for (const entry of payload.items) {
     if (!isRecord(entry)) continue;
-    const id =
-      asNonEmptyString(entry.id) ??
-      asNonEmptyString(entry.product_id) ??
-      asNonEmptyString(entry.price_code) ??
-      `item-${i + 1}`;
-    const name =
-      asNonEmptyString(entry.name) ??
-      asNonEmptyString(entry.title) ??
-      asNonEmptyString(entry.label) ??
-      id;
-    const amountRaw = entry.unit_amount ?? entry.amount;
-    const unitAmount =
-      typeof amountRaw === 'number' && Number.isFinite(amountRaw) && amountRaw >= 0
-        ? amountRaw
-        : null;
+    const productId = asNonEmptyString(entry.product_id);
+    const name = asNonEmptyString(entry.name);
+    const state = asNonEmptyString(entry.state);
+    const presentation = parseCatalogPresentation(entry.presentation);
+    if (!productId || !isValidProductId(productId) || !name || !state || !presentation) {
+      continue;
+    }
     items.push({
-      id,
+      product_id: productId,
       name,
-      description: asNonEmptyString(entry.description) ?? asNonEmptyString(entry.summary),
-      kind: asNonEmptyString(entry.kind) ?? asNonEmptyString(entry.type),
-      accessModel: asNonEmptyString(entry.access_model),
-      currency: asNonEmptyString(entry.currency)?.toUpperCase() ?? null,
-      unitAmount,
-      interval: asNonEmptyString(entry.interval) ?? asNonEmptyString(entry.billing_interval),
-      status: asNonEmptyString(entry.status),
-      appId: asNonEmptyString(entry.app_id),
-      priceCode: asNonEmptyString(entry.price_code),
+      state,
+      presentation,
     });
   }
   return { items };
+}
+
+export function validateCatalogPresentationDraft(draft: CatalogPresentation): string[] {
+  const errors: string[] = [];
+
+  if (!Number.isSafeInteger(draft.revision) || draft.revision < 0) {
+    errors.push('Presentation revision must be a non-negative integer.');
+  }
+
+  if (
+    typeof draft.listing.position !== 'number' ||
+    !Number.isInteger(draft.listing.position) ||
+    draft.listing.position < CATALOG_LIMITS.listingPositionMin ||
+    draft.listing.position > CATALOG_LIMITS.listingPositionMax
+  ) {
+    errors.push(
+      `Listing position must be an integer between ${CATALOG_LIMITS.listingPositionMin} and ${CATALOG_LIMITS.listingPositionMax}.`,
+    );
+  }
+
+  const checkText = (label: string, value: string, maxLen: number) => {
+    if (value.length > maxLen) {
+      errors.push(`${label} must be at most ${maxLen} characters.`);
+    }
+    if (FORBIDDEN_CONTROL_CHARS.test(value)) {
+      errors.push(`${label} contains unsupported control characters.`);
+    }
+  };
+
+  checkText('Listing title', draft.listing.title, CATALOG_LIMITS.listingTitle);
+  checkText('Listing summary', draft.listing.summary, CATALOG_LIMITS.listingSummary);
+  checkText('Listing badge', draft.listing.badge, CATALOG_LIMITS.listingBadge);
+  checkText('Detail title', draft.detail.title, CATALOG_LIMITS.detailTitle);
+  checkText('Detail summary', draft.detail.summary, CATALOG_LIMITS.detailSummary);
+  checkText('Detail body', draft.detail.body, CATALOG_LIMITS.detailBody);
+
+  const listingImg = draft.listing.image_url.trim();
+  if (listingImg !== '' && !sanitizeCatalogMediaUrl(listingImg)) {
+    errors.push(
+      'Listing image URL must be a same-origin /catalog-media/ path ending in .png, .jpg, .jpeg, .webp, or .gif.',
+    );
+  }
+
+  if (draft.detail.images.length > CATALOG_LIMITS.detailImagesMax) {
+    errors.push(`Detail images can include at most ${CATALOG_LIMITS.detailImagesMax} items.`);
+  }
+  draft.detail.images.forEach((rawUrl, index) => {
+    const trimmed = rawUrl.trim();
+    if (trimmed !== '' && !sanitizeCatalogMediaUrl(trimmed)) {
+      errors.push(
+        `Detail image #${index + 1} must be a same-origin /catalog-media/ path ending in .png, .jpg, .jpeg, .webp, or .gif.`,
+      );
+    }
+  });
+
+  if (draft.detail.features.length > CATALOG_LIMITS.detailFeaturesMax) {
+    errors.push(`Detail features can include at most ${CATALOG_LIMITS.detailFeaturesMax} items.`);
+  }
+  draft.detail.features.forEach((feature, index) => {
+    checkText(`Feature #${index + 1}`, feature, CATALOG_LIMITS.detailFeature);
+  });
+
+  return errors;
+}
+
+export function normalizePresentationForSave(draft: CatalogPresentation): CatalogPresentation {
+  return {
+    revision: draft.revision,
+    listing: {
+      visible: Boolean(draft.listing.visible),
+      title: draft.listing.title.trim(),
+      summary: draft.listing.summary.trim(),
+      image_url: draft.listing.image_url.trim(),
+      badge: draft.listing.badge.trim(),
+      position: Math.trunc(draft.listing.position),
+    },
+    detail: {
+      visible: Boolean(draft.detail.visible),
+      title: draft.detail.title.trim(),
+      summary: draft.detail.summary.trim(),
+      body: draft.detail.body.trim(),
+      images: draft.detail.images.map((item) => item.trim()).filter((item) => item.length > 0),
+      features: draft.detail.features.map((item) => item.trim()).filter((item) => item.length > 0),
+    },
+  };
 }
 
 export function parseOrdersResponse(payload: unknown): OrdersResponse | null {
@@ -873,6 +1223,339 @@ export async function createCheckoutSession(
       operationId,
       message:
         'Could not reach /v1/checkout/session. Retry safely using the same operation ID once reconnected.',
+    };
+  } finally {
+    globalThis.clearTimeout(timer);
+  }
+}
+
+export async function saveAdminCatalogProduct(
+  productId: string,
+  presentation: CatalogPresentation,
+  fetcher: typeof fetch = fetch,
+  timeoutMs = 15_000,
+): Promise<AdminCatalogSaveResult> {
+  if (!isValidProductId(productId)) {
+    return {
+      kind: 'invalid',
+      status: 400,
+      code: 'invalid_product_id',
+      message: 'Product ID is not valid for catalog presentation updates.',
+    };
+  }
+
+  const normalized = normalizePresentationForSave(presentation);
+  const validationErrors = validateCatalogPresentationDraft(normalized);
+  if (validationErrors.length > 0) {
+    return {
+      kind: 'invalid',
+      status: 400,
+      code: 'invalid_catalog_presentation',
+      message: validationErrors[0],
+    };
+  }
+
+  const endpoint = buildAdminCatalogProductEndpoint(productId);
+  const controller = new AbortController();
+  const timer = globalThis.setTimeout(() => controller.abort(), timeoutMs);
+  try {
+    const response = await fetcher(endpoint, {
+      method: 'PUT',
+      credentials: 'same-origin',
+      cache: 'no-store',
+      redirect: 'manual',
+      headers: {
+        'Content-Type': 'application/json',
+        Accept: 'application/json',
+      },
+      body: JSON.stringify({
+        revision: normalized.revision,
+        listing: normalized.listing,
+        detail: normalized.detail,
+      }),
+      signal: controller.signal,
+    });
+
+    if (response.type === 'opaqueredirect' || (response.status >= 300 && response.status < 400)) {
+      return {
+        kind: 'unauthenticated',
+        status: 401,
+        code: 'redirect_required',
+        message: 'Sign in with an authorized catalog admin account before saving changes.',
+      };
+    }
+
+    const contentType = response.headers.get('content-type') ?? '';
+    const isJson = contentType.toLowerCase().includes('application/json');
+    const parsedBody: unknown = isJson ? await response.json().catch(() => null) : null;
+
+    if (!response.ok) {
+      const { code, detail, requestId, retryAfter } = extractErrorMeta(parsedBody, response.headers);
+
+      if (response.status === 401) {
+        return {
+          kind: 'unauthenticated',
+          status: 401,
+          code,
+          requestId,
+          message: detail ?? 'Your session is not signed in. Sign in to save catalog presentation changes.',
+        };
+      }
+      if (response.status === 403) {
+        return {
+          kind: 'forbidden',
+          status: 403,
+          code,
+          requestId,
+          message: detail ?? 'Catalog write permission is required to save this product presentation.',
+        };
+      }
+      if (response.status === 404) {
+        return {
+          kind: 'not_found',
+          status: 404,
+          code,
+          requestId,
+          message: detail ?? `Product ${productId} was not found in the active billing catalog.`,
+        };
+      }
+      if (response.status === 409) {
+        return {
+          kind: 'conflict',
+          status: 409,
+          code,
+          requestId,
+          message:
+            detail ??
+            'Revision conflict (HTTP 409): another update saved a newer version of this product. Reload the latest version before saving again.',
+        };
+      }
+      if (response.status === 400) {
+        return {
+          kind: 'invalid',
+          status: 400,
+          code,
+          requestId,
+          message: detail ?? 'The server rejected one or more presentation fields (HTTP 400).',
+        };
+      }
+      if (response.status === 502 || response.status === 503 || response.status === 504) {
+        return {
+          kind: 'unavailable',
+          status: response.status,
+          code,
+          requestId,
+          retryAfter,
+          message: detail ?? 'Catalog admin saving is temporarily unavailable. Try again shortly.',
+        };
+      }
+      return {
+        kind: 'error',
+        status: response.status,
+        code,
+        requestId,
+        message: detail ?? `Failed to save catalog presentation (HTTP ${response.status}).`,
+      };
+    }
+
+    if (!isJson || parsedBody === null) {
+      return {
+        kind: 'error',
+        status: response.status,
+        code: 'invalid_content_type',
+        message: `${endpoint} returned a non-JSON response.`,
+      };
+    }
+
+    const parsed = parseCatalogPresentation(parsedBody);
+    if (!parsed) {
+      return {
+        kind: 'error',
+        status: response.status,
+        code: 'invalid_response_schema',
+        message: `${endpoint} returned JSON that does not match the catalog presentation contract.`,
+      };
+    }
+
+    return {
+      kind: 'ready',
+      data: parsed,
+    };
+  } catch (error) {
+    if (error instanceof DOMException && error.name === 'AbortError') {
+      return {
+        kind: 'unavailable',
+        status: 504,
+        code: 'request_timeout',
+        message: 'Saving catalog presentation timed out before the server responded.',
+      };
+    }
+    return {
+      kind: 'error',
+      code: 'network_error',
+      message: `Could not reach ${endpoint}. Check your connection and try again.`,
+    };
+  } finally {
+    globalThis.clearTimeout(timer);
+  }
+}
+
+export async function uploadCatalogMedia(
+  file: Blob,
+  fetcher: typeof fetch = fetch,
+  timeoutMs = 20_000,
+): Promise<CatalogMediaUploadResult> {
+  const contentType = file.type.trim().toLowerCase();
+  if (!(ALLOWED_CATALOG_IMAGE_TYPES as readonly string[]).includes(contentType)) {
+    return {
+      kind: 'invalid',
+      status: 400,
+      code: 'invalid_catalog_image',
+      message: 'Only PNG, JPEG, WebP, and GIF images are supported.',
+    };
+  }
+
+  if (file.size <= 0) {
+    return {
+      kind: 'invalid',
+      status: 400,
+      code: 'invalid_catalog_image',
+      message: 'Selected image file is empty.',
+    };
+  }
+
+  if (file.size > CATALOG_MEDIA_MAX_BYTES) {
+    return {
+      kind: 'too_large',
+      status: 413,
+      code: 'catalog_image_too_large',
+      message: `Image exceeds the ${formatBytes(CATALOG_MEDIA_MAX_BYTES)} upload limit.`,
+    };
+  }
+
+  const controller = new AbortController();
+  const timer = globalThis.setTimeout(() => controller.abort(), timeoutMs);
+  try {
+    const response = await fetcher(BILLING_ENDPOINTS.adminCatalogMedia, {
+      method: 'POST',
+      credentials: 'same-origin',
+      cache: 'no-store',
+      redirect: 'manual',
+      headers: {
+        'Content-Type': contentType,
+        Accept: 'application/json',
+      },
+      body: file,
+      signal: controller.signal,
+    });
+
+    if (response.type === 'opaqueredirect' || (response.status >= 300 && response.status < 400)) {
+      return {
+        kind: 'unauthenticated',
+        status: 401,
+        code: 'redirect_required',
+        message: 'Sign in with an authorized catalog admin account before uploading images.',
+      };
+    }
+
+    const resType = response.headers.get('content-type') ?? '';
+    const isJson = resType.toLowerCase().includes('application/json');
+    const parsedBody: unknown = isJson ? await response.json().catch(() => null) : null;
+
+    if (!response.ok) {
+      const { code, detail, requestId, retryAfter } = extractErrorMeta(parsedBody, response.headers);
+
+      if (response.status === 401) {
+        return {
+          kind: 'unauthenticated',
+          status: 401,
+          code,
+          requestId,
+          message: detail ?? 'Your session is not signed in. Sign in to upload catalog media.',
+        };
+      }
+      if (response.status === 403) {
+        return {
+          kind: 'forbidden',
+          status: 403,
+          code,
+          requestId,
+          message: detail ?? 'Catalog write permission is required to upload catalog images.',
+        };
+      }
+      if (response.status === 413) {
+        return {
+          kind: 'too_large',
+          status: 413,
+          code,
+          requestId,
+          message: detail ?? `Image exceeds the ${formatBytes(CATALOG_MEDIA_MAX_BYTES)} limit.`,
+        };
+      }
+      if (response.status === 400) {
+        return {
+          kind: 'invalid',
+          status: 400,
+          code,
+          requestId,
+          message: detail ?? 'The uploaded file was not accepted as a valid PNG, JPEG, WebP, or GIF image.',
+        };
+      }
+      if (response.status === 502 || response.status === 503 || response.status === 504) {
+        return {
+          kind: 'unavailable',
+          status: response.status,
+          code,
+          requestId,
+          retryAfter,
+          message: detail ?? 'Catalog media storage is temporarily unavailable. Try again shortly.',
+        };
+      }
+      return {
+        kind: 'error',
+        status: response.status,
+        code,
+        requestId,
+        message: detail ?? `Image upload failed with HTTP ${response.status}.`,
+      };
+    }
+
+    if (!isJson || !isRecord(parsedBody)) {
+      return {
+        kind: 'error',
+        status: response.status,
+        code: 'invalid_content_type',
+        message: `${BILLING_ENDPOINTS.adminCatalogMedia} returned a non-JSON response.`,
+      };
+    }
+
+    const safeUrl = sanitizeCatalogMediaUrl(parsedBody.url);
+    if (!safeUrl) {
+      return {
+        kind: 'error',
+        status: response.status,
+        code: 'unsafe_media_url',
+        message: 'Upload blocked: server returned an image URL outside the same-origin /catalog-media/ path.',
+      };
+    }
+
+    return {
+      kind: 'ready',
+      url: safeUrl,
+    };
+  } catch (error) {
+    if (error instanceof DOMException && error.name === 'AbortError') {
+      return {
+        kind: 'unavailable',
+        status: 504,
+        code: 'request_timeout',
+        message: 'Image upload timed out before the server responded.',
+      };
+    }
+    return {
+      kind: 'error',
+      code: 'network_error',
+      message: `Could not reach ${BILLING_ENDPOINTS.adminCatalogMedia}. Check your connection and try again.`,
     };
   } finally {
     globalThis.clearTimeout(timer);
