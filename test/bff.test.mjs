@@ -39,6 +39,26 @@ function fixture() {
   return { sqlite, calls, env, call(path, init) { return worker.fetch(new Request(billing + path, init), env); } };
 }
 
+test('the workspace entry redirects before serving HTML and validates named destinations', async () => {
+  const f=fixture();
+  try {
+    const entry=await f.call('/user?view=transactions');
+    assert.equal(entry.status,302);
+    const authorize=new URL(entry.headers.get('location'));
+    assert.equal(authorize.origin,accounts);
+    assert.equal(await entry.text(),'');
+    const request='/auth/callback?'+new URLSearchParams({code:'fixture-code',state:authorize.searchParams.get('state')});
+    const login=await f.call(request,{headers:{cookie:entry.headers.get('set-cookie').split(';')[0]}});
+    assert.equal(login.headers.get('location'),'/user/user-a/transactions');
+    const session=login.headers.getSetCookie().find(line=>line.startsWith('__Host-billing_session=')).split(';')[0];
+    assert.equal((await f.call('/user',{headers:{cookie:session}})).headers.get('location'),'/user/user-a');
+    assert.equal((await f.call('/user?view='+encodeURIComponent('https://foreign.example'))).status,400);
+    const failure=await f.call('/auth/callback?code=untrusted-oauth-data',{headers:{accept:'text/html'}});
+    assert.equal(failure.status,303);
+    assert.doesNotMatch(failure.headers.get('location'), /untrusted|code=/);
+  } finally { f.sqlite.close(); }
+});
+
 test('Billing login validates callback state, keeps provider tokens out of cookies and isolates account reads', async () => {
   const f = fixture();
   try {

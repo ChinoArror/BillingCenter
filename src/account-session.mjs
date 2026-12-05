@@ -51,10 +51,10 @@ function cookie(request, name) {
 
 const cookieHeader = (name, value, maxAge) => `${name}=${value}; Path=/; Secure; HttpOnly; SameSite=Lax; Max-Age=${maxAge}`;
 
-function redirect(location, cookies) {
+function redirect(location, cookies = [], status = 302) {
   const headers = new Headers({ ...noStore, location });
   for (const item of cookies) headers.append('set-cookie', item);
-  return new Response(null, { status: 302, headers });
+  return new Response(null, { status, headers });
 }
 
 function origin(value) {
@@ -90,20 +90,36 @@ async function authRequest(env, ingress, path, values, accessToken) {
   return env.AUTH_SERVICE ? env.AUTH_SERVICE.fetch(request) : fetch(request);
 }
 
+export async function billingProfile(env, ingress, principal) {
+  const response=await authRequest(env,ingress,'billing-profile',{},principal.accessToken);
+  if (!response.ok) return apiError('account_profile_unavailable',503);
+  const data=await response.json();
+  if (data.sub!==principal.userUuid || typeof data.username!=='string' || typeof data.display_name!=='string') {
+    return apiError('account_profile_unavailable',503);
+  }
+  return Response.json({username:data.username,display_name:data.display_name,
+    avatar_url:data.avatar===true ? '/v1/me/avatar' : null}, {headers:noStore});
+}
+
 function safeReturn(value, publicOrigin) {
   if (!value) return '/';
   if (!value.startsWith('/') || value.startsWith('//') || /[\\\u0000-\u001f]/u.test(value) || value.length > 512) return null;
   const url = new URL(value, publicOrigin);
-  const known = ['/', '/app', '/app/', '/admin/catalog', '/admin/storage'].includes(url.pathname)
+  const known = ['/', '/user', '/store', '/app', '/app/', '/admin/catalog', '/admin/storage'].includes(url.pathname)
     || /^\/products\/[A-Za-z0-9_-]{1,128}$/u.test(url.pathname) || Boolean(workspacePath(url.pathname));
   if (url.origin !== publicOrigin || !known) return null;
+  if (url.pathname === '/user') {
+    const view = namedView(url.searchParams);
+    if (view === null) return null;
+    return view ? '/user?view='+view : '/user';
+  }
   for (const param of ['code','state','token','session_id']) url.searchParams.delete(param);
   return url.pathname + url.search + url.hash;
 }
 
 const userAreas = ['usage','subscriptions','transactions','apps','storage','reset-cards','notifications','settings'];
 const adminAreas = ['users','apps','products','prices','orders','subscriptions','refunds','disputes','gifts','registration-gifts',
-  'credits','reset-cards','models','rate-limits','meters','storage','notifications','audit','reconciliation','health','settings'];
+  'credits','reset-cards','models','rate-limits','meters','storage','notifications','audit','reconciliation','health','settings','access'];
 
 export function workspacePath(path) {
   const user=/^\/user\/([A-Za-z0-9_-]{1,100})(?:\/([a-z-]+))?$/.exec(path);
@@ -116,15 +132,40 @@ export function workspacePath(path) {
 export async function billingAdminScopes(env, uuid) {
   const {results}=await env.DB.prepare('SELECT scope FROM billing_admin_roles WHERE user_uuid=? AND revoked_at IS NULL ORDER BY scope')
     .bind(uuid).all();
-  return results.map(row=>row.scope);
+  const scopes=results.map(row=>row.scope);
+  if (uuid==='admin') {
+    const owner=await env.DB.prepare("SELECT 1 AS enabled FROM billing_platform_owner WHERE user_uuid='admin' AND revoked_at IS NULL").bind().first();
+    if (owner) return [...new Set([...scopes,'owner','catalog:write','payments:refund','storage:admin'])];
+  }
+  return scopes;
 }
 
 export function defaultWorkspace(principal, scopes) {
   return scopes.length ? '/dash' : '/user/'+encodeURIComponent(principal.userUuid);
 }
 
-async function login(request, env, ingress) {
-  const returnPath = safeReturn(new URL(request.url).searchParams.get('return_to'), ingress.publicOrigin);
+function namedView(params) {
+  const views = params.getAll('view');
+  if (views.length === 0) return '';
+  return views.length === 1 && userAreas.includes(views[0]) ? views[0] : null;
+}
+
+async function roleDestination(env, principal, target, publicOrigin) {
+  const scopes=await billingAdminScopes(env,principal.userUuid);
+  if (principal.userUuid==='admin' && !scopes.length) return null;
+  const url=new URL(target,publicOrigin);
+  const fallback=defaultWorkspace(principal,scopes);
+  if (url.pathname==='/user') {
+    const view=namedView(url.searchParams);
+    return !scopes.length && view ? fallback+'/'+view : fallback;
+  }
+  const path=workspacePath(url.pathname);
+  const acceptable=!path || (path.kind==='admin' ? scopes.length>0 : path.subject===principal.userUuid && principal.userUuid!=='admin');
+  return target==='/' || !acceptable ? fallback : target;
+}
+
+async function login(request, env, ingress, explicitTarget) {
+  const returnPath = safeReturn(explicitTarget ?? new URL(request.url).searchParams.get('return_to'), ingress.publicOrigin);
   if (returnPath === null) return apiError('invalid_return_path', 400);
   const { browser } = authOrigins(env, ingress);
   const state = random();
@@ -160,7 +201,7 @@ async function introspect(env, ingress, token) {
     throw new Error('Unexpected central principal');
   }
   if (item.sub==='admin' ? item.identity_type!=='admin' : item.identity_type!==undefined && item.identity_type!=='user') return null;
-  return { userUuid: item.sub, authSid: item.sid };
+  return { userUuid: item.sub, authSid: item.sid, authenticatedAt: item.authenticated_at };
 }
 
 async function callback(request, env, ingress) {
@@ -182,11 +223,8 @@ async function callback(request, env, ingress) {
   const tokens = grantTokens(await response.json());
   const principal = await introspect(env, ingress, tokens.accessToken);
   if (!principal) return apiError('login_exchange_rejected', 401);
-  const scopes=await billingAdminScopes(env,principal.userUuid);
-  if (principal.userUuid==='admin' && !scopes.length) return apiError('billing_admin_required',403);
-  const path=workspacePath(new URL(item.return_path,ingress.publicOrigin).pathname);
-  const acceptable=!path || (path.kind==='admin' ? scopes.length>0 : path.subject===principal.userUuid && principal.userUuid!=='admin');
-  const destination=item.return_path==='/' || !acceptable ? defaultWorkspace(principal,scopes) : item.return_path;
+  const destination=await roleDestination(env,principal,item.return_path,ingress.publicOrigin);
+  if (!destination) return apiError('billing_admin_required',403);
   const key = random();
   const keyHash = await hash(key);
   await env.DB.prepare(`INSERT INTO billing_web_sessions (session_hash, user_uuid, auth_sid, origin, credentials_ciphertext, access_expires_at, expires_at)
@@ -248,10 +286,30 @@ export function validWriteOrigin(request, ingress) {
 }
 
 export async function accountRoute(path, request, env, ingress) {
-  if (!configured(env)) return apiError('account_service_unavailable', 503);
+  if (path === '/auth/problem' && request.method === 'GET') return authProblem(request);
+  if (!configured(env)) {
+    const unavailable=apiError('account_service_unavailable',503);
+    return path==='/auth/callback' ? await callbackFailure(request,unavailable) : unavailable;
+  }
   try {
+    if (path === '/user' && ['GET','HEAD'].includes(request.method)) {
+      const view=namedView(new URL(request.url).searchParams);
+      if (view===null) return apiError('invalid_return_path',400);
+      const target=view ? '/user?view='+view : '/user';
+      const principal=await accountPrincipal(request,env,ingress);
+      if (principal instanceof Response) return principal.status===401 ? await login(request,env,ingress,target) : principal;
+      const destination=await roleDestination(env,principal,target,ingress.publicOrigin);
+      return destination ? redirect(destination) : apiError('billing_admin_required',403);
+    }
     if (path === '/auth/login' && request.method === 'GET') return await login(request, env, ingress);
-    if (path === '/auth/callback' && request.method === 'GET') return await callback(request, env, ingress);
+    if (path === '/auth/callback' && request.method === 'GET') {
+      try {
+        const result=await callback(request,env,ingress);
+        return result.status<400 ? result : await callbackFailure(request,result);
+      } catch {
+        return await callbackFailure(request,apiError('account_service_unavailable',503));
+      }
+    }
     if (path === '/auth/logout' && request.method === 'POST') {
       if (!validWriteOrigin(request, ingress)) return apiError('invalid_origin', 403);
       const principal = await accountPrincipal(request, env, ingress);
@@ -268,4 +326,28 @@ export async function accountRoute(path, request, env, ingress) {
     }
     return apiError('not_found', 404);
   } catch { return apiError('account_service_unavailable', 503); }
+}
+
+async function callbackFailure(request, response) {
+  if (request.headers.get('sec-fetch-mode')!=='navigate' && !request.headers.get('accept')?.includes('text/html')) return response;
+  const {code}=await response.json();
+  const category=code==='billing_admin_required' ? 'permission' : response.status>=500 ? 'service' : 'sign-in';
+  const reference=crypto.randomUUID();
+  console.warn('Billing SSO callback rejected',{category,reference});
+  return redirect('/auth/problem?'+new URLSearchParams({category,reference}),[cookieHeader(browserCookie,'',0)],303);
+}
+
+function authProblem(request) {
+  const {searchParams}=new URL(request.url);
+  const category=searchParams.get('category');
+  const supplied=searchParams.get('reference');
+  const reference=/^[a-f0-9-]{36}$/.test(supplied ?? '') ? supplied : crypto.randomUUID();
+  const message=category==='permission' ? 'This account needs a Billing administrator grant.'
+    : category==='service' ? 'The account service could not respond. Try signing in again.'
+    : 'The sign-in window expired or the authorization was interrupted. Start a new sign-in.';
+  return new Response(`<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width"><title>Sign-in issue · Aryuki Billing</title><link rel="stylesheet" href="/docs.css"></head><body><main><h1>Aryuki Billing sign-in</h1><p>${message}</p><p><a href="/user">Try signing in again</a> · <a href="/">Billing home</a></p><p>Reference <code>${reference}</code></p></main></body></html>`,{
+    status:category==='permission' ? 403 : category==='service' ? 503 : 400,
+    headers:{...noStore,'content-type':'text/html; charset=utf-8','x-content-type-options':'nosniff',
+      'content-security-policy':"default-src 'none'; style-src 'self'; base-uri 'none'; frame-ancestors 'none'"},
+  });
 }

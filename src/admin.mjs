@@ -1,9 +1,39 @@
 import { accountPrincipal, apiError, billingAdminScopes, noStore, validWriteOrigin } from './account-session.mjs';
+import { readJsonBody } from './json-body.mjs';
 
 export async function hasAdminScope(env, userUuid, scope) {
-  const item = await env.DB.prepare(`SELECT 1 AS allowed FROM billing_admin_roles
-    WHERE user_uuid = ? AND scope = ? AND revoked_at IS NULL`).bind(userUuid, scope).first();
-  return item?.allowed === 1;
+  const scopes=await billingAdminScopes(env,userUuid);
+  return scopes.includes(scope);
+}
+
+export async function manageBillingAccess(request,env,ingress) {
+  if (!['GET','PUT'].includes(request.method)) return apiError('method_not_allowed',405);
+  try {
+    const administrator=await requireBillingAdmin(request,env,ingress,'owner');
+    if (administrator instanceof Response) return administrator;
+    if (request.method==='GET') {
+      const grants=await env.DB.prepare(`SELECT user_uuid,scope,granted_at,revoked_at FROM billing_admin_roles
+        ORDER BY user_uuid,scope LIMIT 100`).bind().all();
+      return Response.json({items:grants.results,owner:'admin'},{headers:noStore});
+    }
+    const age=Math.floor(Date.now()/1000)-administrator.authenticatedAt;
+    if (!Number.isSafeInteger(administrator.authenticatedAt) || age<0 || age>300) return apiError('recent_login_required',403);
+    const body=await readJsonBody(request,2048);
+    if (!body || typeof body.user_uuid!=='string' || !/^[A-Za-z0-9_-]{1,100}$/.test(body.user_uuid)
+        || body.user_uuid==='admin' || !['catalog:write','payments:refund','storage:admin'].includes(body.scope)
+        || typeof body.enabled!=='boolean' || typeof body.reason!=='string' || body.reason.trim().length<3 || body.reason.length>220) {
+      return apiError('invalid_access_grant',400);
+    }
+    await env.DB.batch([
+      env.DB.prepare(`INSERT INTO billing_admin_roles(user_uuid,scope,revoked_at) VALUES (?,?,CASE WHEN ? THEN NULL ELSE unixepoch() END)
+        ON CONFLICT(user_uuid,scope) DO UPDATE SET revoked_at=excluded.revoked_at,
+        granted_at=CASE WHEN excluded.revoked_at IS NULL THEN unixepoch() ELSE granted_at END`)
+        .bind(body.user_uuid,body.scope,Number(body.enabled)),
+      env.DB.prepare('INSERT INTO billing_role_audit(id,actor,subject,scope,action,reason) VALUES (?,?,?,?,?,?)')
+        .bind(crypto.randomUUID(),administrator.userUuid,body.user_uuid,body.scope,body.enabled?'grant':'revoke',body.reason.trim()),
+    ]);
+    return new Response(null,{status:204,headers:noStore});
+  } catch { return apiError('access_grants_unavailable',503); }
 }
 
 export async function requireBillingAdmin(request, env, ingress, scope) {

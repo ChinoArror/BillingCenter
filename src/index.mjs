@@ -16,7 +16,7 @@ import { fulfillSignupGifts, signupBindingHost, signupGiftService } from './sign
 import { privateStorage, storageBindingHost } from './private-storage.mjs';
 import { storageControl, storageControlHost, storageOperationsAdmin, storagePolicyAdmin } from './storage-control.mjs';
 import { registryBindingHost, storageRegistry } from './storage-registry.mjs';
-import { adminOverview } from './admin.mjs';
+import { adminOverview, manageBillingAccess } from './admin.mjs';
 export { ProviderRate } from './ai/provider-rate.mjs';
 export { UserQuota } from './quota/user-quota.mjs';
 const publicAsset = /^\/(?:dev|user)\/docs(?:\/(?:index\.html|[a-z-]+\.html))?$/;
@@ -32,6 +32,7 @@ export default {
     const ingress = await resolveIngress(request, env);
     if (!ingress) return rejectIngress();
     if (url.pathname==='/v1/admin/overview' && request.method==='GET') return adminOverview(request,env,ingress);
+    if (url.pathname==='/v1/admin/access') return manageBillingAccess(request,env,ingress);
     if (url.pathname==='/v1/admin/refunds') return listRefunds(request,env,ingress);
     if (url.pathname.startsWith('/v1/admin/storage/') || url.pathname === '/v1/storage/reconcile') {
       const response = await storageOperationsAdmin(url.pathname,request,env,ingress);
@@ -63,6 +64,7 @@ export default {
       if (admin) return admin;
     }
     if (url.pathname.startsWith('/auth/')) return accountRoute(url.pathname, request, env, ingress);
+    if (url.pathname==='/user' || url.pathname==='/user/') return accountRoute('/user',request,env,ingress);
     if (url.pathname.startsWith('/v1/me/')) {
       const account = await accountData(url.pathname, request, env, ingress);
       if (account) return account;
@@ -92,7 +94,7 @@ export default {
         workspaceStatus=403;
       }
     }
-    const appPage = path === '' || path === '/app' || path === '/app/index.html' || catalogPage.test(path)
+    const appPage = path === '' || path === '/store' || path === '/app' || path === '/app/index.html' || catalogPage.test(path)
       || ['/admin/catalog', '/admin/storage'].includes(path) || Boolean(workspace);
     const appRequest = appPage || appAsset.test(path);
     const docsRequest = publicAsset.test(path) || path === '/docs.css';

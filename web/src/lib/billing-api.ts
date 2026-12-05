@@ -34,7 +34,7 @@ export const BILLING_AUTH_ENDPOINTS = {
   logout: '/auth/logout',
 } as const;
 
-export const BILLING_LOGIN_URL = '/auth/login?return_to=%2F%23billing';
+export const BILLING_LOGIN_URL = '/user';
 export const ADMIN_CATALOG_PATH = '/admin/catalog';
 export const ADMIN_STORAGE_PATH = '/admin/storage';
 
@@ -119,14 +119,8 @@ function normalizeTimestamp(value: unknown): string | null {
 }
 
 export function buildLoginUrl(section: NavSection = 'billing'): string {
-  const safeSection: NavSection =
-    section === 'orders' ||
-    section === 'usage' ||
-    section === 'entitlements' ||
-    section === 'notifications'
-      ? section
-      : 'billing';
-  return `${BILLING_AUTH_ENDPOINTS.login}?return_to=${encodeURIComponent(`/#${safeSection}`)}`;
+  const view = {billing:'',orders:'transactions',usage:'usage',entitlements:'apps',notifications:'notifications'}[section];
+  return view ? '/user?view='+view : BILLING_LOGIN_URL;
 }
 
 export function buildLoginUrlForPath(returnPath: string): string {

@@ -44,10 +44,10 @@ test('theme resolution preserves AuthCenter query > storage > system priority', 
 });
 
 test('login URLs build top-level BFF return_to paths safely', () => {
-  assert.equal(BILLING_LOGIN_URL, '/auth/login?return_to=%2F%23billing');
-  assert.equal(buildLoginUrl('billing'), '/auth/login?return_to=%2F%23billing');
-  assert.equal(buildLoginUrl('orders'), '/auth/login?return_to=%2F%23orders');
-  assert.equal(buildLoginUrl('entitlements'), '/auth/login?return_to=%2F%23entitlements');
+  assert.equal(BILLING_LOGIN_URL, '/user');
+  assert.equal(buildLoginUrl('billing'), '/user');
+  assert.equal(buildLoginUrl('orders'), '/user?view=transactions');
+  assert.equal(buildLoginUrl('entitlements'), '/user?view=apps');
   assert.equal(BILLING_AUTH_ENDPOINTS.logout, '/auth/logout');
 });
 

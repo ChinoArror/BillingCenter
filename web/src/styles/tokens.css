@@ -1016,6 +1016,15 @@ a {
 }
 
 /* Tables & grouped list rows */
+.account-popover {
+  position:fixed; inset:4.8rem 1rem auto auto; margin:0; width:min(26rem,calc(100% - 2rem));
+  max-height:calc(100dvh - 6rem); overflow:auto; padding:1rem; background:var(--surface);
+  color:var(--text-primary); border:1px solid var(--border); border-radius:var(--radius-md);
+  box-shadow:0 .75rem 2rem rgb(0 0 0 / .16);
+}
+.account-popover:popover-open { display:grid; gap:.75rem; }
+.account-popover h2,.account-popover p { margin:0; }
+.account-popover h2 { font-size:1.15rem; }
 .table-wrap {
   width: 100%;
   overflow-x: auto;

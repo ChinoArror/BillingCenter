@@ -2,6 +2,7 @@ import { accountPrincipal, apiError, noStore, validWriteOrigin } from '../accoun
 import { readJsonBody } from '../json-body.mjs';
 import { userQuotaCall } from '../quota/user-quota.mjs';
 import { trackQuotaSubject } from '../quota/project.mjs';
+import { recordAiUsage } from '../usage-analytics.mjs';
 
 const paths = new Set(['/v1/models', '/v1/ai/generate', '/v1/ai/stream']);
 const safeId = /^[A-Za-z0-9_-]{12,128}$/;
@@ -14,8 +15,11 @@ function publicOutput(data) {
   const candidate = data?.candidates?.[0];
   const parts = candidate?.content?.parts;
   const text = Array.isArray(parts) ? parts.filter(part => typeof part.text === 'string' && !part.thought).map(part => part.text).join('') : '';
-  const usage = data?.usageMetadata?.totalTokenCount;
-  return { text, usage: Number.isSafeInteger(usage) && usage >= 0 ? usage : null };
+  const metadata = data?.usageMetadata;
+  const count=value=>Number.isSafeInteger(value) && value>=0 ? value : null;
+  const total=count(metadata?.totalTokenCount);
+  return { text, usage:total===null ? null : {total,input:count(metadata.promptTokenCount),
+    output:count(metadata.candidatesTokenCount),cached:count(metadata.cachedContentTokenCount),thinking:count(metadata.thoughtsTokenCount)} };
 }
 
 async function* vendorFrames(response) {
@@ -45,7 +49,7 @@ async function* vendorFrames(response) {
   }
 }
 
-function clientStream(response, id, settle, abort) {
+function clientStream(response, id, settle, record, abort) {
   async function* safelyStream() {
     yield { type:'start', request_id:id };
     let usage = null;
@@ -54,14 +58,16 @@ function clientStream(response, id, settle, abort) {
         if (item?.error) throw new Error('Provider rejected stream');
         const chunk = publicOutput(item);
         if (chunk.usage !== null) {
-          if (usage !== null && chunk.usage < usage) throw new Error('Cumulative usage regressed');
+          if (usage !== null && chunk.usage.total < usage.total) throw new Error('Cumulative usage regressed');
           usage = chunk.usage;
         }
         if (chunk.text) yield { type:'delta', request_id:id, text:chunk.text };
       }
-      if (usage === null || !await settle(usage)) throw new Error('Final usage unavailable');
+      if (usage === null || !await settle(usage.total)) throw new Error('Final usage unavailable');
+      await record('succeeded',usage,usage.total);
       yield { type:'end', request_id:id };
     } catch {
+      await record('unknown',usage);
       yield { type:'error', request_id:id, code:'settlement_pending', retryable:false };
     }
   }
@@ -75,6 +81,7 @@ function clientStream(response, id, settle, abort) {
     async cancel() {
       abort?.abort();
       await frames.return();
+      await record('unknown');
     },
   }), { headers: { ...noStore, 'content-type':'text/event-stream; charset=utf-8' } });
 }
@@ -87,6 +94,9 @@ export async function runGeneration(deps, model, input, stream, abort) {
   const reservation = await deps.quota('admit', { id, units:model.reserve_units });
   if (!reservation.ok) return reservation;
   if ((await reservation.json()).duplicate) return apiError('ai_operation_already_started', 409);
+  const record=async (status,usage,billed)=>{
+    if (deps.record) await deps.record(status,usage,billed).catch(()=>{});
+  };
   const settle = async actual => {
     if (actual > model.reserve_units) return false;
     return (await deps.quota('settle', { id, actual })).ok;
@@ -95,10 +105,12 @@ export async function runGeneration(deps, model, input, stream, abort) {
     const limiter = await deps.rate(model, Math.max(1, size));
     if (!limiter.ok) {
       await settle(0);
+      await record('failed',null,0);
       return limiter;
     }
   } catch {
     await settle(0);
+    await record('failed',null,0);
     return apiError('provider_rate_unavailable',503);
   }
   try {
@@ -106,19 +118,41 @@ export async function runGeneration(deps, model, input, stream, abort) {
     if (!upstream.ok) {
       await upstream.body?.cancel().catch(() => {});
       if (rejectedByProvider.has(upstream.status)) await settle(0);
+      await record(rejectedByProvider.has(upstream.status)?'failed':'unknown');
       return apiError(upstream.status === 429 ? 'provider_rate_limited' : 'provider_unavailable', upstream.status === 429 ? 429 : 503);
     }
     if (stream) {
       if (!upstream.body || !/^text\/event-stream(?:;|$)/i.test(upstream.headers.get('content-type') ?? '')) {
         await upstream.body?.cancel().catch(() => {});
+        await record('unknown');
         return apiError('settlement_pending', 503);
       }
-      return clientStream(upstream,id,settle,abort);
+      return clientStream(upstream,id,settle,record,abort);
     }
     const output = publicOutput(await upstream.json());
-    if (output.usage === null || !await settle(output.usage)) return apiError('settlement_pending', 503);
+    if (output.usage === null || !await settle(output.usage.total)) {
+      await record('unknown',output.usage);
+      return apiError('settlement_pending', 503);
+    }
+    await record('succeeded',output.usage,output.usage.total);
     return Response.json({ request_id:id, text:output.text },{ headers:noStore });
-  } catch { return apiError('settlement_pending', 503); }
+  } catch { await record('unknown'); return apiError('settlement_pending', 503); }
+}
+
+async function appAiPrincipal(request,env,app) {
+  const bearer=request.headers.get('authorization') ?? '';
+  const service=request.headers.get('x-aryuki-service-authorization') ?? '';
+  if (!env.AUTH_SERVICE || !/^Bearer [A-Za-z0-9._~-]{1,4096}$/.test(bearer)
+      || !/^Bearer [A-Za-z0-9._~-]{24,512}$/.test(service)) return apiError('authentication_required',401);
+  const check=await env.AUTH_SERVICE.fetch(new Request(new URL('/v2/auth/introspect',env.AUTH_SERVER_ORIGIN),{
+    method:'POST',headers:{authorization:bearer,'x-aryuki-service-authorization':service,'content-type':'application/json'},
+    body:JSON.stringify({client_id:app,required_scope:'ai:generate'}),redirect:'manual',signal:AbortSignal.timeout(6000),
+  }));
+  if (check.status===401 || check.status===403) return apiError('ai_access_denied',403);
+  if (!check.ok) return apiError('ai_unavailable',503);
+  const result=await check.json();
+  if (result.active!==true || result.client_id!==app || typeof result.sub!=='string' || result.sub==='admin') return apiError('ai_access_denied',403);
+  return {userUuid:result.sub,bearer:true};
 }
 
 async function rate(env, model, units) {
@@ -146,8 +180,14 @@ export async function aiRoute(path, request, env, ingress) {
   const list = path === '/v1/models';
   if (request.method !== (list ? 'GET' : 'POST')) return apiError('method_not_allowed',405);
   if (!list && !request.headers.has('authorization') && !validWriteOrigin(request,ingress)) return apiError('invalid_origin',403);
-  const principal = await accountPrincipal(request, env, ingress, { allowBearer:true });
+  const selectedApp=request.headers.get('x-aryuki-app-id');
+  if (selectedApp && !/^[A-Za-z0-9][A-Za-z0-9_.-]{0,99}$/.test(selectedApp)) return apiError('invalid_app',400);
+  const app=selectedApp || 'billing';
+  const principal = selectedApp && selectedApp!=='billing'
+    ? await appAiPrincipal(request,env,app).catch(()=>apiError('ai_unavailable',503))
+    : await accountPrincipal(request, env, ingress, { allowBearer:true });
   if (principal instanceof Response) return principal;
+  if (principal.userUuid==='admin') return apiError('ai_access_denied',403);
   if (!list && !principal.bearer && !validWriteOrigin(request,ingress)) return apiError('invalid_origin',403);
   try {
     if (list) {
@@ -169,6 +209,7 @@ export async function aiRoute(path, request, env, ingress) {
     const control = new AbortController();
     const deps = { quota:(route, input)=>userQuotaCall(env, principal.userUuid, route, input),
       rate:(p, size)=>rate(env,p,size),
+      record:(status,usage,billed)=>recordAiUsage(env.DB,app,principal.userUuid,body.operation_id,model.model_code,status,usage,billed),
       provider:(p,text,stream,signal)=>gemini(env,p,text,stream,AbortSignal.any([request.signal,signal])) };
     return await runGeneration(deps,model,body,path.endsWith('/stream'),control);
   } catch { return apiError('ai_unavailable',503); }

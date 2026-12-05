@@ -87,6 +87,7 @@ async function markRead(id?: string) {
     if (!response.ok) throw new Error();
     if (selectedNotification.value) selectedNotification.value = {...selectedNotification.value, read:true};
     statusMessage.value = id ? 'Notification marked as read.' : 'All notifications marked as read.';
+    window.dispatchEvent(new Event('aryuki-notifications-changed'));
     emit('retryNotifications');
   } catch {
     statusError.value = true;

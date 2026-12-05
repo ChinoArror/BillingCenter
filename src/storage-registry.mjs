@@ -1,6 +1,8 @@
 import { parseStoragePolicy, storageIdentifier,storageInteger } from '../packages/shared-types/src/storage.ts';
 import { apiError,noStore } from './account-session.mjs';
 import { readJsonBody } from './json-body.mjs';
+import { notificationFeed, markNotificationRead } from './notifications.mjs';
+import { usageAnalytics } from './usage-analytics.mjs';
 
 export const registryBindingHost='billing-registry.internal';
 const encoder=new TextEncoder();
@@ -88,7 +90,14 @@ export async function storageRegistry(request,env) {
   const path=new URL(request.url).pathname;
   const status=/^\/v1\/internal\/apps\/([A-Za-z0-9_.-]+)\/catalog-status$/.exec(path);
   try {
+    if (path==='/v1/internal/account-notifications' && ['GET','POST'].includes(request.method)) {
+      const uuid=request.headers.get('x-aryuki-account-subject');
+      if (!/^[A-Za-z0-9_-]{1,100}$/.test(uuid ?? '')) return apiError('invalid_subject',400);
+      if (request.method==='POST') return await markNotificationRead(request,env,uuid,uuid==='admin');
+      return await notificationFeed(env,uuid,uuid==='admin',new URL(request.url).searchParams.get('summary')==='1');
+    }
     if (path==='/v1/internal/apps/apply-version' && request.method==='POST') return await appVersionCommand(request,env);
+    if (path==='/v1/internal/apps/usage-analytics' && request.method==='POST') return await usageAnalytics(env,await readJsonBody(request,2048));
     if (path==='/v1/internal/apps/impact' && request.method==='POST') {
       const input=await readJsonBody(request,2048);
       if (typeof input?.app_id!=='string' || !storageIdentifier.test(input.app_id)) return apiError('invalid_app_registry',400);

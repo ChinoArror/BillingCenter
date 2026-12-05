@@ -68,6 +68,10 @@ import AdminCatalogView from './components/AdminCatalogView.vue';
 import AdminStorageCheck from './components/AdminStorageCheck.vue';
 import AdminWorkspace from './components/AdminWorkspace.vue';
 import AdminRefunds from './components/AdminRefunds.vue';
+import AdminAccess from './components/AdminAccess.vue';
+import BillingLanding from './components/BillingLanding.vue';
+import AccountMenu from './components/AccountMenu.vue';
+import BillingNotices from './components/BillingNotices.vue';
 
 const VALID_SECTIONS: NavSection[] = ['billing', 'orders', 'usage', 'entitlements', 'notifications'];
 
@@ -148,6 +152,8 @@ function detectCheckoutReturn(): 'returned' | 'canceled' | null {
 }
 
 const pathname=location.pathname.replace(/\/$/,'') || '/';
+const legacySection=/^#\/?(?:billing|orders|transactions|usage|entitlements|notifications)$/i.test(location.hash);
+const landing=pathname==='/' && !legacySection && !detectCheckoutReturn();
 const userWorkspace=/^\/user\/([A-Za-z0-9_-]+)(?:\/([a-z-]+))?$/.exec(pathname);
 const adminWorkspace=/^\/dash(?:\/([a-z-]+))?$/.exec(pathname);
 const userViews: Record<string,NavSection> = {
@@ -188,6 +194,8 @@ const isCatalogAdmin = computed(() => sessionState.value.kind === 'ready' && ses
 const isStorageAdmin = computed(() => sessionState.value.kind === 'ready' && sessionState.value.data.storage_admin);
 const canReviewRefunds = computed(() => sessionState.value.kind === 'ready' &&
   sessionState.value.data.admin_scopes?.includes('payments:refund'));
+const sessionIdentity=computed(()=>sessionState.value.kind==='ready' && sessionState.value.data.authenticated ? sessionState.value.data : null);
+const isOwner=computed(()=>sessionIdentity.value?.admin_scopes?.includes('owner')===true);
 const workspace = computed(() => sessionState.value.kind === 'ready' ? sessionState.value.data.workspace : undefined);
 const workspaceDenied = computed(() => sessionState.value.kind === 'ready' && (adminWorkspace
   ? sessionState.value.data.principal_kind!=='admin'
@@ -492,8 +500,11 @@ function handleHashChange() {
 
 onMounted(() => {
   window.addEventListener('hashchange', handleHashChange);
-  void refreshAll(false);
-  void loadProduct();
+  if (landing) void loadSession();
+  else {
+    void refreshAll(false);
+    void loadProduct();
+  }
 });
 
 onUnmounted(() => {
@@ -504,13 +515,21 @@ onUnmounted(() => {
 <template>
   <a class="skip-link" href="#main-content">Skip to main content</a>
 
-  <div class="billing-shell">
+  <BillingLanding v-if="landing" :signed-in="isAuthenticated">
+    <template v-if="sessionIdentity?.user_uuid" #account>
+      <div class="header-actions">
+        <BillingNotices :admin="sessionIdentity.principal_kind==='admin'" />
+        <AccountMenu :key="sessionIdentity.user_uuid" :uuid="sessionIdentity.user_uuid" :admin="sessionIdentity.principal_kind==='admin'"
+          :owner="isOwner" :theme="theme" :signing-out="signingOut" @set-theme="setTheme" @sign-out="handleSignOut" />
+      </div>
+    </template>
+  </BillingLanding>
+  <div v-else class="billing-shell">
     <aside class="ui-shell-sidebar" aria-label="Workspace sidebar">
       <div class="brand-header">
         <a
           class="brand-link"
-          href="#billing"
-          @click.prevent="navigateTo('billing')"
+          href="/"
         >
           <span class="ui-logo-badge" aria-hidden="true">
             <CreditCard :size="20" :stroke-width="1.75" />
@@ -529,7 +548,9 @@ onUnmounted(() => {
           <a v-if="isCatalogAdmin" class="ui-nav-pill" href="/dash/products" :aria-current="adminArea==='products'?'page':undefined">Products</a>
           <a v-if="isStorageAdmin" class="ui-nav-pill" href="/dash/storage" :aria-current="adminArea==='storage'?'page':undefined">Storage</a>
           <a v-if="canReviewRefunds" class="ui-nav-pill" href="/dash/refunds" :aria-current="adminArea==='refunds'?'page':undefined">Refunds</a>
-          <a class="ui-nav-pill" href="/">Public store</a>
+          <a v-if="isOwner" class="ui-nav-pill" href="/dash/access" :aria-current="adminArea==='access'?'page':undefined">Administrator access</a>
+          <a class="ui-nav-pill" href="/dash/notifications" :aria-current="adminArea==='notifications'?'page':undefined">Notifications</a>
+          <a class="ui-nav-pill" href="/store">Public store</a>
         </nav>
         <nav v-else-if="userWorkspace && !workspaceDenied" class="nav-list" aria-label="Your Billing workspace">
           <a v-for="[part,label] in userNavigation" :key="part" class="ui-nav-pill"
@@ -615,6 +636,11 @@ onUnmounted(() => {
           </div>
 
           <div class="header-actions">
+            <template v-if="sessionIdentity?.user_uuid">
+              <BillingNotices :admin="sessionIdentity.principal_kind==='admin'" />
+              <AccountMenu :key="sessionIdentity.user_uuid" :uuid="sessionIdentity.user_uuid" :admin="sessionIdentity.principal_kind==='admin'"
+                :owner="isOwner" :theme="theme" :signing-out="signingOut" @set-theme="setTheme" @sign-out="handleSignOut"/>
+            </template>
             <ThemeToggle :theme="theme" @change="setTheme" />
             <button
               v-if="adminArea!=='refunds'"
@@ -704,6 +730,8 @@ onUnmounted(() => {
             <AdminCatalogView v-else-if="adminArea==='products' || adminArea==='prices'" :login-url="loginUrl"/>
             <AdminStorageCheck v-else-if="adminArea==='storage'" :login-url="loginUrl"/>
             <AdminRefunds v-else-if="adminArea==='refunds'" :login-url="loginUrl"/>
+            <AdminAccess v-else-if="adminArea==='access' && isOwner" />
+            <BillingNotices v-else-if="adminArea==='notifications'" admin page />
             <p v-else class="ui-card">This management area is unavailable.</p>
           </template>
           <p v-else-if="userArea && !userViews[userArea]" class="ui-card">This section is unavailable.</p>

@@ -1,6 +1,14 @@
 ## 公开商品目录
 
-`GET /v1/catalog` 返回已上架的商品与可用价格。每项包含 `price_code`、`currency` 和以最小货币单位表示的 `unit_amount`。无上架价格时返回 `{"items":[]}`。该端点只读，Checkout 尚未开放。
+`GET /v1/catalog` 返回已上架商品及其可用价格。每项包含 `price_code`、`currency` 和以最小货币单位表示的 `unit_amount`。无上架价格时返回 `{"items":[]}`。已发布并符合启用条件的一次性商品使用 HKD Checkout。
+
+## 浏览器入口、资料与通知
+
+使用 `https://billing.aryuki.com/user` 进入 Billing 工作台。Worker 在发送 HTML 前验证 Session。普通用户进入 `/user/{uuid}`，管理员进入 `/dash`。公开首页为 `/`，商城为 `/store`，文档固定在 `/dev/docs` 和 `/user/docs`。SubApp 可通过 `/user?view=usage`、`/user?view=subscriptions`、`/user?view=transactions`、`/user?view=apps`、`/user?view=storage` 等已登记的目标链接到相应页面。服务端按身份决定具体目标。
+
+`GET /v1/me/profile` 和 `GET /v1/me/avatar` 从 AuthCenter 读取当前浏览器会话持有者的资料。`GET /v1/me/notifications?summary=1` 返回 `unread_count` 和最多 8 条未读消息。`POST /v1/me/notifications/read` 接受 JSON `{ "id": "<NOTICE_ID>" }` 或 `{ "all": true }`，写请求需要同源。运营通知依据独立 Billing 权限过滤。公开应用请将用户导向工作台管理通知、资料和账单。
+
+App Registry 支持多个精确 HTTPS Callback URL。保留 App ID，Display Name 可以修改。AI 和存储运营统计经 AuthCenter 管理员页面使用内部 Service Binding 读取，受 App 能力限制。存储统计使用逻辑分配记录，收集时间以界面为准。
 
 ## 在后端绑定身份
 
