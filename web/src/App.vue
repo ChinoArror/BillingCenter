@@ -682,7 +682,7 @@ onUnmounted(() => {
           />
 
           <template v-else-if="activeSection === 'orders'">
-            <button v-if="showPortal" class="button button-secondary" type="button" :disabled="openingPortal" @click="openPortal">
+            <button v-if="showPortal" class="ui-button-secondary" type="button" :disabled="openingPortal" @click="openPortal">
               <CreditCard :size="18" aria-hidden="true" /> {{ openingPortal ? 'Opening Stripe…' : 'Manage payment methods and invoices' }}
             </button>
             <p v-if="portalError" role="alert">Stripe could not open your billing portal. Please try again.</p>

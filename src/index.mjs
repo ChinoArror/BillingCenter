@@ -9,6 +9,7 @@ import { drainStripeInbox } from './stripe/reconcile.mjs';
 import { aiRoute } from './ai/gateway.mjs';
 import { scanQuotaOutboxes } from './quota/project.mjs';
 import { catalogAdmin, catalogPage, readCatalogMedia } from './catalog-presentation.mjs';
+import { fulfillSignupGifts, signupBindingHost, signupGiftService } from './signup-gift-service.mjs';
 export { ProviderRate } from './ai/provider-rate.mjs';
 export { UserQuota } from './quota/user-quota.mjs';
 const publicAsset = /^\/(?:dev|user)\/docs(?:\/(?:index\.html|[a-z-]+\.html))?$/;
@@ -17,6 +18,7 @@ const appAsset = /^\/app\/(?:assets\/[\w.-]+\.(?:js|css)|theme-init\.js|favicon\
 export default {
   async fetch(request, env) {
     const url = new URL(request.url);
+    if (url.protocol === 'https:' && url.host === signupBindingHost) return signupGiftService(request, env);
     const ingress = await resolveIngress(request, env);
     if (!ingress) return rejectIngress();
     if (url.pathname === '/v1/webhooks/stripe' && request.method === 'POST') {
@@ -68,6 +70,7 @@ export default {
   },
   async scheduled(_event, env) {
     await drainStripeInbox(env);
+    if (env.SIGNUP_GIFT_SERVICE_TOKEN) await fulfillSignupGifts(env.DB);
     if (env.RELEASE_MODE !== 'bootstrap') {
       const now = Math.floor(Date.now() / 1000);
       await env.DB.batch([

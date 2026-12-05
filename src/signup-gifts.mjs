@@ -1,17 +1,26 @@
 const claimQuery = 'SELECT * FROM signup_gift_claims WHERE campaign_id = ? AND signup_id = ?';
 
-export async function reserveSignupGift(db, campaignId, signupId, at) {
+export async function reserveSignupGift(db, campaignId, signupId, at, codeHash = null) {
   // Inventory and reservation are checked in one write statement.
   await db.prepare(`
     INSERT INTO signup_gift_claims (campaign_id, signup_id, campaign_version, benefits_json, state, updated_at)
     SELECT c.campaign_id, ?, c.version, c.benefits_json, 'reserved', ?
     FROM signup_gift_campaigns c
-    WHERE c.campaign_id = ? AND c.enabled = 1 AND (
+    WHERE c.campaign_id = ? AND c.enabled = 1 ${codeHash ? `
+      AND NOT EXISTS (SELECT 1 FROM signup_gift_aborts WHERE signup_id = ?)
+      AND NOT EXISTS (SELECT 1 FROM signup_gift_claims WHERE signup_id = ?)
+      AND EXISTS (SELECT 1 FROM signup_gift_codes k WHERE k.campaign_id=c.campaign_id AND k.code_hash=?
+        AND k.revoked_at IS NULL AND k.not_before<=? AND k.expires_at>?)
+      AND json_type(c.benefits_json,'$.lifetime_app_ids')='array'
+      AND json_array_length(c.benefits_json,'$.lifetime_app_ids') BETWEEN 1 AND 32
+      AND NOT EXISTS (SELECT 1 FROM json_each(c.benefits_json) WHERE key<>'lifetime_app_ids')
+      AND NOT EXISTS (SELECT 1 FROM json_each(c.benefits_json,'$.lifetime_app_ids') x WHERE x.type<>'text' OR NOT EXISTS
+        (SELECT 1 FROM registered_apps a WHERE a.app_id=x.value AND a.status='active' AND a.access_model='lifetime'))` : ''} AND (
       SELECT COUNT(*) FROM signup_gift_claims r
       WHERE r.campaign_id = c.campaign_id AND r.state <> 'released'
     ) < c.capacity
     ON CONFLICT(campaign_id, signup_id) DO NOTHING
-  `).bind(signupId, at, campaignId).run();
+  `).bind(signupId, at, campaignId, ...(codeHash ? [signupId,signupId,codeHash,at,at] : [])).run();
   return db.prepare(claimQuery).bind(campaignId, signupId).first();
 }
 

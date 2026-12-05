@@ -12,6 +12,7 @@ Billing Worker 提供用户界面、文档、商品目录读取和正式 Stripe 
 | `USER_QUOTA`、`PROVIDER_RATE` | SQLite Durable Objects。 | 单用户用量、Credits、额度窗口和项目级模型速率限制。计量跨 Worker 接入待试点。 |
 | `STRIPE_CHECKOUT_ENABLED`、`AI_GATEWAY_ENABLED` | 写路径放行。 | 正式配置默认关闭。Checkout 首期支持一次性 lifetime 商品，Stripe 版本固定为 `2026-11-18.endive`。AI 需要已核验的 `GEMINI_PROJECT_CODE`、模型及配额。 |
 | `STRIPE_PORTAL_ENABLED`、`STRIPE_PORTAL_CONFIGURATION_ID` | Stripe 托管账单管理。 | 正式配置默认关闭。放行前登记当前 Stripe 账户和模式的明确配置 ID，并核验可见功能。没有已确认客户映射时不创建客户。 |
+| `SIGNUP_GIFTS_ENABLED`、`SIGNUP_GIFT_SERVICE_TOKEN` | Auth 注册赠送的服务间预留、终态确认及补发。 | 两个 Worker 部署到同一环境，独立高熵 token 通过 Workers Secrets 注入。首批已验证邮箱注册与永久 App 赠送。运营规则管理、第三方首次注册和组合权益继续实施。 |
 | `GEMINI_API_KEY` | AI Studio 适配器计划名，当前 Worker 未调用。 | 所有者提供隔离测试 key、目标 Project、允许模型和配额，按适配器锁定。 |
 | `BILLING_SIGNING_KEY` | 内部签名预留。 | 本地可生成，明确 issuer/audience/轮换门禁后接入。每环境独立。 |
 | `DB`、`BILLING_ASSETS`、`ASSETS`、未来 `AUTH` | API/D1、私有 R2、站点静态资源与内网 Service Binding。 | 新 D1/R2/DO 和关联资源各环境独立，生产建资源需批准。 |
