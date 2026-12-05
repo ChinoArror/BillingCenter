@@ -30,11 +30,11 @@ for (const name of ['http', 'service-binding']) {
     assert.equal((await billing.entitlements(bff)).items[0].app_id, 'demo');
     assert.equal((await billing.listModels(bff, 'stream')).items[0].model_code, 'fixture-model');
     const ai = new AiClient(transport);
-    assert.equal((await ai.generate({model_code: 'fixture-model', input: 'demo', operation_id: 'gen-1'}, bff)).text, '你好');
+    assert.equal((await ai.generate({model_code: 'fixture-model', input: 'demo', operation_id: 'gen-1'}, bff)).text, 'Hello — there');
     const events = [];
     for await (const frame of ai.stream({model_code: 'fixture-model', input: 'demo', operation_id: 'gen-2'}, bff)) events.push(frame);
     assert.deepEqual(events.map(frame => frame.type), ['start', 'delta', 'end']);
-    assert.equal(events[1].text, '你好');
+    assert.equal(events[1].text, 'Hello — there');
     await assert.rejects(billing.usage({accessToken: 'wrong'}), e => e instanceof ApiError && e.status === 401 && e.requestId === 'fixture-401');
     await auth.revoke({scope: 'app'}, bff);
     const legacy = await auth.exchangeTestAccess({name: 'fixture-test', secret: 'fixture-only', targetSubapp: 'demo'});

@@ -31,6 +31,8 @@ body { margin:0; background:var(--bg); color:var(--text-primary); font:1rem/1.75
 a { color:var(--link); text-underline-offset:.25em; }
 a:hover { text-decoration-thickness:2px; }
 a:focus-visible, h1:focus-visible { outline:3px solid var(--primary); outline-offset:4px; }
+input[type=search] { font:inherit; color:inherit; background:var(--surface); border:1px solid var(--border); border-radius:.5rem; min-height:2.75rem; max-width:100%; padding:.25rem .65rem; }
+input[type=search]:focus-visible { outline:2px solid var(--primary); outline-offset:2px; }
 .site { min-height:4.25rem; border-bottom:1px solid var(--border); padding:.75rem max(1.5rem,calc((100vw - 73rem)/2)); display:flex; flex-wrap:wrap; align-items:center; justify-content:space-between; gap:.75rem 1.5rem; }
 .site span { font-weight:700; letter-spacing:-.02em; }
 .site nav { display:flex; flex-wrap:wrap; gap:1rem; }

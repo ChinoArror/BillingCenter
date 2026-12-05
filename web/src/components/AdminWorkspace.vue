@@ -25,7 +25,7 @@ onMounted(load);
     <dl v-else class="section-stack">
       <div v-if="counts.catalog"><dt>Catalog products</dt><dd>{{ counts.catalog.length ? counts.catalog.map(item => item.count + ' ' + item.state).join(' · ') : 'No products yet' }}</dd></div>
       <div v-if="counts.payments"><dt>Orders by payment status</dt><dd>{{ counts.payments.length ? counts.payments.map(item => item.count + ' ' + item.payment_status).join(' · ') : 'No orders yet' }}</dd></div>
-      <div v-if="counts.storage"><dt>Recorded storage</dt><dd>{{ counts.storage.logical_bytes.toLocaleString() }} bytes</dd></div>
+      <div v-if="counts.storage"><dt>Recorded storage</dt><dd>{{ counts.storage.logical_bytes.toLocaleString('en') }} bytes</dd></div>
     </dl>
   </section>
 </template>

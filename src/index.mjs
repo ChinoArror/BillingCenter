@@ -21,7 +21,7 @@ import { registryBindingHost, storageRegistry } from './storage-registry.mjs';
 import { adminOverview, manageBillingAccess } from './admin.mjs';
 export { ProviderRate } from './ai/provider-rate.mjs';
 export { UserQuota } from './quota/user-quota.mjs';
-const publicAsset = /^\/(?:dev|user)\/docs(?:\/(?:index\.html|[a-z-]+\.html))?$/;
+const publicDocs = /^(\/(?:dev|user)\/docs)(?:\/(en|ja|zh))?(?:\/([a-z-]+\.html|search\.json))?$/;
 const appAsset = /^\/app\/(?:assets\/[\w.-]+\.(?:js|css)|theme-init\.js|favicon\.svg)$/;
 
 export default {
@@ -101,11 +101,17 @@ export default {
     const appPage = path === '' || path === '/store' || path === '/app' || path === '/app/index.html' || catalogPage.test(path)
       || ['/admin/catalog', '/admin/storage'].includes(path) || Boolean(workspace);
     const appRequest = appPage || appAsset.test(path);
-    const docsRequest = publicAsset.test(path) || path === '/docs.css';
+    const docs = publicDocs.exec(path);
+    const docsRequest = Boolean(docs) || path === '/docs.css' || path === '/docs-search.js';
     if ((!appRequest && !docsRequest) || !readOnly) {
       return new Response('Not found', {status:404});
     }
-    url.pathname = appPage ? '/app/index.html' : path.endsWith('/docs') ? path + '/index.html' : path;
+    if (docs && (!docs[2] || docs[2] === 'zh' || docs[3] === 'index.html')) {
+      const [, base, language, file] = docs;
+      const target = base + '/' + (language === 'ja' ? 'ja' : 'en') + (file && file !== 'index.html' ? '/' + file : '');
+      return new Response(null, {status:308,headers:{Location:target}});
+    }
+    url.pathname = appPage ? '/app/index.html' : docs && !docs[3] ? path + '/index.html' : path;
     const response = await env.ASSETS.fetch(new Request(url, {method:request.method}));
     const headers = new Headers(response.headers);
     headers.set('x-content-type-options', 'nosniff');
@@ -116,7 +122,7 @@ export default {
     }
     headers.set('content-security-policy', appRequest
       ? "default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self'; connect-src 'self'; base-uri 'none'; frame-ancestors 'none'; form-action 'none'"
-      : "default-src 'none'; style-src 'self'; base-uri 'none'; frame-ancestors 'none'");
+      : "default-src 'none'; style-src 'self'; script-src 'self'; connect-src 'self'; base-uri 'none'; frame-ancestors 'none'; form-action 'none'");
     return new Response(request.method === 'HEAD' ? null : response.body, {
       status: workspaceStatus!==200 ? workspaceStatus : response.status, headers
     });

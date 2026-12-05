@@ -365,8 +365,12 @@ test('compiled public/app assets are deterministic, CSP-safe, and coexist with d
   assert.equal(existsSync(appHtmlPath), true, 'public/app/index.html must be built');
   assert.equal(existsSync(resolve(publicDir, 'app/theme-init.js')), true);
   assert.equal(existsSync(resolve(publicDir, 'app/favicon.svg')), true);
-  assert.equal(existsSync(resolve(publicDir, 'dev/docs/index.html')), true);
-  assert.equal(existsSync(resolve(publicDir, 'user/docs/index.html')), true);
+  for (const section of ['dev','user']) {
+    for (const language of ['en','ja']) {
+      assert.equal(existsSync(resolve(publicDir,section,'docs',language,'index.html')),true);
+      assert.equal(existsSync(resolve(publicDir,section,'docs',language,'search.json')),true);
+    }
+  }
 
   const html = readFileSync(appHtmlPath, 'utf8');
   // No inline script body or inline style tags so strict script-src 'self'; style-src 'self' holds

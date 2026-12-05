@@ -46,7 +46,7 @@ async function check() {
       </button>
     </form>
     <div v-if="state?.kind === 'ready'" role="status" class="check-result">
-      <p><strong>{{ state.data.app_id }}</strong> · {{ new Date(state.data.checked_at * 1000).toLocaleString() }}</p>
+      <p><strong>{{ state.data.app_id }}</strong> · {{ new Date(state.data.checked_at * 1000).toLocaleString('en') }}</p>
       <template v-if="state.data.registration">
         <p>Registry version {{ state.data.registration.registry_version }} · {{ state.data.registration.status }}</p>
         <p v-if="state.data.registration.storage_enabled !== 1">Storage metering is disabled for this app.</p>

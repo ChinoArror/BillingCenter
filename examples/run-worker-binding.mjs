@@ -37,7 +37,7 @@ try {
   const {usage, text} = await response.json();
   assert.equal(usage.session.remaining_percent, 76);
   assert.equal(usage.session.absolute_units, undefined);
-  assert.equal(text, '你好');
+  assert.equal(text, 'Hello — there');
   const http = new HttpTransport((await mf.ready).origin);
   const auth = new AuthClient(http, 'demo');
   const {access_token} = await auth.exchange({

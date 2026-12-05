@@ -1617,7 +1617,7 @@ export function formatDateTime(value: string | null | undefined): string {
   if (!value) return 'Not scheduled';
   const parsed = new Date(value);
   if (Number.isNaN(parsed.getTime())) return value;
-  return new Intl.DateTimeFormat(undefined, {
+  return new Intl.DateTimeFormat('en', {
     year: 'numeric',
     month: 'short',
     day: '2-digit',
@@ -1629,7 +1629,7 @@ export function formatDateTime(value: string | null | undefined): string {
 export function formatMoney(unitAmount: number | null, currency: string | null): string | null {
   if (unitAmount === null || !currency) return null;
   try {
-    return new Intl.NumberFormat(undefined, {
+    return new Intl.NumberFormat('en', {
       style: 'currency',
       currency,
       minimumFractionDigits: unitAmount % 100 === 0 ? 0 : 2,

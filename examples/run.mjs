@@ -24,6 +24,6 @@ for (const mode of ['HTTP', 'Service Binding']) {
   for await (const event of ai.stream({input:'hello', model_code:selected, operation_id:'example-stream'}, options)) {
     if (event.type === 'delta') output += event.text;
   }
-  assert.equal(output, '你好');
+  assert.equal(output, 'Hello — there');
   console.log(mode + ' fixture validated, 5h ' + usage.session.remaining_percent + '%, stream ' + output);
 }

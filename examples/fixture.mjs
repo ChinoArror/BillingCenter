@@ -31,11 +31,11 @@ export function createFixture() {
     }
     if (path === '/v1/me/entitlements') return Response.json({items:[{app_id:'demo', access:true, source:'lifetime'}]});
     if (path === '/v1/models') return Response.json({items:[{model_code:'fixture-model', label:'Fixture model', capabilities:['stream']}]});
-    if (path === '/v1/ai/generate') return Response.json({request_id:'fixture-ai', text:'你好'});
+    if (path === '/v1/ai/generate') return Response.json({request_id:'fixture-ai', text:'Hello — there'});
     if (path === '/v1/ai/stream') {
       const bytes = new TextEncoder().encode([
         'data: {"type":"start","request_id":"fixture-ai"}',
-        'data: {"type":"delta","request_id":"fixture-ai","text":"你好"}',
+        'data: {"type":"delta","request_id":"fixture-ai","text":"Hello — there"}',
         'data: {"type":"end","request_id":"fixture-ai"}', ''
       ].join('\r\n\r\n'));
       let offset = 0;

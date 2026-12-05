@@ -20,7 +20,7 @@ function setup() {
     async rate() { return Response.json({ accepted:true }); },
     async provider(_model,_input,stream) {
       calls.push(['provider',stream]);
-      const payload = { candidates:[{content:{parts:[{text:'你好'}]}}], usageMetadata:{totalTokenCount:37} };
+      const payload = { candidates:[{content:{parts:[{text:'Hello — there'}]}}], usageMetadata:{totalTokenCount:37} };
       return stream ? new Response(frame(payload),{headers:{'content-type':'text/event-stream'}}) : Response.json(payload);
     },
   } };
@@ -29,7 +29,7 @@ function setup() {
 test('AI generation consumes authoritative final usage once and never redispatches the same operation', async () => {
   const f = setup();
   const first = await runGeneration(f.options, model, input, false);
-  assert.deepEqual(await first.json(), {request_id:input.operation_id,text:'你好'});
+  assert.deepEqual(await first.json(), {request_id:input.operation_id,text:'Hello — there'});
   assert.equal((await runGeneration(f.options, model, input, false)).status,409);
   assert.deepEqual(f.calls.filter(([route])=>route==='settle').map(([,b])=>b.actual),[37]);
   assert.equal(f.calls.filter(([route])=>route==='provider').length,1);
@@ -39,7 +39,7 @@ test('stream presents only public text and does not confirm completion when usag
   const f = setup();
   const first = await runGeneration(f.options,model,input,true);
   const text = await first.text();
-  assert.match(text,/"type":"delta".*你好/);
+  assert.match(text,/"type":"delta".*Hello — there/);
   assert.match(text,/"type":"end"/);
   assert.doesNotMatch(text,/totalTokenCount|usageMetadata/);
   const missing = setup();

@@ -13,7 +13,7 @@ async function load() {
     items.value=(await response.json()).items;
   } catch { error.value=true; }
 }
-const date=(seconds:number)=>new Date(seconds*1000).toLocaleString();
+const date=(seconds:number)=>new Date(seconds*1000).toLocaleString('en');
 onMounted(load);
 </script>
 

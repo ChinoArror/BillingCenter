@@ -1,0 +1,57 @@
+## Public product catalog
+
+`GET /v1/catalog` returns listed products and their available prices. Each item includes `price_code`, `currency`, and the price in the smallest currency unit as `unit_amount`. If no listed price exists, return `{"items":[]}`. Once published and meeting activation conditions, one-time items use HKD Checkout.
+
+## Browser entry, profile, and notifications
+
+Use `https://billing.aryuki.com/user` to enter the Billing Dashboard. Worker validates Session before sending HTML. Regular users enter `/user/{uuid}`; administrators enter `/dash`. Public homepage is `/`, marketplace is `/store`, documentation is fixed at `/dev/docs` and `/user/docs`. SubApp can link to corresponding pages via registered targets such as `/user?view=usage`, `/user?view=subscriptions`, `/user?view=transactions`, `/user?view=apps`, `/user?view=storage`, etc. Server-side routing determines specific target based on identity.
+
+`GET /v1/me/profile` and `GET /v1/me/avatar` read current browser session holder’s profile from AuthCenter. `GET /v1/me/notifications?summary=1` returns `unread_count` and up to 8 unread messages. `POST /v1/me/notifications/read` accepts JSON `{ "id": "<NOTICE_ID>" }` or `{ "all": true }`; write requests require same-origin. Operational notifications are filtered by independent Billing permissions. Public applications must direct users to the Dashboard for managing notifications, profile, and billing.
+
+App Registry supports multiple exact HTTPS Callback URLs. Retain App ID; Display Name may be modified. AI and storage operational statistics are read via internal Service Binding from AuthCenter admin pages, subject to App capabilities. Storage statistics use logical allocation records; collection time is based on interface.
+
+## Backend identity binding
+
+Auth SDK supports initiating authorization requests, server-side exchange of authorization codes, renewal and revocation by operation ID. BFF generates and stores state, PKCE verifier, and local redirect state, and validates state. Guest browsers only hold App Cookie. Service credentials and user credentials are independent; service credentials remain on backend.
+
+Legacy CLI calls for Test Access are routed via Auth SDK’s exchangeTestAccess and verifyLegacy, with caller selecting an authorized App. Preview continues to use AuthCenter’s own pages and Cookie. V2’s dedicated test audience and Billing metrics are being adapted per contract.
+
+## HTTP and Service Binding
+
+Choose `HttpTransport` or `ServiceBindingTransport`. Use separate origins for AuthCenter and Billing. The production origins are `https://accounts.aryuki.com` and `https://billing.aryuki.com`. Configure the HTTPS origin that matches your credentials. Same-account Workers can use the named service binding below.
+
+~~~toml
+[[services]]
+binding = "BILLING_SERVICE"
+service = "aryuki-billing-v24-local"
+~~~
+
+Usage is read via BillingClient.usage; entitlements are queried via entitlements. Fixed models are provided via controlled configuration; self-selected models first use listModels. AiClient.stream supports cancellation signals and consumer-side iteration termination. After stream initiation, retries may generate new metrics; check status by original request ID first.
+
+## Measurement, Error Handling, and Idempotency
+
+Upload process: first reserve, then upload to App private bucket and verify object, finally commit or release. Special Meter operations also use stable operation_id. Same operation uses same ID and parameters; changing parameters treats it as a new operation. Clients must not self-report actual object size.
+
+Standard errors include code and request_id, may include retryable and Retry-After. On authentication failure, restore login first; rate limiting follows waiting time; idempotent conflict checks request content. SDK does not auto-replay writes. Legacy integrations retain existing callbacks and periodic measurement; pilot phase transitions via App switch after approval.
+## PP Private Storage Control Plane
+
+SubApp passes App service credentials and user token with same audience to Billing. Use `GET /v1/storage/policies/{appId}` to obtain policy version, `POST /v1/storage/reserve` to reserve entire object byte estimate, `POST /v1/storage/commit` to submit verified actual size, object version, and ETag of App, `renew` to renew session quota, `release` to distinguish cancellation vs. deletion of reserved object. Write requests must have consistent `Idempotency-Key` and `operation_id`. Use `reservations/{id}`, `allocations/{id}`, `breakdown`, and `history` to query associated App and current user records.
+
+File content is processed by SubApp Worker or its private bucket. Billing handles capacity, policy, audit, and transaction recovery. Service Binding uses `https://billing-storage-control.internal`.
+
+## V2.4 Local Private Attachment Pilot
+
+Configured pilot App accesses `https://billing-storage.internal/v1/storage/` via Billing Service Binding. Each request carries AuthCenter access token corresponding to the App. First, submit `operation_id`, `object_id`, `generation`, and estimated `bytes` via `POST reserve`; then upload single binary object via `PUT upload/{operation_id}`. Initial generation is 0; reservation 15 minutes valid; each object capped at 8 MiB.
+
+When calling `POST commit`, pass reserved `operation_id`. Worker verifies actual size and version from R2; upon success, returns readable object ID and new generation. Can retry confirmation using same operation ID. Cancel reservation via `POST release` before submission. Download submitted object via `GET objects/{object_id}`. Delete via `POST remove`, passing `object_id` and current generation. Pilot is internally bound; scope is specific enabled environment.
+
+## Storage Access Check
+
+Administrators with `storage:admin` permissions may input App ID via `/admin/storage` to check Registry version, storage protocol, and policy version applied by Billing. Page calls `GET /v1/admin/storage/integration-check?app_id=<APP_ID>`. AuthCenter App configuration page can perform cross-service checks and save reports. Checks do not create files, do not consume quotas, do not modify App status.
+
+
+## App Registry and access ownership
+
+New Apps register with AuthCenter V2. Existing Apps retain legacy authorization and counters until an administrator completes a confirmed conversion. Use Auth SDK for exact Callback/PKCE authorization with server-side renewal. Billing is authoritative for V2 entitlement and resource decisions. Use the registered meter and service scope for writes.
+
+AuthCenter sends private Service Binding commands to Billing. Billing records the operation and revision before acknowledging it. If a storage policy is missing or disabled, create or enable the policy in Billing administration, then retry the same registry command. During initial setup the pending record is inactive. A Lifetime model can initialize a draft awaiting administrator configuration. Checkout requires an independently published product and price. A legacy ACL provides no proof of purchase.

@@ -7,15 +7,22 @@ test('public documentation endpoints and the privacy boundary', async () => {
     ASSETS: {
       fetch: async request => {
         const path = new URL(request.url).pathname;
-        return /^\/(?:dev|user)\/docs\/(?:index\.html|(?:installation|api|usage|payments)\.html)$/.test(path)
+        return /^\/(?:dev|user)\/docs\/(?:en|ja)\/(?:index\.html|(?:installation|api|usage|payments)\.html)$/.test(path)
           ? new Response('public document', {headers:{'content-type':'text/html'}}) : new Response('Missing', {status:404});
       }
     }
   };
   for (const prefix of ['dev','user']) {
-    const response = await worker.fetch(new Request('https://example.invalid/' + prefix + '/docs'), mock);
-    assert.equal(response.status, 200);
-    assert.match(response.headers.get('content-type'), /text\/html/);
+    for (const [source,destination] of [['','/en'],['/zh','/en'],['/index.html','/en'],['/ja/index.html','/ja']]) {
+      const response=await worker.fetch(new Request('https://example.invalid/'+prefix+'/docs'+source,{headers:{'Accept-Language':'ja'}}),mock);
+      assert.equal(response.status,308);
+      assert.equal(response.headers.get('location'),'/'+prefix+'/docs'+destination);
+    }
+    for (const language of ['en','ja']) {
+      const response = await worker.fetch(new Request('https://example.invalid/' + prefix + '/docs/' + language), mock);
+      assert.equal(response.status, 200);
+      assert.match(response.headers.get('content-type'), /text\/html/);
+    }
   }
   assert.equal((await worker.fetch(new Request('https://example.invalid/internal/docs'), mock)).status, 404);
   assert.equal((await worker.fetch(new Request('https://example.invalid/v1/checkout/session', {method:'POST'}), mock)).status, 403);
