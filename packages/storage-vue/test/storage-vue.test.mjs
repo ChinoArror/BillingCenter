@@ -96,7 +96,7 @@ test('memory controller implements the contract', () => {
 });
 
 test('manifest declares the full state contract and no runtime dependencies', () => {
-  assert.equal(manifest.name, '@aryuki/storage-vue');
+  assert.equal(manifest.name, '@aryuki-dev/storage-vue');
   assert.deepEqual(manifest.contract.states, ['idle', 'reserving', 'uploading', 'paused', 'completing', 'ready', 'error', 'canceled']);
   assert.deepEqual(manifest.dependencies.runtime, []);
 });

@@ -1,7 +1,6 @@
 {
-  "name": "@aryuki/shared-types",
+  "name": "@aryuki-dev/shared-types",
   "version": "0.1.0-alpha.1",
-  "private": true,
   "type": "module",
   "main": "./dist/index.js",
   "types": "./dist/index.d.ts",
@@ -19,5 +18,10 @@
   "scripts": {
     "build": "node ../../node_modules/typescript/bin/tsc -b",
     "test": "node --test ../../test/sdk.test.mjs"
+  },
+  "publishConfig": {
+    "registry": "https://npm.pkg.github.com",
+    "access": "restricted",
+    "tag": "alpha"
   }
 }

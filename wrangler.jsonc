@@ -38,7 +38,7 @@
       "preview_urls": false,
       "vars": {
         "ENVIRONMENT": "production",
-        "RELEASE_MODE": "bootstrap",
+        "RELEASE_MODE": "active",
         "STRIPE_CHECKOUT_ENABLED": "false",
         "STRIPE_PORTAL_ENABLED": "false",
         "SIGNUP_GIFTS_ENABLED": "false",

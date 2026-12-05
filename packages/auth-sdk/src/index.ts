@@ -1,5 +1,5 @@
-import { ApiError, requireString, requestJson, verifiedOrigin } from '@aryuki/shared-types';
-import type { RequestOptions, SessionGrant, StorageAppConfig, Transport } from '@aryuki/shared-types';
+import { ApiError, requireString, requestJson, verifiedOrigin } from '@aryuki-dev/shared-types';
+import type { RequestOptions, SessionGrant, StorageAppConfig, Transport } from '@aryuki-dev/shared-types';
 
 export class AuthClient {
   constructor(private readonly transport: Transport, private readonly appId: string) {
@@ -36,7 +36,7 @@ export class AuthClient {
   async revoke(input: {scope:'app' | 'device' | 'family'}, options: RequestOptions) {
     const response = await this.transport.send('/v2/auth/revoke', 'POST', options, {client_id:this.appId, ...input});
     if (!response.ok) {
-      const { checked } = await import('@aryuki/shared-types');
+      const { checked } = await import('@aryuki-dev/shared-types');
       await checked(response);
     }
   }

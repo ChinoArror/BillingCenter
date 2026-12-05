@@ -1,8 +1,8 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { MAX_FILE_BYTES, MAX_PROXY_REQUEST_BYTES, parseStoragePolicy } from '@aryuki/shared-types';
-import { planUpload, S3CompatibleAdapter } from '@aryuki/storage-sdk';
-import { TransferClient } from '@aryuki/transfer-client';
+import { MAX_FILE_BYTES, MAX_PROXY_REQUEST_BYTES, parseStoragePolicy } from '@aryuki-dev/shared-types';
+import { planUpload, S3CompatibleAdapter } from '@aryuki-dev/storage-sdk';
+import { TransferClient } from '@aryuki-dev/transfer-client';
 import { smallFilePolicy,multipartPolicy } from '../examples/storage-policies.mjs';
 
 test('file policies honor the 3 GiB ceiling, explicit multipart thresholds and the decimal proxy ceiling',()=>{

@@ -1,7 +1,7 @@
-import { AuthClient } from '@aryuki/auth-sdk';
-import { BillingClient } from '@aryuki/billing-sdk';
-import { ServiceBindingTransport } from '@aryuki/shared-types';
-import { createStorageHandler, reconcilePrivateStorage, R2BindingAdapter } from '@aryuki/storage-sdk';
+import { AuthClient } from '@aryuki-dev/auth-sdk';
+import { BillingClient } from '@aryuki-dev/billing-sdk';
+import { ServiceBindingTransport } from '@aryuki-dev/shared-types';
+import { createStorageHandler, reconcilePrivateStorage, R2BindingAdapter } from '@aryuki-dev/storage-sdk';
 
 // Standalone SubApp Worker example. Replace this bearer ingress with the App's own
 // BFF session/ACL before shipping a browser-facing file manager.

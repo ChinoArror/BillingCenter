@@ -36,6 +36,7 @@ export const BILLING_AUTH_ENDPOINTS = {
 
 export const BILLING_LOGIN_URL = '/auth/login?return_to=%2F%23billing';
 export const ADMIN_CATALOG_PATH = '/admin/catalog';
+export const ADMIN_STORAGE_PATH = '/admin/storage';
 
 export const BILLING_ENDPOINTS = {
   session: '/v1/me/session',
@@ -173,6 +174,7 @@ export function parseAppRoute(pathname: string, hash: string): AppRoute {
   if (normalizedPath === ADMIN_CATALOG_PATH) {
     return { kind: 'admin_catalog' };
   }
+  if (normalizedPath === ADMIN_STORAGE_PATH) return { kind: 'admin_storage' };
   if (normalizedPath.startsWith('/products/')) {
     const rawSegment = normalizedPath.slice('/products/'.length);
     if (rawSegment && !rawSegment.includes('/')) {
@@ -306,6 +308,7 @@ export function parseSessionResponse(payload: unknown): SessionResponse | null {
     display_name: asNonEmptyString(payload.display_name) ?? asNonEmptyString(payload.name),
     sid: asNonEmptyString(payload.sid),
     catalog_admin: payload.catalog_admin === true,
+    ...(payload.storage_admin === true ? { storage_admin: true as const } : {}),
     ...(payload.portal_available === true ? { portal_available: true } : {}),
   };
 }

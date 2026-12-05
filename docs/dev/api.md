@@ -36,3 +36,7 @@ SubApp 向 Billing 传递 App 服务凭据和同一 audience 的用户令牌。�
 已配置的试点 App 通过 Billing Service Binding 访问 `https://billing-storage.internal/v1/storage/`。每次请求携带该 App 对应的 AuthCenter 访问令牌。先用 `POST reserve` 提交 `operation_id`、`object_id`、`generation` 和预计 `bytes`，再对 `PUT upload/{operation_id}` 上传单个二进制对象。初次写入的 generation 为 0，预留 15 分钟有效，每个对象最多 8 MiB。
 
 调用 `POST commit` 时传预留的 `operation_id`。Worker 从 R2 核对实际大小和版本，成功后返回可读对象 ID 和新 generation。可以用同一操作 ID 重试确认。未提交时调用 `POST release` 取消预留。提交后的对象使用 `GET objects/{object_id}` 下载。删除使用 `POST remove`，传 `object_id` 和当前 generation。试点为内部绑定，范围以具体启用环境为准。
+
+## 存储接入检查
+
+有 `storage:admin` 权限的管理员可在 `/admin/storage` 输入 App ID，检查 Billing 已应用的 Registry 版本、存储协议和策略版本。该页面调用 `GET /v1/admin/storage/integration-check?app_id=<APP_ID>`。AuthCenter App 配置页面可执行跨服务检查并保存报告。检查不创建文件、不扣配额、不修改 App 状态。

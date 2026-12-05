@@ -1,5 +1,5 @@
-import { ApiError, checked, verifiedOrigin } from '@aryuki/shared-types';
-import type { StoragePolicy, StorageUsage, UploadSession } from '@aryuki/shared-types';
+import { ApiError, checked, verifiedOrigin } from '@aryuki-dev/shared-types';
+import type { StoragePolicy, StorageUsage, UploadSession } from '@aryuki-dev/shared-types';
 
 type UploadState = 'reserving' | 'uploading' | 'paused' | 'completing' | 'ready' | 'error' | 'canceled';
 export interface TransferItem {

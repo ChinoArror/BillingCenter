@@ -1,8 +1,8 @@
 import assert from 'node:assert/strict';
-import { AuthClient } from '@aryuki/auth-sdk';
-import { BillingClient } from '@aryuki/billing-sdk';
-import { AiClient } from '@aryuki/ai-sdk';
-import { HttpTransport, ServiceBindingTransport } from '@aryuki/shared-types';
+import { AuthClient } from '@aryuki-dev/auth-sdk';
+import { BillingClient } from '@aryuki-dev/billing-sdk';
+import { AiClient } from '@aryuki-dev/ai-sdk';
+import { HttpTransport, ServiceBindingTransport } from '@aryuki-dev/shared-types';
 import { createFixture } from './fixture.mjs';
 
 for (const mode of ['HTTP', 'Service Binding']) {

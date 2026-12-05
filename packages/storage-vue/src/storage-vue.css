@@ -1,5 +1,5 @@
 /*
- * @aryuki/storage-vue styles. Every value is overridable through --asv-* and
+ * @aryuki-dev/storage-vue styles. Every value is overridable through --asv-* and
  * falls back to AuthCenter/Billing tokens, then to neutral literals, so the
  * component never forces an App theme. Dark mode follows [data-theme] on any
  * ancestor, or prefers-color-scheme when no explicit theme is set.

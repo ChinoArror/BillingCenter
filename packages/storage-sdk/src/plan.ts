@@ -1,5 +1,5 @@
-import { MAX_PROXY_REQUEST_BYTES, storageInteger } from '@aryuki/shared-types';
-import type { StoragePolicy, TransferMode } from '@aryuki/shared-types';
+import { MAX_PROXY_REQUEST_BYTES, storageInteger } from '@aryuki-dev/shared-types';
+import type { StoragePolicy, TransferMode } from '@aryuki-dev/shared-types';
 
 export function planUpload(policy:StoragePolicy, bytes:number, providerModes:readonly TransferMode[], preferred:TransferMode) {
   if (!policy.enabled) throw new Error('storage_reservations_closed');

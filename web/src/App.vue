@@ -42,6 +42,7 @@ import {
   parseAppRoute,
   parseProductDetailResponse,
   ADMIN_CATALOG_PATH,
+  ADMIN_STORAGE_PATH,
   createCheckoutSession,
   fetchResource,
   logoutSession,
@@ -65,6 +66,7 @@ import ThemeToggle from './components/ThemeToggle.vue';
 import UsageSection from './components/UsageSection.vue';
 import ProductDetailView from './components/ProductDetailView.vue';
 import AdminCatalogView from './components/AdminCatalogView.vue';
+import AdminStorageCheck from './components/AdminStorageCheck.vue';
 
 const VALID_SECTIONS: NavSection[] = ['billing', 'orders', 'usage', 'entitlements', 'notifications'];
 
@@ -173,6 +175,7 @@ const activeOperationId = ref<string | null>(null);
 const currentMeta = computed(() => SECTION_META[activeSection.value]);
 const loginUrl = computed(() => page.kind === 'section' ? buildLoginUrl(activeSection.value) : buildLoginUrlForPath(location.pathname + location.search));
 const isCatalogAdmin = computed(() => sessionState.value.kind === 'ready' && sessionState.value.data.catalog_admin);
+const isStorageAdmin = computed(() => sessionState.value.kind === 'ready' && sessionState.value.data.storage_admin);
 const showPortal = computed(() => sessionState.value.kind === 'ready' && sessionState.value.data.portal_available);
 const openingPortal = ref(false);
 const portalError = ref(false);
@@ -531,6 +534,7 @@ onUnmounted(() => {
 
       <div class="sidebar-footer">
         <a v-if="isCatalogAdmin" class="sidebar-link" :href="ADMIN_CATALOG_PATH">Catalog administration</a>
+        <a v-if="isStorageAdmin" class="sidebar-link" :href="ADMIN_STORAGE_PATH">Storage administration</a>
         <p class="nav-section-label">Documentation &amp; Session</p>
         <a class="sidebar-link" href="/user/docs">
           <span class="sidebar-link-lead">
@@ -573,7 +577,7 @@ onUnmounted(() => {
       <main id="main-content" tabindex="-1" class="billing-container">
         <header class="ui-page-header">
           <div class="header-copy">
-            <h1 v-if="page.kind !== 'product'" class="page-title">{{ page.kind === 'admin_catalog' ? 'Catalog administration' : currentMeta.title }}</h1>
+            <h1 v-if="page.kind !== 'product'" class="page-title">{{ page.kind === 'admin_catalog' ? 'Catalog administration' : page.kind === 'admin_storage' ? 'Storage integration check' : currentMeta.title }}</h1>
             <p v-if="page.kind === 'section'" class="page-description">{{ currentMeta.description }}</p>
           </div>
 
@@ -662,6 +666,7 @@ onUnmounted(() => {
             :is-catalog-admin="isCatalogAdmin" @retry="loadProduct" @start-checkout="openCheckout"
             @back-to-catalog="navigateTo('billing')" @open-admin="editProduct" />
           <AdminCatalogView v-else-if="page.kind === 'admin_catalog'" :login-url="loginUrl" />
+          <AdminStorageCheck v-else-if="page.kind === 'admin_storage'" :login-url="loginUrl" />
           <BillingSection
             v-else-if="activeSection === 'billing'"
             :session-state="sessionState"

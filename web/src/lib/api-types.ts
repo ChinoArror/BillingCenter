@@ -3,7 +3,8 @@ export type NavSection = 'billing' | 'orders' | 'usage' | 'entitlements' | 'noti
 export type AppRoute =
   | { kind: 'section'; section: NavSection }
   | { kind: 'product'; productId: string }
-  | { kind: 'admin_catalog' };
+  | { kind: 'admin_catalog' }
+  | { kind: 'admin_storage' };
 
 export type ResourceState<T> =
   | { kind: 'loading' }
@@ -21,6 +22,7 @@ export interface SessionResponse {
   display_name: string | null;
   sid: string | null;
   catalog_admin: boolean;
+  storage_admin?: true;
   portal_available?: true;
 }
 

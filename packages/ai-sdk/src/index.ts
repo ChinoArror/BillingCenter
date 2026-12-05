@@ -1,5 +1,5 @@
-import { ApiError, checked, requestJson, requireString } from '@aryuki/shared-types';
-import type { AiEvent, RequestOptions, Transport } from '@aryuki/shared-types';
+import { ApiError, checked, requestJson, requireString } from '@aryuki-dev/shared-types';
+import type { AiEvent, RequestOptions, Transport } from '@aryuki-dev/shared-types';
 
 export interface GenerateInput { model_code?: string; input: string; operation_id: string }
 

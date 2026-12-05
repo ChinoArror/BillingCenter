@@ -1,6 +1,6 @@
-import { ApiError, MAX_PROXY_REQUEST_BYTES, storageInteger } from '@aryuki/shared-types';
-import type { RequestOptions, StoragePolicy, TransferMode, UploadSession } from '@aryuki/shared-types';
-import type { BillingClient } from '@aryuki/billing-sdk';
+import { ApiError, MAX_PROXY_REQUEST_BYTES, storageInteger } from '@aryuki-dev/shared-types';
+import type { RequestOptions, StoragePolicy, TransferMode, UploadSession } from '@aryuki-dev/shared-types';
+import type { BillingClient } from '@aryuki-dev/billing-sdk';
 import type { StorageAdapter, StoredPart, ByteRange } from './adapter.js';
 import { planUpload } from './plan.js';
 export * from './adapter.js';

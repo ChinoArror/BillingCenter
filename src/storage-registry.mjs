@@ -7,6 +7,12 @@ const encoder=new TextEncoder();
 const hash=value=>crypto.subtle.digest('SHA-256',encoder.encode(value)).then(buffer=>new Uint8Array(buffer));
 const respond=value=>Response.json(value,{headers:noStore});
 
+export function readStorageRegistry(db,appId) {
+  return db.prepare(`SELECT r.app_id,r.status,r.registry_version,r.storage_policy_id,r.storage_protocol_version,
+    r.storage_enabled,MAX(p.version) AS policy_version FROM registered_apps r LEFT JOIN storage_policy_versions p
+    ON p.app_id=r.app_id AND p.policy_id=r.storage_policy_id WHERE r.app_id=? GROUP BY r.app_id`).bind(appId).first();
+}
+
 export async function storageRegistry(request,env) {
   const token=env.AUTH_REGISTRY_SYNC_TOKEN;
   const auth=request.headers.get('authorization') ?? '';
@@ -17,9 +23,7 @@ export async function storageRegistry(request,env) {
   const status=/^\/v1\/internal\/apps\/([A-Za-z0-9_.-]+)\/catalog-status$/.exec(path);
   try {
     if (status && request.method==='GET') {
-      const row=await env.DB.prepare(`SELECT r.app_id,r.status,r.registry_version,r.storage_policy_id,r.storage_protocol_version,
-        r.storage_enabled,MAX(p.version) AS policy_version FROM registered_apps r LEFT JOIN storage_policy_versions p
-        ON p.app_id=r.app_id AND p.policy_id=r.storage_policy_id WHERE r.app_id=? GROUP BY r.app_id`).bind(status[1]).first();
+      const row=await readStorageRegistry(env.DB,status[1]);
       return row ? respond(row) : apiError('app_not_found',404);
     }
     if (path!=='/v1/internal/apps/sync' || request.method!=='POST') return apiError('not_found',404);

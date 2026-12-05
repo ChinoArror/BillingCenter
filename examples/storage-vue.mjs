@@ -1,7 +1,7 @@
 import { createApp,h } from 'vue';
-import { IndexedDbTransfers,TransferClient } from '@aryuki/transfer-client';
-import { StorageUploader } from '@aryuki/storage-vue';
-import '@aryuki/storage-vue/style.css';
+import { IndexedDbTransfers,TransferClient } from '@aryuki-dev/transfer-client';
+import { StorageUploader } from '@aryuki-dev/storage-vue';
+import '@aryuki-dev/storage-vue/style.css';
 
 // Mount only after the host App has established its same-origin BFF session.
 export async function mountStorage(element,accountNamespace) {

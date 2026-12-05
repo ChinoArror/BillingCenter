@@ -1,12 +1,12 @@
-# @aryuki/storage-vue
+# @aryuki-dev/storage-vue
 
-Optional Vue 3 upload queue UI for V2.4 PP. It is **decoupled** from `@aryuki/transfer-client`: the App passes a typed `UploadController` (or a thin adapter). No network, storage, cookies or secrets are touched. No runtime dependencies; `vue ^3.5` is a peer.
+Optional Vue 3 upload queue UI for V2.4 PP. It is **decoupled** from `@aryuki-dev/transfer-client`: the App passes a typed `UploadController` (or a thin adapter). No network, storage, cookies or secrets are touched. No runtime dependencies; `vue ^3.5` is a peer.
 
 ## Use
 
 ```ts
-import { StorageUploader } from '@aryuki/storage-vue';
-import '@aryuki/storage-vue/style.css';
+import { StorageUploader } from '@aryuki-dev/storage-vue';
+import '@aryuki-dev/storage-vue/style.css';
 // <StorageUploader :controller="controller" accept="image/*" :max-file-size-bytes="..." @error="..." @rejected="..." />
 ```
 
@@ -39,13 +39,13 @@ Styles use `--asv-*` variables that fall back to AuthCenter/Billing tokens (`--s
 ## Build / test
 
 ```
-npm run build -w @aryuki/storage-vue
-npm test -w @aryuki/storage-vue   # builds, then node --test (Vue SSR render, no browser)
-npm pack -w @aryuki/storage-vue --ignore-scripts --pack-destination <dir>   # local verify only
+npm run build -w @aryuki-dev/storage-vue
+npm test -w @aryuki-dev/storage-vue   # builds, then node --test (Vue SSR render, no browser)
+npm pack -w @aryuki-dev/storage-vue --ignore-scripts --pack-destination <dir>   # local verify only
 ```
 
-Publishing is manual by the owner; never automated. Examples: [examples/adapter.example.ts](examples/adapter.example.ts), [examples/demo.html](examples/demo.html).
+Private releases use GitHub Packages under `@aryuki-dev`. Each subsequent release requires owner approval. Workspace examples are in the package's `examples/` directory.
 
 ## Browser verification (manual)
 
-From BillingCenter run `npm run build -w @aryuki/storage-vue` and serve the workspace with Vite. Open `/packages/storage-vue/examples/demo.html` in Microsoft Edge. Test the pause and resume controls, light and dark themes, keyboard focus, small viewports and reduced motion. The workspace's `design/edge-verify-storage.mjs` captures a local fixture in Edge.
+From BillingCenter run `npm run build -w @aryuki-dev/storage-vue` and serve the workspace with Vite. Open `/packages/storage-vue/examples/demo.html` in Microsoft Edge. Test the pause and resume controls, light and dark themes, keyboard focus, small viewports and reduced motion. The workspace's `design/edge-verify-storage.mjs` captures a local fixture in Edge.

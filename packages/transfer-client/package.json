@@ -1,10 +1,25 @@
 {
-  "name": "@aryuki/transfer-client",
+  "name": "@aryuki-dev/transfer-client",
   "version": "0.1.0-alpha.1",
-  "private": true,
   "type": "module",
-  "exports": { ".": { "types": "./dist/index.d.ts", "import": "./dist/index.js" } },
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "import": "./dist/index.js"
+    }
+  },
   "types": "./dist/index.d.ts",
-  "files": ["dist", "README.md", "CHANGELOG.md"],
-  "dependencies": { "@aryuki/shared-types": "0.1.0-alpha.1" }
+  "files": [
+    "dist",
+    "README.md",
+    "CHANGELOG.md"
+  ],
+  "dependencies": {
+    "@aryuki-dev/shared-types": "0.1.0-alpha.1"
+  },
+  "publishConfig": {
+    "registry": "https://npm.pkg.github.com",
+    "access": "restricted",
+    "tag": "alpha"
+  }
 }

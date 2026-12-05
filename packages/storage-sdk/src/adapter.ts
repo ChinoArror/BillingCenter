@@ -1,4 +1,4 @@
-import type { TransferMode } from '@aryuki/shared-types';
+import type { TransferMode } from '@aryuki-dev/shared-types';
 
 export interface StoredObject { size: number; etag: string; version: string }
 export interface StoredPart { part_number:number; etag:string; size_bytes:number }

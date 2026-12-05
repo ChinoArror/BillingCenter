@@ -68,7 +68,8 @@ export default {
     if (ai) return ai;
     const readOnly = request.method === 'GET' || request.method === 'HEAD';
     const path = url.pathname.replace(/\/$/, '');
-    const appPage = path === '' || path === '/app' || path === '/app/index.html' || catalogPage.test(path) || path === '/admin/catalog';
+    const appPage = path === '' || path === '/app' || path === '/app/index.html' || catalogPage.test(path)
+      || ['/admin/catalog', '/admin/storage'].includes(path);
     const appRequest = appPage || appAsset.test(path);
     const docsRequest = publicAsset.test(path) || path === '/docs.css';
     if ((!appRequest && !docsRequest) || !readOnly) {

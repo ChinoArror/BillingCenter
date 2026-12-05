@@ -1,4 +1,4 @@
-# @aryuki/storage-sdk
+# @aryuki-dev/storage-sdk
 
 Worker routes for protocol version 1. The SubApp owns the file index, ACL, D1 and private storage. This package sends the verified storage facts and operation IDs to Billing.
 
@@ -8,4 +8,4 @@ The R2 Binding path uses Workers `FixedLengthStream` and supports single PUT, mu
 
 Mount `reconcilePrivateStorage` in the App scheduled handler for expired sessions and superseded versions. Inspect stuck `allocating` and `commit_pending` sessions. Retrying a completion uses its original Billing operation. The App must retain its database and reconciliation state during an SDK rollback.
 
-Build from BillingCenter with `npm run build`, `npm test`, `npm run pack` and `npm run verify:install`. Install the `artifacts/` tarballs into an isolated project or use them in the workspace. Packages are private while reviewed locally. The owner sets public or private registry publication metadata and publishes the matched dependency set manually if authorized. No token or registry URL is required for local verification.
+Build from BillingCenter with `npm run build`, `npm test`, `npm run pack` and `npm run verify:install`. Install the `artifacts/` tarballs into an isolated project or use them in the workspace. The distribution is private on GitHub Packages under `@aryuki-dev`. Use an authorized read-only Packages token for registry installs. Owner approval is required for subsequent releases.

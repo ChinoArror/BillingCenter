@@ -58,6 +58,7 @@ export async function accountData(path, request, env, ingress) {
   try {
     if (path === '/v1/me/session') return json({ authenticated: true,
       ...(!principal.bearer && await hasAdminScope(env, userUuid, 'catalog:write') ? { catalog_admin: true } : {}),
+      ...(!principal.bearer && await hasAdminScope(env, userUuid, 'storage:admin') ? { storage_admin: true } : {}),
       ...(!principal.bearer && await portalAvailable(env, userUuid) ? { portal_available: true } : {}) });
     if (path === '/v1/me/usage') return await userQuotaCall(env, userUuid, 'snapshot',
       { storage_limit_bytes:await storageLimit(env,userUuid) });

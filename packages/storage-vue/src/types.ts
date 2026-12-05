@@ -29,7 +29,7 @@ export interface UploadQuota {
 }
 
 /**
- * Contract implemented by the App (typically a thin adapter over @aryuki/transfer-client).
+ * Contract implemented by the App (typically a thin adapter over @aryuki-dev/transfer-client).
  * Methods may return a promise; rejections are surfaced through the `error` event.
  */
 export interface UploadController {

@@ -1,16 +1,28 @@
 {
-  "name": "@aryuki/storage-sdk",
+  "name": "@aryuki-dev/storage-sdk",
   "version": "0.1.0-alpha.1",
-  "private": true,
   "type": "module",
   "exports": {
-    ".": { "types": "./dist/index.d.ts", "import": "./dist/index.js" }
+    ".": {
+      "types": "./dist/index.d.ts",
+      "import": "./dist/index.js"
+    }
   },
   "types": "./dist/index.d.ts",
-  "files": ["dist", "migrations", "README.md", "CHANGELOG.md"],
+  "files": [
+    "dist",
+    "migrations",
+    "README.md",
+    "CHANGELOG.md"
+  ],
   "dependencies": {
-    "@aryuki/shared-types": "0.1.0-alpha.1",
-    "@aryuki/billing-sdk": "0.1.0-alpha.1",
+    "@aryuki-dev/shared-types": "0.1.0-alpha.1",
+    "@aryuki-dev/billing-sdk": "0.1.0-alpha.1",
     "aws4fetch": "1.0.20"
+  },
+  "publishConfig": {
+    "registry": "https://npm.pkg.github.com",
+    "access": "restricted",
+    "tag": "alpha"
   }
 }

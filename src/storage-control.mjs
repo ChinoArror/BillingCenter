@@ -1,6 +1,7 @@
 import { parseStoragePolicy, MAX_FILE_BYTES, storageIdentifier, storageInteger } from '../packages/shared-types/src/storage.ts';
 import { apiError, noStore } from './account-session.mjs';
 import { requireBillingAdmin } from './admin.mjs';
+import { readStorageRegistry } from './storage-registry.mjs';
 import { readJsonBody } from './json-body.mjs';
 import { projectQuota,trackQuotaSubject } from './quota/project.mjs';
 import { userQuotaCall } from './quota/user-quota.mjs';
@@ -172,11 +173,12 @@ export async function storagePolicyAdmin(path,request,env,ingress) {
 }
 
 export async function storageOperationsAdmin(path,request,env,ingress) {
+  const check = path === '/v1/admin/storage/integration-check';
   const usage = path === '/v1/admin/storage/usage';
   const reservations = path === '/v1/admin/storage/reservations';
   const reconciliation = path === '/v1/admin/storage/reconciliation';
   const replay = path === '/v1/storage/reconcile';
-  if (!usage && !reservations && !reconciliation && !replay) return null;
+  if (!check && !usage && !reservations && !reconciliation && !replay) return null;
   if (request.method !== (replay ? 'POST' : 'GET')) return apiError('method_not_allowed',405);
   const admin = await requireBillingAdmin(request,env,ingress,'storage:admin');
   if (admin instanceof Response) return admin;
@@ -184,6 +186,11 @@ export async function storageOperationsAdmin(path,request,env,ingress) {
     const params=new URL(request.url).searchParams;
     const app=params.get('app_id');
     if (app!==null && !isAppId(app)) return apiError('invalid_storage_app',400);
+    if (check) {
+      if (!app) return apiError('invalid_storage_app',400);
+      const registration=await readStorageRegistry(env.DB,app);
+      return json({app_id:app,registration,checked_at:Math.floor(Date.now()/1000)});
+    }
     if (usage) {
       const {results}=await env.DB.prepare(`SELECT app_id,SUM(bytes) AS used_bytes,MAX(observed_at) AS last_observed_at
         FROM storage_allocation_projection WHERE (? IS NULL OR app_id=?) GROUP BY app_id ORDER BY app_id LIMIT 100`)

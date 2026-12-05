@@ -1,10 +1,10 @@
 /**
- * Example: thin adapter from an App-owned transfer layer (e.g. @aryuki/transfer-client)
+ * Example: thin adapter from an App-owned transfer layer (e.g. @aryuki-dev/transfer-client)
  * to the UploadController interface, plus mounting. Synthetic only; not compiled by the package build.
  */
 import { createApp, h } from 'vue';
-import { StorageUploader, type UploadController, type UploadItem } from '@aryuki/storage-vue';
-import '@aryuki/storage-vue/style.css';
+import { StorageUploader, type UploadController, type UploadItem } from '@aryuki-dev/storage-vue';
+import '@aryuki-dev/storage-vue/style.css';
 
 // Replace with your transfer-client session manager; only this shape is required.
 interface TransferLike {

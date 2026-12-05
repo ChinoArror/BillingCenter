@@ -1,7 +1,7 @@
-import { AuthClient } from '@aryuki/auth-sdk';
-import { BillingClient } from '@aryuki/billing-sdk';
-import { AiClient } from '@aryuki/ai-sdk';
-import { ServiceBindingTransport } from '@aryuki/shared-types';
+import { AuthClient } from '@aryuki-dev/auth-sdk';
+import { BillingClient } from '@aryuki-dev/billing-sdk';
+import { AiClient } from '@aryuki-dev/ai-sdk';
+import { ServiceBindingTransport } from '@aryuki-dev/shared-types';
 
 export default {
   async fetch(request, env) {

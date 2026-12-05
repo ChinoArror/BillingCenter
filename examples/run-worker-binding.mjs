@@ -2,9 +2,9 @@ import assert from 'node:assert/strict';
 import { createRequire } from 'node:module';
 import { resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { HttpTransport } from '@aryuki/shared-types';
-import { AuthClient } from '@aryuki/auth-sdk';
-import { BillingClient } from '@aryuki/billing-sdk';
+import { HttpTransport } from '@aryuki-dev/shared-types';
+import { AuthClient } from '@aryuki-dev/auth-sdk';
+import { BillingClient } from '@aryuki-dev/billing-sdk';
 
 const tooling = createRequire(process.argv[2] ? resolve(process.argv[2]) : new URL('../package.json', import.meta.url));
 const { build } = tooling('esbuild');

@@ -1,7 +1,6 @@
 {
-  "name": "@aryuki/billing-sdk",
+  "name": "@aryuki-dev/billing-sdk",
   "version": "0.1.0-alpha.1",
-  "private": true,
   "type": "module",
   "main": "./dist/index.js",
   "types": "./dist/index.d.ts",
@@ -21,6 +20,11 @@
     "test": "node --test ../../test/sdk.test.mjs"
   },
   "dependencies": {
-    "@aryuki/shared-types": "0.1.0-alpha.1"
+    "@aryuki-dev/shared-types": "0.1.0-alpha.1"
+  },
+  "publishConfig": {
+    "registry": "https://npm.pkg.github.com",
+    "access": "restricted",
+    "tag": "alpha"
   }
 }

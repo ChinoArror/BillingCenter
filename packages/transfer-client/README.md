@@ -1,4 +1,4 @@
-# @aryuki/transfer-client
+# @aryuki-dev/transfer-client
 
 Browser client for protocol version 1 on the SubApp origin. Use `TransferClient` after establishing the App BFF session. The client implements the optional Vue uploader controller or can drive a custom interface.
 
@@ -8,4 +8,4 @@ Multipart queries the App for trusted completed parts, obtains batched signature
 
 Browser dependencies: File, Blob, Web Crypto, XMLHttpRequest upload progress and Web Streams. IndexedDB is optional. Initialize only in a client context. This package has no Vue dependency. A workspace pairing example is `examples/storage-vue.mjs`.
 
-Use the BillingCenter build, test, pack and install scripts to validate the local archive and its matching shared types. The owner handles registry configuration and formal publication.
+Use the BillingCenter build, test, pack and install scripts to validate the local archive and matching shared types. Registry installs use the private `@aryuki-dev` scope on GitHub Packages. Each subsequent release requires owner approval.

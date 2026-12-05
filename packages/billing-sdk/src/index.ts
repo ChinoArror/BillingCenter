@@ -1,6 +1,6 @@
-import { ApiError, parseStoragePolicy, parseStorageUsage, requestJson, requireString, storageIdentifier } from '@aryuki/shared-types';
+import { ApiError, parseStoragePolicy, parseStorageUsage, requestJson, requireString, storageIdentifier } from '@aryuki-dev/shared-types';
 import type { Entitlement, Model, Operation, QuotaWindow, RequestOptions, StoragePolicy, StorageProof,
-  StorageReservation, StorageReserve, StorageUsage, Transport, UsageSummary } from '@aryuki/shared-types';
+  StorageReservation, StorageReserve, StorageUsage, Transport, UsageSummary } from '@aryuki-dev/shared-types';
 
 interface StorageOperation {operation_id:string; resource:string}
 interface MeterOperation {operation_id:string; meter_code:string}
