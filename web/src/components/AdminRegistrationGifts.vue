@@ -73,9 +73,9 @@ async function issueCodes() {
     { count: issue.value.count, expires_at: expiresAt, reason: issue.value.reason });
   busy.value = false;
   if (!result.ok) { message.value = explain(result.code); return; }
-  issued.value = result.data.codes;
   issue.value.reason = '';
   await open(selected.value);
+  issued.value = result.data.codes; // set after open(), which clears the one-time panel
   await load();
 }
 
