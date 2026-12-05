@@ -75,6 +75,7 @@ import AccountMenu from './components/AccountMenu.vue';
 import BillingNotices from './components/BillingNotices.vue';
 import AdminUsers from './components/AdminUsers.vue';
 import AdminGifts from './components/AdminGifts.vue';
+import AdminRegistrationGifts from './components/AdminRegistrationGifts.vue';
 import AdminOperations from './components/AdminOperations.vue';
 import AdminMeters from './components/AdminMeters.vue';
 import AdminModels from './components/AdminModels.vue';
@@ -216,7 +217,7 @@ const userNavigation = [
 const adminScopes = computed(() => sessionIdentity.value?.admin_scopes ?? []);
 const hasScope = (scope: string) => adminScopes.value.includes(scope) || adminScopes.value.includes('owner');
 const adminTitles: Record<string,string> = {
-  users:'Users', 'reset-cards':'Users and reset cards', gifts:'Gifts', orders:'Orders', apps:'Applications', products:'Product presentation',
+  users:'Users', 'reset-cards':'Users and reset cards', gifts:'Gifts', 'registration-gifts':'Registration gifts', orders:'Orders', apps:'Applications', products:'Product presentation',
   prices:'Prices and product lifecycle', refunds:'Refunds', disputes:'Disputes', meters:'Resource meters', models:'Models and rate limits',
   'rate-limits':'Models and rate limits', storage:'Storage', audit:'Audit log', reconciliation:'Reconciliation', health:'System health',
   access:'Administrator access', notifications:'Notifications',
@@ -564,6 +565,7 @@ onUnmounted(() => {
           <a class="ui-nav-pill" href="/dash" :aria-current="!adminArea?'page':undefined">Overview</a>
           <a v-if="hasScope('operations:read')" class="ui-nav-pill" href="/dash/users" :aria-current="adminArea==='users' || adminArea==='reset-cards'?'page':undefined">Users</a>
           <a v-if="hasScope('operations:read')" class="ui-nav-pill" href="/dash/gifts" :aria-current="adminArea==='gifts'?'page':undefined">Gifts</a>
+          <a v-if="hasScope('operations:read')" class="ui-nav-pill" href="/dash/registration-gifts" :aria-current="adminArea==='registration-gifts'?'page':undefined">Registration gifts</a>
           <a v-if="hasScope('operations:read')" class="ui-nav-pill" href="/dash/orders" :aria-current="adminArea==='orders'?'page':undefined">Orders</a>
           <a v-if="hasScope('operations:read')" class="ui-nav-pill" href="/dash/apps" :aria-current="adminArea==='apps'?'page':undefined">Applications</a>
           <a v-if="isCatalogAdmin" class="ui-nav-pill" href="/dash/prices" :aria-current="adminArea==='prices'?'page':undefined">Prices</a>
@@ -757,6 +759,7 @@ onUnmounted(() => {
             <AdminWorkspace v-if="!adminArea"/>
             <AdminUsers v-else-if="adminArea==='users' || adminArea==='reset-cards'" :can-write="hasScope('grants:write')"/>
             <AdminGifts v-else-if="adminArea==='gifts'" :can-write="hasScope('grants:write')"/>
+            <AdminRegistrationGifts v-else-if="adminArea==='registration-gifts'" :can-write="hasScope('grants:write')"/>
             <AdminOperations v-else-if="adminArea==='orders' || adminArea==='apps' || adminArea==='audit' || adminArea==='reconciliation' || adminArea==='health'" :key="adminArea" :view="adminArea"/>
             <AdminMeters v-else-if="adminArea==='meters'"/>
             <AdminModels v-else-if="adminArea==='models' || adminArea==='rate-limits'" :is-owner="isOwner"/>

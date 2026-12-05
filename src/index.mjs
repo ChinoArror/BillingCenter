@@ -20,6 +20,7 @@ import { storageControl, storageControlHost, storageOperationsAdmin, storagePoli
 import { registryBindingHost, storageRegistry } from './storage-registry.mjs';
 import { adminOverview, manageBillingAccess } from './admin.mjs';
 import { meterRoute, operationsAdmin, personalOperations, resetRoute } from './operations.mjs';
+import { registrationGiftsAdmin } from './registration-gifts.mjs';
 import { retryPendingGifts } from './gifts.mjs';
 import { productLifecycleAdmin, resumeProvisioning, runRetirementJobs } from './product-lifecycle.mjs';
 export { ProviderRate } from './ai/provider-rate.mjs';
@@ -50,6 +51,7 @@ export default {
       if (response) return response;
     }
     if (url.pathname === '/v1/resets/redeem') return await resetRoute(url.pathname,request,env);
+    if (url.pathname.startsWith('/v1/admin/registration-gifts')) return await registrationGiftsAdmin(url.pathname,request,env,ingress);
     if (url.pathname.startsWith('/v1/admin/')) {
       const response = await operationsAdmin(url.pathname,request,env,ingress);
       if (response) return response;

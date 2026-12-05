@@ -3,12 +3,13 @@ const claimQuery = 'SELECT * FROM signup_gift_claims WHERE campaign_id = ? AND s
 export async function reserveSignupGift(db, campaignId, signupId, at, codeHash = null) {
   // Inventory and reservation are checked in one write statement.
   await db.prepare(`
-    INSERT INTO signup_gift_claims (campaign_id, signup_id, campaign_version, benefits_json, state, updated_at)
-    SELECT c.campaign_id, ?, c.version, c.benefits_json, 'reserved', ?
+    INSERT INTO signup_gift_claims (campaign_id, signup_id, campaign_version, benefits_json, state, updated_at, code_hash)
+    SELECT c.campaign_id, ?, c.version, c.benefits_json, 'reserved', ?, ?
     FROM signup_gift_campaigns c
     WHERE c.campaign_id = ? AND c.enabled = 1 ${codeHash ? `
       AND NOT EXISTS (SELECT 1 FROM signup_gift_aborts WHERE signup_id = ?)
       AND NOT EXISTS (SELECT 1 FROM signup_gift_claims WHERE signup_id = ?)
+      AND NOT EXISTS (SELECT 1 FROM signup_gift_claims used WHERE used.code_hash = ? AND used.state <> 'released')
       AND EXISTS (SELECT 1 FROM signup_gift_codes k WHERE k.campaign_id=c.campaign_id AND k.code_hash=?
         AND k.revoked_at IS NULL AND k.not_before<=? AND k.expires_at>?)
       AND json_type(c.benefits_json,'$.lifetime_app_ids')='array'
@@ -20,7 +21,9 @@ export async function reserveSignupGift(db, campaignId, signupId, at, codeHash =
       WHERE r.campaign_id = c.campaign_id AND r.state <> 'released'
     ) < c.capacity
     ON CONFLICT(campaign_id, signup_id) DO NOTHING
-  `).bind(signupId, at, campaignId, ...(codeHash ? [signupId,signupId,codeHash,at,at] : [])).run();
+  `).bind(signupId, at, codeHash, campaignId, ...(codeHash ? [signupId,signupId,codeHash,codeHash,at,at] : [])).run()
+    // A concurrent claim of the same code loses on the partial unique index; it simply is not reserved.
+    .catch(error => { if (!/UNIQUE/i.test(String(error?.message))) throw error; });
   return db.prepare(claimQuery).bind(campaignId, signupId).first();
 }
 

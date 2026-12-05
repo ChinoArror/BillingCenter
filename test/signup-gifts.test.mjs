@@ -8,6 +8,7 @@ test('the last gift is reserved atomically, reconciled and dispatched once', asy
   const sqlite = new DatabaseSync(':memory:');
   try {
     sqlite.exec(readFileSync(new URL('../migrations/0001_billing_core.sql', import.meta.url), 'utf8'));
+    sqlite.exec('ALTER TABLE signup_gift_claims ADD COLUMN code_hash TEXT'); // migration 0019
     sqlite.exec("INSERT INTO signup_gift_campaigns VALUES ('demo', 1, 1, 1, '[]')");
     const db = {
       prepare(sql) {

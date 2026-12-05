@@ -232,3 +232,48 @@ test('admin read APIs expose reconciliation, health, orders, Apps and are scope-
   assert.equal((await admin('/v1/admin/gifts', { method: 'POST', body: '{}', headers: { origin: 'https://evil.example', 'content-type': 'application/json' } })).status, 403);
   f.sqlite.close();
 });
+
+test('registration gift campaigns issue one-time codes that AuthCenter reserves at signup and Billing fulfils', async () => {
+  const { fulfillSignupGifts } = await import('../src/signup-gift-service.mjs');
+  const f = fixture();
+  f.env.SIGNUP_GIFTS_ENABLED = 'true';
+  f.env.SIGNUP_GIFT_SERVICE_TOKEN = 'isolated-fixture-signup-gift-token-0123456789';
+  const admin = await f.login('admin');
+  const user = await f.login('user-g');
+  const campaign = { campaign_id: 'launch-2026', label: 'Launch', capacity: 1, enabled: true, lifetime_app_ids: ['notes'], reason: 'Launch campaign' };
+  assert.equal((await admin('/v1/admin/registration-gifts', post({ ...campaign, lifetime_app_ids: ['billing'] }))).status, 400);
+  assert.equal((await admin('/v1/admin/registration-gifts', post({ ...campaign, lifetime_app_ids: ['open'] }))).status, 400);
+  assert.equal((await admin('/v1/admin/registration-gifts', post(campaign))).status, 200);
+  assert.equal((await admin('/v1/admin/registration-gifts', post({ ...campaign, capacity: 2 }))).status, 409, 'update needs expected_version');
+  assert.equal((await admin('/v1/admin/registration-gifts', post({ ...campaign, capacity: 2, expected_version: 1 }))).status, 200);
+  assert.equal((await user('/v1/admin/registration-gifts')).status, 403);
+
+  const now = Math.floor(Date.now() / 1000);
+  const issued = await (await admin('/v1/admin/registration-gifts/launch-2026/codes', post({ count: 2, expires_at: now + 86400, reason: 'Invite batch' }))).json();
+  assert.equal(issued.codes.length, 2);
+  assert.ok(issued.codes.every(code => /^ag_[A-Za-z0-9_-]{24}$/.test(code)));
+  const stored = f.sqlite.prepare('SELECT code_hash FROM signup_gift_codes').all().map(row => row.code_hash);
+  assert.ok(!stored.some(hash => issued.codes.includes(hash)), 'only hashes are stored');
+  const listed = (await (await admin('/v1/admin/registration-gifts/launch-2026/codes')).json()).items;
+  assert.deepEqual(listed.map(item => item.state), ['active', 'active']);
+
+  const service = (path, body) => worker.fetch(new Request('https://billing-signup.internal/' + path, { method: 'POST', body: JSON.stringify(body),
+    headers: { authorization: 'Bearer ' + f.env.SIGNUP_GIFT_SERVICE_TOKEN, 'content-type': 'application/json' } }), f.env);
+  const signup = '0b3f7c1e-1111-4222-8333-944455556666';
+  assert.equal((await service('reserve', { signup_id: signup, code: issued.codes[0] })).status, 200);
+  assert.equal((await service('fact', { signup_id: signup, type: 'committed', user_uuid: signup })).status, 204);
+  assert.equal((await service('reserve', { signup_id: '0b3f7c1e-1111-4222-8333-944455558888', code: issued.codes[0] })).status, 409, 'single use');
+  await fulfillSignupGifts(f.env.DB);
+  assert.equal(f.sqlite.prepare("SELECT count(*) AS n FROM app_entitlements WHERE user_uuid=? AND app_id='notes' AND source='registration_gift'").get(signup).n, 1);
+
+  // Revoked codes can no longer be reserved.
+  const second = listed.find(item => issued.codes[1].endsWith(item.code_hint));
+  const revoked = await admin('/v1/admin/registration-gifts/launch-2026/codes/revoke', post({ code_ids: [second.code_id], reason: 'Leaked' }));
+  assert.equal((await revoked.json()).revoked, 1);
+  assert.equal((await service('reserve', { signup_id: '0b3f7c1e-1111-4222-8333-944455557777', code: issued.codes[1] })).status, 409);
+  const summary = (await (await admin('/v1/admin/registration-gifts')).json()).items[0];
+  assert.deepEqual([summary.version, summary.claimed, summary.fulfilled, summary.active_codes], [2, 1, 1, 0]);
+  const auditFeed = await (await admin('/v1/admin/audit')).json();
+  assert.ok(auditFeed.items.some(item => item.action === 'registration_gift.codes_issue'));
+  f.sqlite.close();
+});
