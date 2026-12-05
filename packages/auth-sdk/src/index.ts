@@ -41,10 +41,15 @@ export class AuthClient {
     }
   }
 
-  verifyUserToken(options: RequestOptions, scope?: 'storage:meter') {
+  /**
+   * Introspects a user access token for this App. Without a scope the result also reports session assurance:
+   * acr is 'aal1' (one factor) or 'aal2' (second factor completed); amr lists 'mfa' plus how it was proven
+   * ('otp' authenticator, 'email' email code, 'hwk' passkey, 'rec' recovery code). Require 'hwk' for phishing-resistant step-up.
+   */
+  verifyUserToken(options: RequestOptions, scope?: 'storage:meter' | 'meter:report' | 'ai:generate') {
     requireString(options.serviceToken,'service credential');
     requireString(options.accessToken,'access token');
-    return requestJson<{active:true; sub:string; client_id:string; sid:string; storage?:StorageAppConfig}>(
+    return requestJson<{active:true; sub:string; client_id:string; sid:string; acr?:'aal1'|'aal2'; amr?:string[]; storage?:StorageAppConfig}>(
       this.transport,'/v2/auth/introspect','POST',options,
       {client_id:this.appId,...(scope ? {required_scope:scope} : {})});
   }

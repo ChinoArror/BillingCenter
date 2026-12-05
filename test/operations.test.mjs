@@ -277,3 +277,45 @@ test('registration gift campaigns issue one-time codes that AuthCenter reserves 
   assert.ok(auditFeed.items.some(item => item.action === 'registration_gift.codes_issue'));
   f.sqlite.close();
 });
+
+test('billing-sdk meter and reset methods match the real Worker contract', async () => {
+  const { BillingClient } = await import('@aryuki-dev/billing-sdk');
+  const { ServiceBindingTransport, ApiError } = await import('@aryuki-dev/shared-types');
+  const f = fixture();
+  const admin = await f.login('admin');
+  await admin('/v1/admin/meters', { method: 'PUT', body: JSON.stringify({ app_id: 'notes', meter_code: 'exports', display_name: 'Exports',
+    unit: 'export', meter_kind: 'consumable', included_quantity: 3, reservation_ttl_seconds: 600, state: 'active', reason: 'SDK contract' }) });
+  await admin('/v1/admin/users/user-s/reset-cards', post({ reset_kind: 'full', count: 1, reason: 'SDK contract', command_key: 'sdk-cards-0001' }));
+  const sdk = new BillingClient(new ServiceBindingTransport({ fetch: request => worker.fetch(request, f.env) }, billing));
+  const app = { accessToken: 'user.user-s', serviceToken: appService.slice(7) };
+
+  assert.deepEqual(await sdk.meterBalance('notes', 'exports', app), { app_id: 'notes', meter_code: 'exports', unit: 'export', available: 3, used: 0, reserved: 0, limit: 3 });
+  const reserved = await sdk.reserveMeter({ app_id: 'notes', meter_code: 'exports', operation_id: 'sdk-op-00001', quantity: 2 }, app);
+  assert.equal(reserved.state, 'reserved');
+  assert.equal((await sdk.reserveMeter({ app_id: 'notes', meter_code: 'exports', operation_id: 'sdk-op-00001', quantity: 2 }, app)).duplicate, true);
+  await assert.rejects(sdk.reserveMeter({ app_id: 'notes', meter_code: 'exports', operation_id: 'sdk-op-00002', quantity: 2 }, app),
+    error => error instanceof ApiError && error.status === 429);
+  assert.equal((await sdk.commitMeter({ app_id: 'notes', meter_code: 'exports', operation_id: 'sdk-op-00001', actual_quantity: 1 }, app)).state, 'committed');
+  await sdk.reserveMeter({ app_id: 'notes', meter_code: 'exports', operation_id: 'sdk-op-00003', quantity: 1 }, app);
+  assert.equal((await sdk.releaseMeter({ app_id: 'notes', meter_code: 'exports', operation_id: 'sdk-op-00003', reason: 'canceled' }, app)).state, 'released');
+  assert.equal((await sdk.meterBalance('notes', 'exports', app)).available, 2);
+  assert.throws(() => sdk.reserveMeter({ app_id: 'notes', meter_code: 'Bad Code', operation_id: 'sdk-op-00004', quantity: 1 }, app), TypeError);
+
+  // Reset cards: list with a Billing bearer token, redeem from the App after real usage.
+  const quota = f.env.USER_QUOTA.get('user-s');
+  const send = async (route, body) => quota.fetch(new Request('https://quota.internal/' + route, { method: 'POST', body: JSON.stringify(body) }));
+  await send('plan', { version: 1, session: 100, weekly: 1000 });
+  await send('admit', { id: 'sdk-job-1', units: 10 });
+  await send('settle', { id: 'sdk-job-1', actual: 10 });
+  f.env.nextSubject = 'user-s';
+  const { access_token } = await (await f.env.AUTH_SERVICE.fetch(new Request(accounts + '/v2/auth/token', { method: 'POST', body: JSON.stringify({ client_id: 'billing' }) }))).json();
+  const { items } = await sdk.resetCards({ accessToken: access_token });
+  assert.equal(items.length, 1);
+  assert.equal(items[0].kind, 'full');
+  const redeemed = await sdk.redeemReset({ app_id: 'notes', card_id: items[0].card_id, operation_id: 'sdk-redeem-0001' }, app);
+  assert.equal(redeemed.state, 'redeemed');
+  assert.equal((await sdk.redeemReset({ app_id: 'notes', card_id: items[0].card_id, operation_id: 'sdk-redeem-0001' }, app)).duplicate, true);
+  await assert.rejects(sdk.redeemReset({ app_id: 'notes', card_id: items[0].card_id, operation_id: 'sdk-redeem-0002' }, app),
+    error => error instanceof ApiError && error.status === 409);
+  f.sqlite.close();
+});

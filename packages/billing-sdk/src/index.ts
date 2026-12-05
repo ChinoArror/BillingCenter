@@ -15,6 +15,28 @@ function isQuantity(value: unknown): value is number | string {
     || (typeof value === 'string' && /^\d+$/.test(value));
 }
 
+const meterCode = /^[a-z][a-z0-9_-]{0,63}$/;
+const operationPattern = /^[A-Za-z0-9_.:-]{8,160}$/;
+
+export type ResetCardKind = 'session' | 'weekly' | 'full' | 'forgiveness';
+export type ResetCard = { card_id:string; kind:ResetCardKind; state:'available'|'redeemed'|'expired'|'revoked'; source:string;
+  expires_at:string|null; issued_at:string; redeemed_at:string|null };
+export type MeterBalance = { app_id:string; meter_code:string; unit:string; available:number; used:number; reserved:number; limit:number };
+export type MeterReservation = { state:'reserved'; duplicate:boolean; operation_id:string; expires_at:string };
+export type MeterCommandResult = { state:'committed'|'released'; duplicate:boolean };
+export type ResetRedemption = { state:'redeemed'; duplicate:boolean; card:ResetCard; affected?:string[] };
+
+function meterTarget(appId:string, code:string) {
+  if (!storageIdentifier.test(appId)) throw new TypeError('Invalid app ID');
+  if (!meterCode.test(code)) throw new TypeError('Invalid meter code');
+}
+
+function operationKey(value:string) {
+  const key = requireString(value,'operation ID');
+  if (!operationPattern.test(key)) throw new TypeError('Operation IDs are 8-160 characters of letters, digits, _ . : -');
+  return key;
+}
+
 export class BillingClient {
   constructor(private readonly transport:Transport) {}
 
@@ -86,6 +108,44 @@ export class BillingClient {
       +new URLSearchParams({app_id:appId}),'GET',options));
     if (!data) throw new ApiError(502,'invalid_storage_usage');
     return data;
+  }
+
+  /** Generic App meter balance for the signed-in user. Requires the App's service token and the meter:report scope. */
+  meterBalance(appId:string, code:string, options:RequestOptions) {
+    meterTarget(appId,code);
+    return requestJson<MeterBalance>(this.transport,'/v1/meters/balance?'+new URLSearchParams({app_id:appId,meter_code:code}),'GET',options);
+  }
+
+  /** Reserves quantity before doing the work. Retrying with the same operation_id is idempotent. */
+  reserveMeter(input:{app_id:string; meter_code:string; operation_id:string; quantity:number; business_object?:string}, options:RequestOptions) {
+    return this.meterCommand<MeterReservation>('reserve',input,options);
+  }
+
+  /** Settles a reservation with the quantity actually used (at most the reserved quantity). */
+  commitMeter(input:{app_id:string; meter_code:string; operation_id:string; actual_quantity:number}, options:RequestOptions) {
+    return this.meterCommand<MeterCommandResult>('commit',input,options);
+  }
+
+  /** Returns an unused reservation. */
+  releaseMeter(input:{app_id:string; meter_code:string; operation_id:string; reason?:string}, options:RequestOptions) {
+    return this.meterCommand<MeterCommandResult>('release',input,options);
+  }
+
+  /** Reset cards owned by the signed-in user (Billing session). */
+  resetCards(options:RequestOptions) {
+    return requestJson<{items:ResetCard[]}>(this.transport,'/v1/me/reset-cards','GET',options);
+  }
+
+  /** Redeems one of the user's reset cards from an App. Never changes Extra AI Credits. */
+  redeemReset(input:{app_id:string; card_id:string; operation_id:string}, options:RequestOptions) {
+    if (!storageIdentifier.test(input.app_id)) throw new TypeError('Invalid app ID');
+    requireString(input.card_id,'card ID');
+    return requestJson<ResetRedemption>(this.transport,'/v1/resets/redeem','POST',{...options,idempotencyKey:operationKey(input.operation_id)},input);
+  }
+
+  private meterCommand<T>(verb:string, input:{app_id:string; meter_code:string; operation_id:string}, options:RequestOptions) {
+    meterTarget(input.app_id,input.meter_code);
+    return requestJson<T>(this.transport,'/v1/meters/'+verb,'POST',{...options,idempotencyKey:operationKey(input.operation_id)},input);
   }
 
   private attachmentCommand<T>(verb:string, input:{app_id:string;operation_id:string}, options:RequestOptions) {
