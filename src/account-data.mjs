@@ -3,6 +3,7 @@ import { userQuotaCall } from './quota/user-quota.mjs';
 import { readJsonBody } from './json-body.mjs';
 import { hasAdminScope } from './admin.mjs';
 import { portalAvailable } from './stripe/portal.mjs';
+import { storageLimit } from './storage-control.mjs';
 
 const known = new Map([
   ['/v1/me/session', ['GET']],
@@ -58,7 +59,8 @@ export async function accountData(path, request, env, ingress) {
     if (path === '/v1/me/session') return json({ authenticated: true,
       ...(!principal.bearer && await hasAdminScope(env, userUuid, 'catalog:write') ? { catalog_admin: true } : {}),
       ...(!principal.bearer && await portalAvailable(env, userUuid) ? { portal_available: true } : {}) });
-    if (path === '/v1/me/usage') return await userQuotaCall(env, userUuid, 'snapshot');
+    if (path === '/v1/me/usage') return await userQuotaCall(env, userUuid, 'snapshot',
+      { storage_limit_bytes:await storageLimit(env,userUuid) });
     if (path === '/v1/me/entitlements') return await entitlements(env, userUuid);
     if (path === '/v1/me/notifications') return await notifications(env, userUuid);
     if (request.method === 'PUT') {

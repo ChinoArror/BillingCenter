@@ -12,6 +12,12 @@
     },
     {
       "path": "./packages/ai-sdk"
+    },
+    {
+      "path": "./packages/storage-sdk"
+    },
+    {
+      "path": "./packages/transfer-client"
     }
   ]
 }

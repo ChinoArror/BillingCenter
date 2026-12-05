@@ -6,11 +6,11 @@
     "packages/*"
   ],
   "scripts": {
-    "build": "node ./node_modules/typescript/bin/tsc -b && node scripts/build-docs.mjs && node ./node_modules/vite/bin/vite.js build --config web/vite.config.ts",
+    "build": "node ./node_modules/typescript/bin/tsc -b && npm run build -w @aryuki/storage-vue && node scripts/build-docs.mjs && node ./node_modules/vite/bin/vite.js build --config web/vite.config.ts",
     "build:ui": "node ./node_modules/vite/bin/vite.js build --config web/vite.config.ts",
     "dev:ui": "node ./node_modules/vite/bin/vite.js --config web/vite.config.ts",
     "typecheck:ui": "node ./node_modules/vue-tsc/bin/vue-tsc.js -p web/tsconfig.json --noEmit",
-    "test": "node --test test/*.test.mjs",
+    "test": "node --test test/*.test.mjs && node --test packages/storage-vue/test/*.test.mjs",
     "test:contract": "node --test test/domain.test.mjs test/sdk.test.mjs",
     "test:worker": "node --test test/docs.test.mjs",
     "test:e2e": "node examples/run.mjs",

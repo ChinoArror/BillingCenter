@@ -1,3 +1,6 @@
+import type { StorageUsage } from './storage.js';
+export * from './storage.js';
+
 export type Fetch = (request: Request) => Promise<Response>;
 export interface ServiceBinding { fetch(request: Request): Promise<Response> }
 export interface RequestOptions {
@@ -89,7 +92,7 @@ export interface UsageSummary {
   weekly: QuotaWindow;
   extra_credits: { available: number | string };
   allow_extra_usage: boolean;
-  storage?: {used_bytes: number | string; limit_bytes: number | string};
+  storage?: {used_bytes: number | string; limit_bytes: number | string} & Partial<Omit<StorageUsage,'used_bytes' | 'limit_bytes'>>;
   reset_cards?: {available: number};
   meters?: Array<{meter_code: string; available: number | string}>;
 }

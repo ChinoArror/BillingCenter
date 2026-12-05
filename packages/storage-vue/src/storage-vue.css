@@ -1,0 +1,132 @@
+/*
+ * @aryuki/storage-vue styles. Every value is overridable through --asv-* and
+ * falls back to AuthCenter/Billing tokens, then to neutral literals, so the
+ * component never forces an App theme. Dark mode follows [data-theme] on any
+ * ancestor, or prefers-color-scheme when no explicit theme is set.
+ */
+.asv-root {
+  --asv-bg: var(--surface, #ffffff);
+  --asv-bg-alt: var(--surface-alt, #f8f8f8);
+  --asv-text: var(--text-primary, #111111);
+  --asv-text-muted: var(--text-secondary, #595959);
+  --asv-border: var(--border, #e6e6e6);
+  --asv-accent: var(--primary, #1677ff);
+  --asv-accent-hover: var(--primary-hover, #0f67e6);
+  --asv-success: var(--success, #18a058);
+  --asv-warning: var(--warning, #b45309);
+  --asv-danger: var(--danger, #d92d20);
+  --asv-radius: var(--radius-md, 12px);
+  --asv-radius-sm: var(--radius-sm, 10px);
+  --asv-focus: var(--focus-ring, color-mix(in srgb, var(--asv-accent) 28%, transparent));
+  --asv-motion: var(--motion-normal, 180ms);
+  --asv-ease: var(--motion-ease, cubic-bezier(0.2, 0.8, 0.2, 1));
+  display: grid;
+  gap: 12px;
+  font-family: var(--font-sans, ui-sans-serif, system-ui, "Segoe UI", sans-serif);
+  color: var(--asv-text);
+  color-scheme: light dark;
+  container-type: inline-size;
+}
+
+/* Standalone dark fallback only when the host App defines no tokens of its own. */
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme='light']) .asv-root:not(.asv-themed) {
+    --asv-bg: var(--surface, #141416);
+    --asv-bg-alt: var(--surface-alt, #1a1b1e);
+    --asv-text: var(--text-primary, #f5f5f5);
+    --asv-text-muted: var(--text-secondary, #b5b5b8);
+    --asv-border: var(--border, #2a2b2f);
+    --asv-accent: var(--primary, #2f81ff);
+    --asv-accent-hover: var(--primary-hover, #3d8bff);
+    --asv-success: var(--success, #2fbf71);
+    --asv-warning: var(--warning, #ffb020);
+    --asv-danger: var(--danger, #ff5d62);
+  }
+}
+:root[data-theme='dark'] .asv-root:not(.asv-themed) {
+  --asv-bg: var(--surface, #141416);
+  --asv-bg-alt: var(--surface-alt, #1a1b1e);
+  --asv-text: var(--text-primary, #f5f5f5);
+  --asv-text-muted: var(--text-secondary, #b5b5b8);
+  --asv-border: var(--border, #2a2b2f);
+  --asv-accent: var(--primary, #2f81ff);
+  --asv-accent-hover: var(--primary-hover, #3d8bff);
+  --asv-success: var(--success, #2fbf71);
+  --asv-warning: var(--warning, #ffb020);
+  --asv-danger: var(--danger, #ff5d62);
+}
+
+.asv-header { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px 16px; }
+.asv-title { margin: 0; font-size: 1rem; font-weight: 600; }
+.asv-quota { display: grid; gap: 4px; min-inline-size: 160px; font-size: 0.8125rem; color: var(--asv-text-muted); }
+
+.asv-drop {
+  display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px;
+  padding: 16px; border: 1px dashed var(--asv-border); border-radius: var(--asv-radius);
+  background: var(--asv-bg-alt); color: var(--asv-text-muted); font-size: 0.875rem;
+  transition: border-color var(--asv-motion) var(--asv-ease), background-color var(--asv-motion) var(--asv-ease);
+}
+.asv-drop--active { border-color: var(--asv-accent); background: color-mix(in srgb, var(--asv-accent) 8%, var(--asv-bg-alt)); }
+.asv-drop--disabled { opacity: 0.6; }
+.asv-drop__limit { margin-inline-start: auto; font-size: 0.8125rem; }
+
+.asv-list { list-style: none; margin: 0; padding: 0; display: grid; gap: 8px; }
+.asv-item {
+  display: grid; gap: 8px; padding: 12px 14px;
+  border: 1px solid var(--asv-border); border-radius: var(--asv-radius); background: var(--asv-bg);
+}
+.asv-item--canceled { opacity: 0.7; }
+.asv-item__head, .asv-item__foot { display: flex; align-items: center; justify-content: space-between; gap: 12px; min-inline-size: 0; }
+.asv-item__foot { flex-wrap: wrap; }
+.asv-item__name { font-weight: 500; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-inline-size: 0; }
+.asv-item__meta { font-size: 0.8125rem; color: var(--asv-text-muted); font-variant-numeric: tabular-nums; }
+.asv-item__actions { display: inline-flex; gap: 6px; flex-wrap: wrap; }
+
+.asv-badge {
+  flex: none; padding: 2px 8px; border-radius: 999px; font-size: 0.75rem; font-weight: 500;
+  background: var(--asv-bg-alt); color: var(--asv-text-muted); border: 1px solid var(--asv-border);
+}
+.asv-badge--uploading, .asv-badge--reserving, .asv-badge--completing { color: var(--asv-accent); border-color: color-mix(in srgb, var(--asv-accent) 30%, var(--asv-border)); }
+.asv-badge--ready { color: var(--asv-success); border-color: color-mix(in srgb, var(--asv-success) 30%, var(--asv-border)); }
+.asv-badge--error { color: var(--asv-danger); border-color: color-mix(in srgb, var(--asv-danger) 30%, var(--asv-border)); }
+.asv-badge--paused { color: var(--asv-warning); border-color: color-mix(in srgb, var(--asv-warning) 30%, var(--asv-border)); }
+
+.asv-progress { block-size: 6px; border-radius: 999px; background: var(--asv-bg-alt); border: 1px solid var(--asv-border); overflow: hidden; box-sizing: content-box; }
+.asv-progress--thin { block-size: 4px; }
+.asv-progress__bar { block-size: 100%; background: var(--asv-accent); border-radius: inherit; transition: inline-size var(--asv-motion) var(--asv-ease); }
+.asv-item--ready .asv-progress__bar { background: var(--asv-success); }
+.asv-item--error .asv-progress__bar, .asv-progress--warn .asv-progress__bar { background: var(--asv-danger); }
+.asv-item--paused .asv-progress__bar { background: var(--asv-warning); }
+.asv-progress--busy .asv-progress__bar { background-image: linear-gradient(90deg, transparent, rgb(255 255 255 / 0.28), transparent); background-size: 200% 100%; animation: asv-sheen 1.6s linear infinite; }
+@keyframes asv-sheen { from { background-position: 200% 0; } to { background-position: -200% 0; } }
+
+.asv-message { margin: 0; padding: 8px 10px; border-radius: var(--asv-radius-sm); font-size: 0.8125rem; line-height: 1.45; background: color-mix(in srgb, var(--asv-danger) 9%, var(--asv-bg-alt)); color: var(--asv-text); border-inline-start: 3px solid var(--asv-danger); }
+.asv-message--quota { background: color-mix(in srgb, var(--asv-warning) 11%, var(--asv-bg-alt)); border-inline-start-color: var(--asv-warning); }
+.asv-empty { margin: 0; text-align: center; padding: 16px; color: var(--asv-text-muted); font-size: 0.875rem; }
+
+.asv-btn {
+  min-block-size: 36px; padding: 0 12px; border-radius: var(--asv-radius-sm); font: inherit; font-size: 0.8125rem; font-weight: 500;
+  border: 1px solid var(--asv-border); background: var(--asv-bg); color: var(--asv-text); cursor: pointer;
+  transition: background-color var(--asv-motion) var(--asv-ease), border-color var(--asv-motion) var(--asv-ease);
+}
+.asv-btn:hover:not(:disabled) { background: var(--asv-bg-alt); }
+.asv-btn--primary { background: var(--asv-accent); border-color: var(--asv-accent); color: #fff; }
+.asv-btn--primary:hover:not(:disabled) { background: var(--asv-accent-hover); }
+.asv-btn:disabled { opacity: 0.5; cursor: not-allowed; }
+.asv-btn:focus-visible { outline: 2px solid var(--asv-accent); outline-offset: 2px; box-shadow: 0 0 0 4px var(--asv-focus); }
+@media (pointer: coarse) { .asv-btn { min-block-size: 44px; } }
+
+.asv-visually-hidden { position: absolute; inline-size: 1px; block-size: 1px; margin: -1px; padding: 0; overflow: hidden; clip-path: inset(50%); white-space: nowrap; border: 0; }
+
+@container (max-width: 420px) {
+  .asv-item__foot { align-items: flex-start; }
+  .asv-drop__limit { margin-inline-start: 0; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .asv-root *, .asv-root *::before, .asv-root *::after { transition-duration: 0.01ms !important; animation: none !important; }
+}
+@media (forced-colors: active) {
+  .asv-progress__bar { background: Highlight; }
+  .asv-btn--primary { border-color: ButtonText; }
+}

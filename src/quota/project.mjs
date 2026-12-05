@@ -1,4 +1,5 @@
 import { userQuotaCall } from './user-quota.mjs';
+import { refreshStorageWarnings,storageProjectionWrite } from './storage-projection.mjs';
 
 export function trackQuotaSubject(env, userUuid) {
   const now = Math.floor(Date.now() / 1000);
@@ -39,12 +40,16 @@ export async function projectQuota(env, userUuid) {
       VALUES (?, ?, ?, ?, ?, ?) ON CONFLICT(user_uuid, sequence) DO NOTHING`)
       .bind(userUuid, event.seq, event.event_id, event.kind, event.payload, event.occurred_at));
     const notice = thresholdMessage(event);
+    const storage = storageProjectionWrite(env.DB,userUuid,event);
+    if (storage) writes.push(storage);
     if (notice) writes.push(env.DB.prepare(`INSERT INTO billing_notifications
       (notification_id,user_uuid,category,title,body,source_event_id,important,created_at)
       VALUES (?, ?, 'usage', ?, ?, ?, ?, ?) ON CONFLICT(user_uuid, category, source_event_id) DO NOTHING`)
       .bind(crypto.randomUUID(), userUuid, notice.title, notice.description, event.event_id, notice.important, event.occurred_at));
   }
   if (writes.length) await env.DB.batch(writes);
+  const lastStorage = events.findLast(event=>event.kind==='storage_committed' || event.kind==='storage_removed');
+  if (lastStorage) await refreshStorageWarnings(env,userUuid,lastStorage.seq);
   const ack = await userQuotaCall(env, userUuid, 'ack', { sequence: events.at(-1).seq });
   if (!ack.ok) throw new Error('Quota outbox acknowledgement failed');
   return true;

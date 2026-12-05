@@ -1,0 +1,13 @@
+{
+  "name": "aryuki-storage-example",
+  "main": "storage-worker.mjs",
+  "compatibility_date": "2026-03-01",
+  "workers_dev": false,
+  "vars": { "APP_ID": "example-small", "AUTH_ORIGIN": "https://accounts.example.invalid" },
+  "services": [{ "binding": "AUTH_SERVICE", "service": "auth-center-v24-local" },
+               { "binding": "BILLING_SERVICE", "service": "aryuki-billing-v24-local" }],
+  "d1_databases": [{ "binding": "APP_DB", "database_name": "storage-example-local",
+    "database_id": "00000000-0000-4000-8000-000000000003",
+    "migrations_dir": "../packages/storage-sdk/migrations" }],
+  "r2_buckets": [{ "binding": "APP_BUCKET", "bucket_name": "storage-example-local-private" }]
+}

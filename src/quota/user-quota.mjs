@@ -1,7 +1,7 @@
-import { storageOperation, storageOperations, storageTables } from './storage.mjs';
+import { executeMeter, extendStorageTables, meteringOperations, storageOperation, storageOperations, storageTables, storageUsage } from './storage.mjs';
 
 const ttl = { session: 18_000, weekly: 604_800 };
-const operations = new Set(['snapshot', 'plan', 'credits', 'opt-in', 'admit', 'settle', 'outbox', 'ack', ...storageOperations]);
+const operations = new Set(['snapshot', 'plan', 'credits', 'opt-in', 'admit', 'settle', 'outbox', 'ack', ...storageOperations, ...meteringOperations]);
 const validId = /^[A-Za-z0-9_.:-]{1,160}$/;
 const units = value => Number.isSafeInteger(value) && value >= 0 && value <= 1_000_000_000_000;
 const result = (body, status = 200) => Response.json(body, { status, headers: { 'cache-control': 'no-store' } });
@@ -30,6 +30,7 @@ export class UserQuota {
     ];
     this.storage.transactionSync(() => {
       for (const statement of ddl) this.run(statement);
+      extendStorageTables(this);
     });
   }
 
@@ -53,7 +54,7 @@ export class UserQuota {
     if (inserted) this.run('INSERT INTO quota_outbox (event_id,kind,payload,occurred_at) VALUES (?,?,?,?)', id, kind, JSON.stringify(payload), now);
   }
 
-  snapshot(now) {
+  snapshot(now, storageLimit) {
     const plan = this.getPlan();
     const windowView = kind => {
       const row = this.window(kind, now);
@@ -66,7 +67,8 @@ export class UserQuota {
     const available = this.lots(now).reduce((sum, lot) => sum + BigInt(lot.available), 0n);
     return result({ session: windowView('session'), weekly: windowView('weekly'),
       extra_credits: { available: available <= BigInt(Number.MAX_SAFE_INTEGER) ? Number(available) : String(available) },
-      allow_extra_usage: Boolean(plan.allow_extra) });
+      allow_extra_usage: Boolean(plan.allow_extra),
+      ...(Number.isSafeInteger(storageLimit) && storageLimit >= 0 ? {storage:storageUsage(this,storageLimit,now)} : {}) });
   }
 
   setPlan(body, now) {
@@ -178,7 +180,7 @@ export class UserQuota {
     try {
       return this.storage.transactionSync(() => {
         switch (operation) {
-          case 'snapshot': return this.snapshot(now);
+          case 'snapshot': return this.snapshot(now,body.storage_limit_bytes);
           case 'plan': return this.setPlan(body, now);
           case 'credits': return this.addCredits(body, now);
           case 'admit': return this.admit(body, now);
@@ -192,7 +194,9 @@ export class UserQuota {
             if (typeof body.enabled !== 'boolean') return reject('invalid_preference');
             this.run('UPDATE plan SET allow_extra=? WHERE singleton=1', Number(body.enabled));
             return result({ allow_extra_usage: body.enabled });
-          default: return storageOperation(this,operation,body,now);
+          default:
+            return operation.startsWith('storage-meter-') ? executeMeter(this,operation.slice(14),body,now)
+              : storageOperation(this,operation,body,now);
         }
       });
     } catch { return reject('quota_storage_unavailable', 503); }

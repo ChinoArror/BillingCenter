@@ -1,5 +1,6 @@
-import { ApiError, requestJson, requireString } from '@aryuki/shared-types';
-import type { Entitlement, Model, Operation, QuotaWindow, RequestOptions, Transport, UsageSummary } from '@aryuki/shared-types';
+import { ApiError, parseStoragePolicy, parseStorageUsage, requestJson, requireString, storageIdentifier } from '@aryuki/shared-types';
+import type { Entitlement, Model, Operation, QuotaWindow, RequestOptions, StoragePolicy, StorageProof,
+  StorageReservation, StorageReserve, StorageUsage, Transport, UsageSummary } from '@aryuki/shared-types';
 
 interface StorageOperation {operation_id:string; resource:string}
 interface MeterOperation {operation_id:string; meter_code:string}
@@ -31,7 +32,7 @@ export class BillingClient {
     };
     const storage = response.storage;
     if (isQuantity(storage?.used_bytes) && isQuantity(storage?.limit_bytes)) {
-      usage.storage = {used_bytes:storage.used_bytes, limit_bytes:storage.limit_bytes};
+      usage.storage = parseStorageUsage(storage) ?? {used_bytes:storage.used_bytes, limit_bytes:storage.limit_bytes};
     }
     const resets = response.reset_cards?.available;
     if (typeof resets === 'number' && isQuantity(resets)) usage.reset_cards = {available:resets};
@@ -63,6 +64,50 @@ export class BillingClient {
 
   storageRelease(input:StorageOperation, options:RequestOptions) {
     return this.operation('/v1/storage/release', input, options);
+  }
+
+  async storagePolicy(appId:string, options:RequestOptions): Promise<StoragePolicy> {
+    if (!storageIdentifier.test(appId)) throw new TypeError('Invalid app ID');
+    const result = parseStoragePolicy(await requestJson(this.transport,'/v1/storage/policies/'+appId,'GET',options));
+    if (!result || result.app_id !== appId) throw new ApiError(502,'invalid_storage_policy');
+    return result;
+  }
+
+  reserveAttachment(input:StorageReserve, options:RequestOptions) {
+    return this.attachmentCommand<StorageReservation>('reserve',input,options);
+  }
+
+  commitAttachment(input:{app_id:string; operation_id:string; reservation_id:string; object_id:string; actual_size_bytes:number; proof:StorageProof}, options:RequestOptions) {
+    return this.attachmentCommand<StorageReservation>('commit',input,options);
+  }
+
+  renewAttachment(input:{app_id:string; operation_id:string; reservation_id:string; ttl_seconds:number}, options:RequestOptions) {
+    return this.attachmentCommand<StorageReservation>('renew',input,options);
+  }
+
+  releaseAttachment(input:{app_id:string; operation_id:string} & (
+    {resource_type:'reservation'; resource_id:string; reason:'canceled'|'expired'|'upload_failed'}
+    | {resource_type:'allocation'; resource_id:string; reason:'object_deleted'; generation:number}
+  ), options:RequestOptions) {
+    return this.attachmentCommand<{state:'released'}>('release',input,options);
+  }
+
+  storageReservation(appId:string, id:string, options:RequestOptions) {
+    return requestJson<StorageReservation>(this.transport,'/v1/storage/reservations/'+encodeURIComponent(id)
+      +'?'+new URLSearchParams({app_id:appId}),'GET',options);
+  }
+
+  async storageBreakdown(appId:string, options:RequestOptions): Promise<StorageUsage> {
+    const data = parseStorageUsage(await requestJson(this.transport,'/v1/storage/breakdown?'
+      +new URLSearchParams({app_id:appId}),'GET',options));
+    if (!data) throw new ApiError(502,'invalid_storage_usage');
+    return data;
+  }
+
+  private attachmentCommand<T>(verb:string, input:{app_id:string;operation_id:string}, options:RequestOptions) {
+    if (!storageIdentifier.test(input.app_id)) throw new TypeError('Invalid app ID');
+    return requestJson<T>(this.transport,'/v1/storage/'+verb,'POST',
+      {...options,idempotencyKey:requireString(input.operation_id,'operation ID')},input);
   }
 
   reserveMeter(input:MeterOperation & {quantity:number}, options:RequestOptions) {

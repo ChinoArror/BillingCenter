@@ -1,5 +1,5 @@
 import { ApiError, requireString, requestJson, verifiedOrigin } from '@aryuki/shared-types';
-import type { RequestOptions, SessionGrant, Transport } from '@aryuki/shared-types';
+import type { RequestOptions, SessionGrant, StorageAppConfig, Transport } from '@aryuki/shared-types';
 
 export class AuthClient {
   constructor(private readonly transport: Transport, private readonly appId: string) {
@@ -39,6 +39,20 @@ export class AuthClient {
       const { checked } = await import('@aryuki/shared-types');
       await checked(response);
     }
+  }
+
+  verifyUserToken(options: RequestOptions, scope?: 'storage:meter') {
+    requireString(options.serviceToken,'service credential');
+    requireString(options.accessToken,'access token');
+    return requestJson<{active:true; sub:string; client_id:string; sid:string; storage?:StorageAppConfig}>(
+      this.transport,'/v2/auth/introspect','POST',options,
+      {client_id:this.appId,...(scope ? {required_scope:scope} : {})});
+  }
+
+  getAppConfig(options: RequestOptions) {
+    requireString(options.serviceToken,'service credential');
+    return requestJson<{app_id:string; scopes:string[]; storage:StorageAppConfig | null}>(
+      this.transport,'/v2/auth/app-config','POST',options,{client_id:this.appId});
   }
 
   exchangeTestAccess(input: {name:string; secret:string; targetSubapp?:string}, options: RequestOptions = {}) {

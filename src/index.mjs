@@ -11,6 +11,8 @@ import { scanQuotaOutboxes } from './quota/project.mjs';
 import { catalogAdmin, catalogPage, readCatalogMedia } from './catalog-presentation.mjs';
 import { fulfillSignupGifts, signupBindingHost, signupGiftService } from './signup-gift-service.mjs';
 import { privateStorage, storageBindingHost } from './private-storage.mjs';
+import { storageControl, storageControlHost, storageOperationsAdmin, storagePolicyAdmin } from './storage-control.mjs';
+import { registryBindingHost, storageRegistry } from './storage-registry.mjs';
 export { ProviderRate } from './ai/provider-rate.mjs';
 export { UserQuota } from './quota/user-quota.mjs';
 const publicAsset = /^\/(?:dev|user)\/docs(?:\/(?:index\.html|[a-z-]+\.html))?$/;
@@ -20,9 +22,23 @@ export default {
   async fetch(request, env) {
     const url = new URL(request.url);
     if (url.protocol === 'https:' && url.host === signupBindingHost) return signupGiftService(request, env);
-    if (url.protocol === 'https:' && url.host === storageBindingHost) return privateStorage(request, env);
+    if (url.protocol === 'https:' && url.host === storageBindingHost && env.ENVIRONMENT !== 'production') return privateStorage(request, env);
+    if (url.protocol === 'https:' && url.host === storageControlHost) return await storageControl(url.pathname,request,env) ?? rejectIngress();
+    if (url.protocol === 'https:' && url.host === registryBindingHost) return storageRegistry(request,env);
     const ingress = await resolveIngress(request, env);
     if (!ingress) return rejectIngress();
+    if (url.pathname.startsWith('/v1/admin/storage/') || url.pathname === '/v1/storage/reconcile') {
+      const response = await storageOperationsAdmin(url.pathname,request,env,ingress);
+      if (response) return response;
+    }
+    if (url.pathname.startsWith('/v1/storage/')) {
+      const response = await storageControl(url.pathname,request,env);
+      if (response) return response;
+    }
+    if (url.pathname.startsWith('/v1/admin/storage/')) {
+      const response = await storagePolicyAdmin(url.pathname,request,env,ingress);
+      if (response) return response;
+    }
     if (url.pathname === '/v1/webhooks/stripe' && request.method === 'POST') {
       if (ingress.kind === 'china') return rejectIngress();
       return receiveStripeWebhook(request, env);

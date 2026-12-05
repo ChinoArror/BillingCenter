@@ -1,0 +1,13 @@
+{
+  "name": "@aryuki/storage-vue",
+  "version": "0.1.0-alpha.1",
+  "optional": true,
+  "description": "Optional Vue upload queue UI. Decoupled from @aryuki/transfer-client via a typed controller interface.",
+  "runtime": { "browser": "evergreen (ES2022, Edge/Chrome/Firefox/Safari)", "vue": "^3.5.0", "workers": false },
+  "dependencies": { "runtime": [], "peer": ["vue"] },
+  "exports": { "components": ["StorageUploader"], "helpers": ["createMemoryController", "formatBytes", "formatSpeed", "describeStorageError"], "css": "@aryuki/storage-vue/style.css" },
+  "contract": { "controllerInterface": "UploadController", "states": ["idle","reserving","uploading","paused","completing","ready","error","canceled"] },
+  "permissions": "None. No network, storage, secrets or cookies are accessed by this package.",
+  "theming": "CSS custom properties --asv-* fall back to AuthCenter/Billing tokens (--surface, --text-primary, --primary ...) and prefers-color-scheme.",
+  "publish": "Manual by owner only. Never run automatically."
+}

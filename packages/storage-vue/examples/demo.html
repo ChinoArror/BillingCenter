@@ -1,0 +1,27 @@
+<!doctype html>
+<!-- Serve via the workspace Vite server after building the package. All records are synthetic. -->
+<html lang="en" data-theme="light">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>storage-vue demo</title>
+<link rel="stylesheet" href="../dist/storage-vue.css">
+<style>body{margin:0;padding:24px;background:#f5f5f5;font-family:system-ui}[data-theme=dark] body{background:#0b0b0c}#app{max-inline-size:640px;margin:auto}</style>
+</head>
+<body>
+<p><button onclick="document.documentElement.dataset.theme='light'">Light</button> <button onclick="document.documentElement.dataset.theme='dark'">Dark</button></p>
+<div id="app"></div>
+<script type="module">
+import { createApp, h } from 'vue';
+import { StorageUploader, createMemoryController } from '../dist/index.js';
+const c = createMemoryController([
+  { id: '1', name: 'dataset-synthetic.parquet', sizeBytes: 2147483648, transferredBytes: 805306368, speedBytesPerSecond: 6291456, state: 'uploading' },
+  { id: '2', name: 'report.pdf', sizeBytes: 5242880, transferredBytes: 5242880, speedBytesPerSecond: 0, state: 'ready' },
+  { id: '3', name: 'video.mov', sizeBytes: 3221225472, transferredBytes: 0, speedBytesPerSecond: 0, state: 'error', errorCode: 'STORAGE_QUOTA_EXCEEDED' },
+  { id: '4', name: 'paused.zip', sizeBytes: 104857600, transferredBytes: 52428800, speedBytesPerSecond: 0, state: 'paused', requiresFile: true }
+]);
+c.setQuota({ limitBytes: 5368709120, usedBytes: 4831838208 });
+createApp({ render: () => h(StorageUploader, { controller: c }) }).mount('#app');
+</script>
+</body>
+</html>
