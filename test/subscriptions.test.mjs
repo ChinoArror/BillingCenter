@@ -213,6 +213,14 @@ test('a paid subscription grants access per invoice line, renews idempotently, a
     assert.equal(mine.items.length, 1);
     assert.equal(mine.items[0].interval, 'month');
     assert.equal(mine.items[0].access_until, start + 63 * DAY);
+    // billing-sdk reads the same list with a Billing bearer token against the real handler.
+    const { BillingClient } = await import('@aryuki-dev/billing-sdk');
+    const { ServiceBindingTransport } = await import('@aryuki-dev/shared-types');
+    const sdk = new BillingClient(new ServiceBindingTransport({ fetch: request => worker.fetch(request, f.env) }, billing));
+    f.env.subject = 'user-1';
+    const { access_token } = await (await f.env.AUTH_SERVICE.fetch(new Request(accounts + '/v2/auth/token', { method: 'POST' }))).json();
+    const viaSdk = await sdk.subscriptions({ accessToken: access_token });
+    assert.deepEqual(viaSdk.items.map(item => [item.plan_id, item.interval, item.active, item.access_until]), [['render-pro', 'month', true, start + 63 * DAY]]);
     // An invoice for an unknown subscription price is never granted.
     stripe.invoice('in_foreign', subId, 'price_unknown', start + 60 * DAY, 4000);
     f.deliver('invoice.paid', 'in_foreign');

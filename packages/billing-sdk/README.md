@@ -1,6 +1,35 @@
 # @aryuki-dev/billing-sdk
 
-Billing client. Local V2.4 prerelease. Build all four packages from the BillingCenter workspace. Obtain the four tarballs and the deployment-specific contract from your owner. See BillingCenter /dev/docs for install and running examples. Use server-side credentials through HTTP or a Cloudflare Service Binding. This prerelease uses the isolated fixture contract.
+Billing client for Apps: usage windows, entitlements, models, subscriptions, meters, reset cards and storage
+attachment commands, plus `BillingBrowserClient` for same-origin Checkout and Portal on the Billing site. Use server-side
+credentials through HTTPS or a Cloudflare Service Binding.
+
+## Install
+
+The packages are private on GitHub Packages under `@aryuki-dev`. Add this to the project `.npmrc` and authenticate with a
+read-only Packages token that has access to the `@aryuki-dev` packages (keep the token out of the repository):
+
+```
+@aryuki-dev:registry=https://npm.pkg.github.com
+```
+
+```sh
+npm install @aryuki-dev/billing-sdk@0.1.0-alpha.3 @aryuki-dev/shared-types@0.1.0-alpha.1
+```
+
+Prereleases are published with the `alpha` dist-tag. Pin exact versions.
+
+## Subscriptions (0.1.0-alpha.3)
+
+```ts
+const { items } = await billing.subscriptions({ accessToken: billingUserToken });
+const live = items.find(item => item.app_id === 'studio' && item.active);
+// live.plan_id, live.interval ('month' | 'year'), live.access_until (epoch seconds), live.cancel_at_period_end
+```
+
+Subscriptions are bought through `BillingBrowserClient.checkout` with the plan's price code
+(`sub-<plan>-month` or `sub-<plan>-year`, quantity 1) and managed in the Stripe billing portal. Access is granted per paid
+invoice until the period end plus the plan's grace days; use `entitlements` for the authoritative access decision.
 
 ## Meters and reset cards (0.1.0-alpha.3)
 

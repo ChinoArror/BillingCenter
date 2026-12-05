@@ -2,6 +2,9 @@ import { ApiError, checked, requestJson, requireString } from '@aryuki-dev/share
 import type { AiEvent, RequestOptions, Transport } from '@aryuki-dev/shared-types';
 
 export interface GenerateInput { model_code?: string; input: string; operation_id: string }
+/** Provider token usage and the quota units billed for the request (tokens x the alias usage weight, rounded up). */
+export interface GenerateUsage { total_tokens: number; billed_units: number }
+export interface GenerateResult { request_id: string; text: string; usage?: GenerateUsage }
 
 function parseFrame(frame: string): AiEvent | null {
   const lines = frame.split(/\r\n|\r|\n/);
@@ -23,7 +26,7 @@ export class AiClient {
   constructor(private readonly transport: Transport) {}
 
   generate(input: GenerateInput, options: RequestOptions) {
-    return requestJson<{request_id:string; text:string}>(this.transport, '/v1/ai/generate', 'POST',
+    return requestJson<GenerateResult>(this.transport, '/v1/ai/generate', 'POST',
       {...options, idempotencyKey:requireString(input.operation_id, 'operation ID')}, input);
   }
 

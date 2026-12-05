@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.1.0-alpha.3 (2026-12-06, GitHub Packages, tag alpha)
+
+Depend on `@aryuki-dev/billing-sdk@0.1.0-alpha.3` so the SDK set installs with one Billing client. No API change.
+
 ## 0.1.0-alpha.2 (unreleased)
 
 Use the corrected Billing SDK dependency for the attachment control plane.

@@ -1,6 +1,6 @@
 # Changes
 
-## 0.1.0-alpha.3 (unreleased, not published)
+## 0.1.0-alpha.3 (2026-12-06, GitHub Packages, tag alpha)
 
 `verifyUserToken` accepts the `meter:report` and `ai:generate` scopes and types the session assurance fields
 `acr` (`aal1`/`aal2`) and `amr` returned by AuthCenter introspection.

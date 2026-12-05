@@ -24,6 +24,10 @@ export type ResetCard = { card_id:string; kind:ResetCardKind; state:'available'|
 export type MeterBalance = { app_id:string; meter_code:string; unit:string; available:number; used:number; reserved:number; limit:number };
 export type MeterReservation = { state:'reserved'; duplicate:boolean; operation_id:string; expires_at:string };
 export type MeterCommandResult = { state:'committed'|'released'; duplicate:boolean };
+export type SubscriptionStatus = 'active'|'trialing'|'past_due'|'incomplete'|'incomplete_expired'|'canceled'|'unpaid'|'paused';
+export type Subscription = { id:string; app_id:string; plan_id:string; plan_name:string; status:SubscriptionStatus|string;
+  current_period_end:number|null; cancel_at_period_end:boolean; interval:'month'|'year'|null; unit_amount:number|null;
+  currency:string|null; access_until:number|null; active:boolean };
 export type ResetRedemption = { state:'redeemed'; duplicate:boolean; card:ResetCard; affected?:string[] };
 
 function meterTarget(appId:string, code:string) {
@@ -61,6 +65,14 @@ export class BillingClient {
         .map(item => ({meter_code:item.meter_code, available:item.available}));
     }
     return usage;
+  }
+
+  /** The signed-in user's App subscriptions (GET /v1/me/subscriptions). Read-only; manage them in the Billing portal. */
+  async subscriptions(options:RequestOptions): Promise<{items:Subscription[]}> {
+    const response = await requestJson<{items:Subscription[]}>(this.transport, '/v1/me/subscriptions', 'GET', options);
+    if (!Array.isArray(response?.items)) throw new ApiError(502, 'invalid_subscriptions_response');
+    return {items:response.items.filter(item => typeof item?.id === 'string' && typeof item.app_id === 'string'
+      && typeof item.plan_id === 'string' && typeof item.active === 'boolean')};
   }
 
   entitlements(options:RequestOptions) {

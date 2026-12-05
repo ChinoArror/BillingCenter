@@ -1,6 +1,6 @@
 {
   "name": "@aryuki-dev/storage-sdk",
-  "version": "0.1.0-alpha.2",
+  "version": "0.1.0-alpha.3",
   "type": "module",
   "exports": {
     ".": {
@@ -17,7 +17,7 @@
   ],
   "dependencies": {
     "@aryuki-dev/shared-types": "0.1.0-alpha.1",
-    "@aryuki-dev/billing-sdk": "0.1.0-alpha.2",
+    "@aryuki-dev/billing-sdk": "0.1.0-alpha.3",
     "aws4fetch": "1.0.20"
   },
   "publishConfig": {

@@ -431,7 +431,7 @@ export async function settleSubscriptionEvent(env, stripe, event) {
 
 export async function userSubscriptionsRoute(request, env, ingress) {
   if (request.method !== 'GET') return apiError('method_not_allowed', 405);
-  const principal = await accountPrincipal(request, env, ingress);
+  const principal = await accountPrincipal(request, env, ingress, { allowBearer: true });
   if (principal instanceof Response) return principal;
   try {
     const { results } = await env.DB.prepare(`SELECT s.stripe_subscription_id AS id, s.app_id, s.plan_id, p.name AS plan_name, s.status,
