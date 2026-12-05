@@ -22,6 +22,9 @@ export interface SessionResponse {
   display_name: string | null;
   sid: string | null;
   catalog_admin: boolean;
+  workspace?: string;
+  principal_kind?: 'user'|'admin';
+  admin_scopes?: string[];
   storage_admin?: true;
   portal_available?: true;
 }

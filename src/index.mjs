@@ -1,7 +1,7 @@
 import { receiveStripeWebhook } from './stripe/webhook.mjs';
 import { rejectIngress, resolveIngress } from './ingress.mjs';
 import { readCatalog } from './catalog.mjs';
-import { accountRoute } from './account-session.mjs';
+import { accountPrincipal, accountRoute, billingAdminScopes, noStore, workspacePath } from './account-session.mjs';
 import { accountData } from './account-data.mjs';
 import { commerceRoute } from './stripe/checkout.mjs';
 import { portalRoute } from './stripe/portal.mjs';
@@ -13,6 +13,7 @@ import { fulfillSignupGifts, signupBindingHost, signupGiftService } from './sign
 import { privateStorage, storageBindingHost } from './private-storage.mjs';
 import { storageControl, storageControlHost, storageOperationsAdmin, storagePolicyAdmin } from './storage-control.mjs';
 import { registryBindingHost, storageRegistry } from './storage-registry.mjs';
+import { adminOverview } from './admin.mjs';
 export { ProviderRate } from './ai/provider-rate.mjs';
 export { UserQuota } from './quota/user-quota.mjs';
 const publicAsset = /^\/(?:dev|user)\/docs(?:\/(?:index\.html|[a-z-]+\.html))?$/;
@@ -27,6 +28,7 @@ export default {
     if (url.protocol === 'https:' && url.host === registryBindingHost) return storageRegistry(request,env);
     const ingress = await resolveIngress(request, env);
     if (!ingress) return rejectIngress();
+    if (url.pathname==='/v1/admin/overview' && request.method==='GET') return adminOverview(request,env,ingress);
     if (url.pathname.startsWith('/v1/admin/storage/') || url.pathname === '/v1/storage/reconcile') {
       const response = await storageOperationsAdmin(url.pathname,request,env,ingress);
       if (response) return response;
@@ -68,8 +70,26 @@ export default {
     if (ai) return ai;
     const readOnly = request.method === 'GET' || request.method === 'HEAD';
     const path = url.pathname.replace(/\/$/, '');
+    const workspace = workspacePath(path);
+    let workspaceStatus=200;
+    if (workspace && readOnly) {
+      const principal=await accountPrincipal(request,env,ingress);
+      if (principal instanceof Response) {
+        if (principal.status===401) {
+          const target=new URLSearchParams({return_to:path+url.search});
+          return new Response(null,{status:302,headers:{...noStore,location:'/auth/login?'+target}});
+        }
+        workspaceStatus=principal.status;
+      } else if (workspace.kind==='admin') {
+        try {
+          if (!(await billingAdminScopes(env,principal.userUuid)).length) workspaceStatus=403;
+        } catch { workspaceStatus=503; }
+      } else if (workspace.subject!==principal.userUuid || principal.userUuid==='admin') {
+        workspaceStatus=403;
+      }
+    }
     const appPage = path === '' || path === '/app' || path === '/app/index.html' || catalogPage.test(path)
-      || ['/admin/catalog', '/admin/storage'].includes(path);
+      || ['/admin/catalog', '/admin/storage'].includes(path) || Boolean(workspace);
     const appRequest = appPage || appAsset.test(path);
     const docsRequest = publicAsset.test(path) || path === '/docs.css';
     if ((!appRequest && !docsRequest) || !readOnly) {
@@ -80,11 +100,15 @@ export default {
     const headers = new Headers(response.headers);
     headers.set('x-content-type-options', 'nosniff');
     headers.set('referrer-policy', 'no-referrer');
+    if (workspace) {
+      headers.set('cache-control','private, no-store');
+      headers.set('x-robots-tag','noindex, nofollow');
+    }
     headers.set('content-security-policy', appRequest
       ? "default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self'; connect-src 'self'; base-uri 'none'; frame-ancestors 'none'; form-action 'none'"
       : "default-src 'none'; style-src 'self'; base-uri 'none'; frame-ancestors 'none'");
     return new Response(request.method === 'HEAD' ? null : response.body, {
-      status: response.status, statusText: response.statusText, headers
+      status: workspaceStatus!==200 ? workspaceStatus : response.status, headers
     });
   },
   async scheduled(_event, env) {

@@ -1,6 +1,6 @@
 <script setup lang="ts">
-import { computed, ref } from 'vue';
-import { ChevronRight, ExternalLink, Info, SlidersHorizontal } from '@lucide/vue';
+import { computed, ref, watch } from 'vue';
+import { Check, ChevronRight, ExternalLink, Info, Save } from '@lucide/vue';
 import type {
   NotificationCategory,
   NotificationItem,
@@ -38,6 +38,61 @@ const CATEGORY_TABS: Array<{ id: CategoryFilter; label: string }> = [
 
 const selectedCategory = ref<CategoryFilter>('all');
 const selectedNotification = ref<NotificationItem | null>(null);
+const busy = ref(false);
+const statusMessage = ref('');
+const statusError = ref(false);
+const saving = ref(false);
+const preferencesMessage = ref('');
+const preferencesError = ref(false);
+const usageEmail = ref(false);
+const appReleaseEmail = ref(false);
+const canUpdate = computed(() => props.preferencesState.kind==='ready' &&
+  ['usage_email','app_release_email'].every(key => props.preferencesState.kind==='ready' &&
+    props.preferencesState.data.rows.some(row => row.key===key)));
+watch(() => props.preferencesState, state => {
+  if (state.kind!=='ready') return;
+  usageEmail.value=state.data.rows.find(row => row.key==='usage_email')?.value==='Enabled';
+  appReleaseEmail.value=state.data.rows.find(row => row.key==='app_release_email')?.value==='Enabled';
+}, {immediate:true});
+
+async function savePreferences() {
+  if (saving.value) return;
+  saving.value=true;
+  preferencesError.value=false;
+  preferencesMessage.value='';
+  try {
+    const response=await fetch(BILLING_ENDPOINTS.notificationPreferences,{
+      method:'PUT',credentials:'same-origin',headers:{'Content-Type':'application/json'},
+      body:JSON.stringify({usage_email:usageEmail.value,app_release_email:appReleaseEmail.value}),
+    });
+    if (!response.ok) throw new Error();
+    preferencesMessage.value='Notification preferences saved.';
+    emit('retryPreferences');
+  } catch {
+    preferencesError.value=true;
+    preferencesMessage.value='Unable to save your preferences. Try again.';
+  } finally {saving.value=false;}
+}
+
+async function markRead(id?: string) {
+  if (busy.value) return;
+  busy.value = true;
+  statusMessage.value = '';
+  statusError.value = false;
+  try {
+    const response = await fetch('/v1/me/notifications/read', {
+      method:'POST', credentials:'same-origin', headers:{'Content-Type':'application/json'},
+      body:JSON.stringify(id ? {id} : {all:true}),
+    });
+    if (!response.ok) throw new Error();
+    if (selectedNotification.value) selectedNotification.value = {...selectedNotification.value, read:true};
+    statusMessage.value = id ? 'Notification marked as read.' : 'All notifications marked as read.';
+    emit('retryNotifications');
+  } catch {
+    statusError.value = true;
+    statusMessage.value = 'Unable to mark notifications as read. Try again.';
+  } finally {busy.value=false;}
+}
 
 const filteredNotifications = computed(() => {
   if (props.notificationsState.kind !== 'ready') return [];
@@ -74,9 +129,6 @@ function handleTabKeydown(event: KeyboardEvent, index: number) {
       <div class="section-head">
         <div>
           <h2 id="inbox-heading" class="section-heading">Billing &amp; Account Inbox</h2>
-          <p class="section-sub">
-            Live messages from <span class="mono">GET /v1/me/notifications</span>.
-          </p>
         </div>
         <span
           v-if="notificationsState.kind === 'ready'"
@@ -86,6 +138,11 @@ function handleTabKeydown(event: KeyboardEvent, index: number) {
           {{ notificationsState.data.unread_count }} unread
         </span>
       </div>
+      <button v-if="notificationsState.kind==='ready' && notificationsState.data.unread_count>0"
+        type="button" class="ui-button-secondary" :disabled="busy" @click="markRead()">
+        <Check :size="16" aria-hidden="true" /> Mark all as read
+      </button>
+      <p v-if="statusMessage" class="section-sub" :role="statusError ? 'alert' : 'status'">{{ statusMessage }}</p>
 
       <StateCard
         v-if="notificationsState.kind !== 'ready'"
@@ -163,14 +220,7 @@ function handleTabKeydown(event: KeyboardEvent, index: number) {
       <div class="section-head">
         <div>
           <h2 id="preferences-heading" class="section-heading">Notification Preferences</h2>
-          <p class="section-sub">
-            Live account delivery settings from <span class="mono">GET /v1/me/notification-preferences</span>.
-          </p>
         </div>
-        <span class="status-pill">
-          <SlidersHorizontal :size="14" :stroke-width="1.75" aria-hidden="true" />
-          Read-only view
-        </span>
       </div>
 
       <StateCard
@@ -190,17 +240,24 @@ function handleTabKeydown(event: KeyboardEvent, index: number) {
         description="The server returned an empty preferences record. Notification channel and threshold settings will display here once initialized."
       />
 
+      <form v-else-if="canUpdate" class="section-stack" @submit.prevent="savePreferences">
+        <label class="list-row"><span>Usage alerts by email</span><input type="checkbox" v-model="usageEmail" /></label>
+        <label class="list-row"><span>App announcements by email</span><input type="checkbox" v-model="appReleaseEmail" /></label>
+        <div><button type="submit" class="ui-button-primary" :disabled="saving">
+          <Save :size="16" aria-hidden="true" /> Save preferences
+        </button></div>
+      </form>
       <div v-else class="grouped-list">
         <div v-for="row in preferencesState.data.rows" :key="row.key" class="list-row">
           <div class="list-row-main">
             <p class="list-row-title">{{ row.label }}</p>
-            <p class="list-row-sub mono">{{ row.key }}</p>
           </div>
           <div class="list-row-meta">
             <span class="status-pill">{{ row.value }}</span>
           </div>
         </div>
       </div>
+      <p v-if="preferencesMessage" class="section-sub" :role="preferencesError ? 'alert' : 'status'">{{ preferencesMessage }}</p>
 
       <div class="ui-card-subtle">
         <div class="state-meta-row">
@@ -237,6 +294,10 @@ function handleTabKeydown(event: KeyboardEvent, index: number) {
       </template>
 
       <template #actions>
+        <button v-if="selectedNotification && !selectedNotification.read" type="button" class="ui-button-secondary"
+          :disabled="busy" @click="markRead(selectedNotification.id)">
+          <Check :size="16" aria-hidden="true" /> Mark as read
+        </button>
         <a
           v-if="selectedNotification?.action_url"
           class="ui-button-primary"

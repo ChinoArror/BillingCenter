@@ -29,9 +29,6 @@ for (const name of ['http', 'service-binding']) {
     assert.equal('raw_tokens' in usage, false);
     assert.equal((await billing.entitlements(bff)).items[0].app_id, 'demo');
     assert.equal((await billing.listModels(bff, 'stream')).items[0].model_code, 'fixture-model');
-    assert.equal((await billing.storageReserve({operation_id: 'upload-1', resource: 'files', bytes: 12}, bff)).state, 'reserved');
-    assert.equal((await billing.storageCommit({operation_id: 'upload-1', resource: 'files', object_id: 'object-1', generation: 'v1'}, bff)).state, 'committed');
-    assert.equal((await billing.reserveMeter({operation_id: 'item-1', meter_code: 'items', quantity: 1}, bff)).state, 'reserved');
     const ai = new AiClient(transport);
     assert.equal((await ai.generate({model_code: 'fixture-model', input: 'demo', operation_id: 'gen-1'}, bff)).text, '你好');
     const events = [];

@@ -40,3 +40,10 @@ SubApp 向 Billing 传递 App 服务凭据和同一 audience 的用户令牌。�
 ## 存储接入检查
 
 有 `storage:admin` 权限的管理员可在 `/admin/storage` 输入 App ID，检查 Billing 已应用的 Registry 版本、存储协议和策略版本。该页面调用 `GET /v1/admin/storage/integration-check?app_id=<APP_ID>`。AuthCenter App 配置页面可执行跨服务检查并保存报告。检查不创建文件、不扣配额、不修改 App 状态。
+
+
+## App Registry and access ownership
+
+New Apps register with AuthCenter V2. Existing Apps retain legacy authorization and counters until an administrator completes a confirmed conversion. Use Auth SDK for exact Callback/PKCE authorization with server-side renewal. Billing is authoritative for V2 entitlement and resource decisions. Use the registered meter and service scope for writes.
+
+AuthCenter sends private Service Binding commands to Billing. Billing records the operation and revision before acknowledging it. If a storage policy is missing or disabled, create or enable the policy in Billing administration, then retry the same registry command. During initial setup the pending record is inactive. A Lifetime model can initialize a draft awaiting administrator configuration. Checkout requires an independently published product and price. A legacy ACL provides no proof of purchase.

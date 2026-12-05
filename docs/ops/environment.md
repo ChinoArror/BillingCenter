@@ -14,14 +14,14 @@ Billing Worker 提供用户界面、文档、商品目录读取和正式 Stripe 
 | `STRIPE_PORTAL_ENABLED`、`STRIPE_PORTAL_CONFIGURATION_ID` | Stripe 托管账单管理。 | 正式配置默认关闭。放行前登记当前 Stripe 账户和模式的明确配置 ID，并核验可见功能。没有已确认客户映射时不创建客户。 |
 | `SIGNUP_GIFTS_ENABLED`、`SIGNUP_GIFT_SERVICE_TOKEN` | Auth 注册赠送的服务间预留、终态确认及补发。 | 两个 Worker 部署到同一环境，独立高熵 token 通过 Workers Secrets 注入。首批已验证邮箱注册与永久 App 赠送。运营规则管理、第三方首次注册和组合权益继续实施。 |
 | `PRIVATE_STORAGE_ENABLED`、`PRIVATE_STORAGE`、`STORAGE_PILOT_APP_ID`、`STORAGE_PILOT_MAX_BYTES`、`STORAGE_PILOT_AUTH_TOKEN` | 试点 App 的私有附件、Owner 校验和用户容量。 | 专用私有 R2。开关只控制新增预留，已有对象保留授权读删。App 账期存储分配、多 App、multipart 与 R2 inventory 对账仍是后续实施。 |
-| `AUTH_REGISTRY_SYNC_TOKEN` | AuthCenter 发往 Billing 的 App Storage Registry 版本与只读接入检查。 | 两个 Worker 每环境独立共享。通过受信 Service Binding 使用。 |
+| `AUTH_REGISTRY_SYNC_TOKEN` | AuthCenter 发往 Billing 的 App 版本命令、商业授权、存储 Registry 和接入检查。 | 两个 Worker 每环境独立共享。通过受信 Service Binding 使用。 |
 | `STORAGE_ALERT_THRESHOLDS` | 存储站内警告阈值。 | 默认百分比 80、90、100，按用户和阈值去重。管理员查看实际容量使用以审计投影和 UserQuotaDO 为准。 |
 | `GEMINI_API_KEY` | AI Studio 适配器计划名，当前 Worker 未调用。 | 所有者提供隔离测试 key、目标 Project、允许模型和配额，按适配器锁定。 |
 | `BILLING_SIGNING_KEY` | 内部签名预留。 | 本地可生成，明确 issuer/audience/轮换门禁后接入。每环境独立。 |
 | `DB`、`BILLING_ASSETS`、`ASSETS`、未来 `AUTH` | API/D1、私有 R2、站点静态资源与内网 Service Binding。 | 新 D1/R2/DO 和关联资源各环境独立，生产建资源需批准。 |
 | `STRIPE_API_VERSION`、V2 服务公开地址 | 版本与环境定位配置。 | 此类是普通变量。禁止通过 SDK 客户端覆盖 provider API version、向客户端发送密钥。 |
 
-`scripts/init-local-secrets.ps1` 只创建独立本地随机内部值。正式目标只用 Cloudflare Workers Secrets 注入真实敏感值，操作前获部署许可。CI 对目标仓库历史、暂存区、站点产物和 SDK 做脱敏扫描。禁止在测试环境挪用生产凭证或自动触发对外支付。
+`scripts/init-local-secrets.ps1` 只创建独立本地随机内部值。正式目标使用 Cloudflare Workers Secrets。发布前在本地对仓库历史、暂存区、站点产物和 SDK 做脱敏扫描。测试使用独立凭据及资源。
 
 [Cloudflare Workers Secrets](https://developers.cloudflare.com/workers/configuration/secrets/)
 

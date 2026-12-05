@@ -308,6 +308,9 @@ export function parseSessionResponse(payload: unknown): SessionResponse | null {
     display_name: asNonEmptyString(payload.display_name) ?? asNonEmptyString(payload.name),
     sid: asNonEmptyString(payload.sid),
     catalog_admin: payload.catalog_admin === true,
+    ...(typeof payload.workspace==='string' && /^(?:\/dash|\/user\/[A-Za-z0-9_-]{1,100})$/.test(payload.workspace)?{workspace:payload.workspace}:{}),
+    ...(payload.principal_kind==='admin' || payload.principal_kind==='user'?{principal_kind:payload.principal_kind}:{}),
+    ...(Array.isArray(payload.admin_scopes)?{admin_scopes:payload.admin_scopes.filter((value):value is string=>typeof value==='string')}:{}),
     ...(payload.storage_admin === true ? { storage_admin: true as const } : {}),
     ...(payload.portal_available === true ? { portal_available: true } : {}),
   };

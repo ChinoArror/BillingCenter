@@ -1,7 +1,6 @@
-import { accountPrincipal, apiError, noStore, validWriteOrigin } from './account-session.mjs';
+import { accountPrincipal, apiError, billingAdminScopes, defaultWorkspace, noStore, validWriteOrigin } from './account-session.mjs';
 import { userQuotaCall } from './quota/user-quota.mjs';
 import { readJsonBody } from './json-body.mjs';
-import { hasAdminScope } from './admin.mjs';
 import { portalAvailable } from './stripe/portal.mjs';
 import { storageLimit } from './storage-control.mjs';
 
@@ -10,6 +9,7 @@ const known = new Map([
   ['/v1/me/usage', ['GET']],
   ['/v1/me/entitlements', ['GET']],
   ['/v1/me/notifications', ['GET']],
+  ['/v1/me/notifications/read', ['POST']],
   ['/v1/me/notification-preferences', ['GET','PUT']],
 ]);
 
@@ -21,7 +21,7 @@ async function entitlements(env, userUuid) {
     SELECT e.entitlement_id, a.app_id, 1 AS access, a.access_model, e.source, e.permanent, e.valid_until
     FROM app_entitlements e JOIN registered_apps a ON a.app_id = e.app_id AND a.status = 'active'
     WHERE e.user_uuid = ? AND e.revoked_at IS NULL
-      AND (e.permanent = 1 OR e.valid_until IS NULL OR e.valid_until > ?)
+      AND (e.permanent = 1 OR e.valid_until > ? OR (a.access_model = 'restricted' AND e.valid_until IS NULL))
     UNION ALL
     SELECT NULL, a.app_id, 1, a.access_model, 'free', 0, NULL
     FROM registered_apps a WHERE a.access_model = 'free' AND a.status = 'active'
@@ -56,14 +56,29 @@ export async function accountData(path, request, env, ingress) {
   if (principal instanceof Response) return principal;
   const { userUuid } = principal;
   try {
-    if (path === '/v1/me/session') return json({ authenticated: true,
-      ...(!principal.bearer && await hasAdminScope(env, userUuid, 'catalog:write') ? { catalog_admin: true } : {}),
-      ...(!principal.bearer && await hasAdminScope(env, userUuid, 'storage:admin') ? { storage_admin: true } : {}),
-      ...(!principal.bearer && await portalAvailable(env, userUuid) ? { portal_available: true } : {}) });
+    if (path === '/v1/me/session') {
+      const scopes=principal.bearer ? [] : await billingAdminScopes(env,userUuid);
+      return json({ authenticated:true, user_uuid:userUuid, principal_kind:scopes.length?'admin':'user',
+        workspace:defaultWorkspace(principal,scopes),admin_scopes:scopes,
+        ...(scopes.includes('catalog:write')?{catalog_admin:true}:{}),
+        ...(scopes.includes('storage:admin')?{storage_admin:true}:{}),
+        ...(!principal.bearer && userUuid!=='admin' && await portalAvailable(env,userUuid)?{portal_available:true}:{}) });
+    }
+    if (userUuid==='admin') return apiError('personal_account_required',403);
     if (path === '/v1/me/usage') return await userQuotaCall(env, userUuid, 'snapshot',
       { storage_limit_bytes:await storageLimit(env,userUuid) });
     if (path === '/v1/me/entitlements') return await entitlements(env, userUuid);
     if (path === '/v1/me/notifications') return await notifications(env, userUuid);
+    if (path === '/v1/me/notifications/read') {
+      const body=await readJsonBody(request,1024);
+      if (!(body?.all===true && body.id===undefined) && !(body?.all===undefined && typeof body?.id==='string' && /^[A-Za-z0-9_.:-]{1,128}$/.test(body.id))) {
+        return apiError('invalid_notification_selection',400);
+      }
+      const result=await env.DB.prepare(`UPDATE billing_notifications SET read_at=?
+        WHERE user_uuid=? AND read_at IS NULL AND (? IS NULL OR notification_id=?)`)
+        .bind(epoch(),userUuid,body.id??null,body.id??null).run();
+      return json({marked:result.meta.changes});
+    }
     if (request.method === 'PUT') {
       const body = await readJsonBody(request, 2048);
       if (typeof body?.usage_email !== 'boolean' || typeof body?.app_release_email !== 'boolean') return apiError('invalid_preferences', 400);

@@ -19,7 +19,6 @@ for (const mode of ['HTTP', 'Service Binding']) {
   const options = {accessToken:access_token, serviceToken:'fixture-service'};
   const usage = await sdk.usage(options);
   const {items} = await sdk.listModels(options, 'stream');
-  assert.equal((await sdk.storageReserve({operation_id:'reserve-example', resource:'files', bytes:16}, options)).state, 'reserved');
   const selected = items[0].model_code;
   let output = '';
   for await (const event of ai.stream({input:'hello', model_code:selected, operation_id:'example-stream'}, options)) {

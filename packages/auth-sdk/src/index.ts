@@ -33,7 +33,7 @@ export class AuthClient {
     }, {...options, idempotencyKey:requestId});
   }
 
-  async revoke(input: {scope:'app' | 'device' | 'family'}, options: RequestOptions) {
+  async revoke(input: {scope:'app'}, options: RequestOptions) {
     const response = await this.transport.send('/v2/auth/revoke', 'POST', options, {client_id:this.appId, ...input});
     if (!response.ok) {
       const { checked } = await import('@aryuki-dev/shared-types');
@@ -53,6 +53,19 @@ export class AuthClient {
     requireString(options.serviceToken,'service credential');
     return requestJson<{app_id:string; scopes:string[]; storage:StorageAppConfig | null}>(
       this.transport,'/v2/auth/app-config','POST',options,{client_id:this.appId});
+  }
+
+  verifyServiceIdentity(options: RequestOptions) {
+    return this.getAppConfig(options);
+  }
+
+  authorizeAppAccess(options: RequestOptions) {
+    return this.verifyUserToken(options);
+  }
+
+  async checkScope(scope:'storage:meter',options:RequestOptions) {
+    const configuration=await this.getAppConfig(options);
+    return configuration.scopes.includes(scope);
   }
 
   exchangeTestAccess(input: {name:string; secret:string; targetSubapp?:string}, options: RequestOptions = {}) {

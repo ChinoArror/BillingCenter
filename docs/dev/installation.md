@@ -1,5 +1,7 @@
 ## 安装正式 SDK
 
+Auth、Billing、Storage 的 0.1.0-alpha.2 是未发布候选。候选采用 App 范围撤销、PP attachment 方法，以及仅限 Billing 同源页面使用的 BillingBrowserClient Checkout/Portal。下文 GitHub Packages 指令仍用于已发布版本。
+
 七个预发行包的版本统一为 `0.1.0-alpha.1`，通过 GitHub Packages 上 `aryuki-dev` 组织的包读取授权安装。在项目 `.npmrc` 添加：
 
 ~~~ini

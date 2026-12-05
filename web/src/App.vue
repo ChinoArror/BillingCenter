@@ -42,7 +42,6 @@ import {
   parseAppRoute,
   parseProductDetailResponse,
   ADMIN_CATALOG_PATH,
-  ADMIN_STORAGE_PATH,
   createCheckoutSession,
   fetchResource,
   logoutSession,
@@ -67,6 +66,7 @@ import UsageSection from './components/UsageSection.vue';
 import ProductDetailView from './components/ProductDetailView.vue';
 import AdminCatalogView from './components/AdminCatalogView.vue';
 import AdminStorageCheck from './components/AdminStorageCheck.vue';
+import AdminWorkspace from './components/AdminWorkspace.vue';
 
 const VALID_SECTIONS: NavSection[] = ['billing', 'orders', 'usage', 'entitlements', 'notifications'];
 
@@ -146,8 +146,16 @@ function detectCheckoutReturn(): 'returned' | 'canceled' | null {
   return null;
 }
 
-const activeSection = ref<NavSection>(parseHashSection());
-const page = parseAppRoute(location.pathname, location.hash);
+const pathname=location.pathname.replace(/\/$/,'') || '/';
+const userWorkspace=/^\/user\/([A-Za-z0-9_-]+)(?:\/([a-z-]+))?$/.exec(pathname);
+const adminWorkspace=/^\/dash(?:\/([a-z-]+))?$/.exec(pathname);
+const userViews: Record<string,NavSection> = {
+  usage:'usage',transactions:'orders',apps:'entitlements',storage:'usage',notifications:'notifications',settings:'notifications',
+};
+const userArea=userWorkspace?.[2];
+const adminArea=adminWorkspace?.[1];
+const activeSection = ref<NavSection>(userArea ? userViews[userArea] || 'billing' : parseHashSection());
+const page = parseAppRoute(pathname, location.hash);
 const productId = page.kind === 'product' ? page.productId : '';
 const detailState = ref<ResourceState<ProductDetailResponse>>({ kind: 'loading' });
 const refreshing = ref(false);
@@ -173,9 +181,18 @@ const checkoutResult = ref<CheckoutSessionResult | null>(null);
 const activeOperationId = ref<string | null>(null);
 
 const currentMeta = computed(() => SECTION_META[activeSection.value]);
-const loginUrl = computed(() => page.kind === 'section' ? buildLoginUrl(activeSection.value) : buildLoginUrlForPath(location.pathname + location.search));
+const loginUrl = computed(() => userWorkspace || adminWorkspace || page.kind !== 'section'
+  ? buildLoginUrlForPath(location.pathname + location.search) : '/auth/login');
 const isCatalogAdmin = computed(() => sessionState.value.kind === 'ready' && sessionState.value.data.catalog_admin);
 const isStorageAdmin = computed(() => sessionState.value.kind === 'ready' && sessionState.value.data.storage_admin);
+const workspace = computed(() => sessionState.value.kind === 'ready' ? sessionState.value.data.workspace : undefined);
+const workspaceDenied = computed(() => sessionState.value.kind === 'ready' && (adminWorkspace
+  ? sessionState.value.data.principal_kind!=='admin'
+  : Boolean(userWorkspace && (userWorkspace[1]!==sessionState.value.data.user_uuid || userWorkspace[1]==='admin'))));
+const userNavigation = [
+  ['', 'Overview'],['usage','Usage'],['subscriptions','Subscriptions'],['transactions','Transactions'],['apps','My Apps'],
+  ['storage','Storage'],['reset-cards','Reset Cards'],['notifications','Notifications'],['settings','Settings'],
+];
 const showPortal = computed(() => sessionState.value.kind === 'ready' && sessionState.value.data.portal_available);
 const openingPortal = ref(false);
 const portalError = ref(false);
@@ -373,6 +390,7 @@ async function handleSignOut() {
     checkoutResult.value = null;
     activeOperationId.value = null;
     statusAnnouncement.value = 'Signed out of Aryuki Billing.';
+    if (userWorkspace || adminWorkspace) { location.assign('/'); return; }
     await refreshAll(false);
     return;
   }
@@ -451,6 +469,7 @@ async function submitCheckout() {
 }
 
 function navigateTo(section: NavSection) {
+  if (userWorkspace || adminWorkspace) { location.assign('/#'+section); return; }
   if (page.kind !== 'section') {
     location.assign(`/#${section}`);
     return;
@@ -502,7 +521,18 @@ onUnmounted(() => {
 
       <div>
         <p class="nav-section-label">Workspace</p>
-        <nav class="nav-list" aria-label="Primary billing navigation">
+        <nav v-if="adminWorkspace" class="nav-list" aria-label="Billing administration">
+          <a class="ui-nav-pill" href="/dash" :aria-current="!adminArea?'page':undefined">Overview</a>
+          <a v-if="isCatalogAdmin" class="ui-nav-pill" href="/dash/products" :aria-current="adminArea==='products'?'page':undefined">Products</a>
+          <a v-if="isStorageAdmin" class="ui-nav-pill" href="/dash/storage" :aria-current="adminArea==='storage'?'page':undefined">Storage</a>
+          <a class="ui-nav-pill" href="/">Public store</a>
+        </nav>
+        <nav v-else-if="userWorkspace && !workspaceDenied" class="nav-list" aria-label="Your Billing workspace">
+          <a v-for="[part,label] in userNavigation" :key="part" class="ui-nav-pill"
+            :href="'/user/'+encodeURIComponent(userWorkspace[1])+(part?'/'+part:'')"
+            :aria-current="(userArea || '')===part?'page':undefined">{{ label }}</a>
+        </nav>
+        <nav v-else class="nav-list" aria-label="Primary billing navigation">
           <a
             v-for="item in NAV_ITEMS"
             :key="item.id"
@@ -533,8 +563,7 @@ onUnmounted(() => {
       </div>
 
       <div class="sidebar-footer">
-        <a v-if="isCatalogAdmin" class="sidebar-link" :href="ADMIN_CATALOG_PATH">Catalog administration</a>
-        <a v-if="isStorageAdmin" class="sidebar-link" :href="ADMIN_STORAGE_PATH">Storage administration</a>
+        <a v-if="workspace && !userWorkspace && !adminWorkspace" class="sidebar-link" :href="workspace">Open workspace</a>
         <p class="nav-section-label">Documentation &amp; Session</p>
         <a class="sidebar-link" href="/user/docs">
           <span class="sidebar-link-lead">
@@ -577,8 +606,8 @@ onUnmounted(() => {
       <main id="main-content" tabindex="-1" class="billing-container">
         <header class="ui-page-header">
           <div class="header-copy">
-            <h1 v-if="page.kind !== 'product'" class="page-title">{{ page.kind === 'admin_catalog' ? 'Catalog administration' : page.kind === 'admin_storage' ? 'Storage integration check' : currentMeta.title }}</h1>
-            <p v-if="page.kind === 'section'" class="page-description">{{ currentMeta.description }}</p>
+            <h1 v-if="page.kind !== 'product'" class="page-title">{{ adminWorkspace ? 'Billing administration' : userWorkspace ? (userNavigation.find(item=>item[0]===(userArea || ''))?.[1] || 'Your Billing') : page.kind === 'admin_catalog' ? 'Catalog administration' : page.kind === 'admin_storage' ? 'Storage integration check' : currentMeta.title }}</h1>
+            <p v-if="page.kind === 'section' && !adminWorkspace" class="page-description">{{ currentMeta.description }}</p>
           </div>
 
           <div class="header-actions">
@@ -661,7 +690,18 @@ onUnmounted(() => {
         <p class="sr-only" role="status" aria-live="polite">{{ statusAnnouncement }}</p>
 
         <div :key="activeSection" class="section-panel">
-          <ProductDetailView v-if="page.kind === 'product'" :product-id="productId" :state="detailState"
+          <p v-if="workspaceDenied" class="ui-card" role="alert">You don’t have access to this workspace. <a v-if="workspace" :href="workspace">Open your workspace</a></p>
+          <p v-else-if="(userWorkspace || adminWorkspace) && !isAuthenticated" class="ui-card" role="status">
+            {{ sessionState.kind==='loading' ? 'Checking your session…' : 'Sign in to continue to Billing.' }}
+          </p>
+          <template v-else-if="adminWorkspace">
+            <AdminWorkspace v-if="!adminArea"/>
+            <AdminCatalogView v-else-if="adminArea==='products' || adminArea==='prices'" :login-url="loginUrl"/>
+            <AdminStorageCheck v-else-if="adminArea==='storage'" :login-url="loginUrl"/>
+            <p v-else class="ui-card">This management area is unavailable.</p>
+          </template>
+          <p v-else-if="userArea && !userViews[userArea]" class="ui-card">This section is unavailable.</p>
+          <ProductDetailView v-else-if="page.kind === 'product'" :product-id="productId" :state="detailState"
             :session-state="sessionState" :retrying="detailState.kind === 'loading'" :login-url="loginUrl"
             :is-catalog-admin="isCatalogAdmin" @retry="loadProduct" @start-checkout="openCheckout"
             @back-to-catalog="navigateTo('billing')" @open-admin="editProduct" />

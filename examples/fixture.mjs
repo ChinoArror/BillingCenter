@@ -53,11 +53,6 @@ export function createFixture() {
       });
       return new Response(stream, {headers:{'content-type':'text/event-stream'}});
     }
-    const match = /^\/v1\/(?:storage|meters)\/(reserve|commit|release)$/.exec(path);
-    if (match && body.operation_id === request.headers.get('idempotency-key')) {
-      const states = {reserve:'reserved', commit:'committed', release:'released'};
-      return Response.json({operation_id:body.operation_id, state:states[match[1]]});
-    }
     return new Response(null, {status:404});
   };
   return {fetch, requests, cancelled: () => cancellations};

@@ -94,10 +94,33 @@ function safeReturn(value, publicOrigin) {
   if (!value) return '/';
   if (!value.startsWith('/') || value.startsWith('//') || /[\\\u0000-\u001f]/u.test(value) || value.length > 512) return null;
   const url = new URL(value, publicOrigin);
-  const known = ['/', '/app', '/app/', '/admin/catalog', '/admin/storage'].includes(url.pathname) || /^\/products\/[A-Za-z0-9_-]{1,128}$/u.test(url.pathname);
+  const known = ['/', '/app', '/app/', '/admin/catalog', '/admin/storage'].includes(url.pathname)
+    || /^\/products\/[A-Za-z0-9_-]{1,128}$/u.test(url.pathname) || Boolean(workspacePath(url.pathname));
   if (url.origin !== publicOrigin || !known) return null;
   for (const param of ['code','state','token','session_id']) url.searchParams.delete(param);
   return url.pathname + url.search + url.hash;
+}
+
+const userAreas = ['usage','subscriptions','transactions','apps','storage','reset-cards','notifications','settings'];
+const adminAreas = ['users','apps','products','prices','orders','subscriptions','refunds','disputes','gifts','registration-gifts',
+  'credits','reset-cards','models','rate-limits','meters','storage','notifications','audit','reconciliation','health','settings'];
+
+export function workspacePath(path) {
+  const user=/^\/user\/([A-Za-z0-9_-]{1,100})(?:\/([a-z-]+))?$/.exec(path);
+  if (user && user[1]!=='docs' && (!user[2] || userAreas.includes(user[2]))) return {kind:'user',subject:user[1]};
+  const admin=/^\/dash(?:\/([a-z-]+))?$/.exec(path);
+  if (admin && (!admin[1] || adminAreas.includes(admin[1]))) return {kind:'admin'};
+  return null;
+}
+
+export async function billingAdminScopes(env, uuid) {
+  const {results}=await env.DB.prepare('SELECT scope FROM billing_admin_roles WHERE user_uuid=? AND revoked_at IS NULL ORDER BY scope')
+    .bind(uuid).all();
+  return results.map(row=>row.scope);
+}
+
+export function defaultWorkspace(principal, scopes) {
+  return scopes.length ? '/dash' : '/user/'+encodeURIComponent(principal.userUuid);
 }
 
 async function login(request, env, ingress) {
@@ -136,6 +159,7 @@ async function introspect(env, ingress, token) {
   if (item.active !== true || item.client_id !== 'billing' || typeof item.sub !== 'string' || !item.sub || typeof item.sid !== 'string' || !item.sid) {
     throw new Error('Unexpected central principal');
   }
+  if (item.sub==='admin' ? item.identity_type!=='admin' : item.identity_type!==undefined && item.identity_type!=='user') return null;
   return { userUuid: item.sub, authSid: item.sid };
 }
 
@@ -158,12 +182,17 @@ async function callback(request, env, ingress) {
   const tokens = grantTokens(await response.json());
   const principal = await introspect(env, ingress, tokens.accessToken);
   if (!principal) return apiError('login_exchange_rejected', 401);
+  const scopes=await billingAdminScopes(env,principal.userUuid);
+  if (principal.userUuid==='admin' && !scopes.length) return apiError('billing_admin_required',403);
+  const path=workspacePath(new URL(item.return_path,ingress.publicOrigin).pathname);
+  const acceptable=!path || (path.kind==='admin' ? scopes.length>0 : path.subject===principal.userUuid && principal.userUuid!=='admin');
+  const destination=item.return_path==='/' || !acceptable ? defaultWorkspace(principal,scopes) : item.return_path;
   const key = random();
   const keyHash = await hash(key);
   await env.DB.prepare(`INSERT INTO billing_web_sessions (session_hash, user_uuid, auth_sid, origin, credentials_ciphertext, access_expires_at, expires_at)
     VALUES (?, ?, ?, ?, ?, ?, ?)`).bind(keyHash, principal.userUuid, principal.authSid, ingress.publicOrigin,
     await seal(env, 'session:' + keyHash, tokens), tokens.expiresAt, seconds() + sessionSeconds).run();
-  return redirect(item.return_path, [cookieHeader(sessionCookie, key, sessionSeconds), cookieHeader(browserCookie, '', 0)]);
+  return redirect(destination, [cookieHeader(sessionCookie, key, sessionSeconds), cookieHeader(browserCookie, '', 0)]);
 }
 
 async function refresh(env, ingress, item, tokens, key) {
@@ -197,7 +226,7 @@ export async function accountPrincipal(request, env, ingress, { allowBearer = fa
     if (allowBearer && supplied) {
       const access = /^Bearer ([A-Za-z0-9._-]{1,4096})$/.exec(supplied)?.[1];
       const verified = access && await introspect(env, ingress, access);
-      return verified ? { ...verified, bearer:true } : apiError('authentication_required',401);
+      return verified && verified.userUuid!=='admin' ? { ...verified, bearer:true } : apiError('authentication_required',401);
     }
     const browser = cookie(request, sessionCookie);
     if (!browser) return apiError('authentication_required', 401);
@@ -208,6 +237,7 @@ export async function accountPrincipal(request, env, ingress, { allowBearer = fa
     if (row.access_expires_at <= seconds() + refreshEarly) tokens = await refresh(env, ingress, row, tokens, key);
     const verified = tokens && await introspect(env, ingress, tokens.accessToken);
     if (!verified || verified.userUuid !== row.user_uuid || verified.authSid !== row.auth_sid) return apiError('authentication_required', 401);
+    if (verified.userUuid==='admin' && !(await billingAdminScopes(env,verified.userUuid)).length) return apiError('billing_admin_required',403);
     if (!await loadSession(env, ingress, key)) return apiError('authentication_required', 401);
     return { ...verified, sessionHash: key, accessToken: tokens.accessToken };
   } catch { return apiError('account_service_unavailable', 503); }
