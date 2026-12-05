@@ -23,6 +23,7 @@ import { meterRoute, operationsAdmin, personalOperations, resetRoute } from './o
 import { registrationGiftsAdmin } from './registration-gifts.mjs';
 import { retryPendingGifts } from './gifts.mjs';
 import { productLifecycleAdmin, resumeProvisioning, runRetirementJobs } from './product-lifecycle.mjs';
+import { impactAdmin } from './impact.mjs';
 import { resumePlanSync, subscriptionAdmin, userSubscriptionsRoute } from './subscriptions.mjs';
 import { aiAdmin } from './ai/admin.mjs';
 export { ProviderRate } from './ai/provider-rate.mjs';
@@ -89,6 +90,8 @@ export default {
     if (catalogDetail && request.method === 'GET') return readCatalog(env, catalogDetail[1]);
     if (url.pathname.startsWith('/catalog-media/')) return readCatalogMedia(url.pathname, request, env);
     if (url.pathname.startsWith('/v1/admin/catalog/')) {
+      const impact = await impactAdmin(url.pathname, request, env, ingress);
+      if (impact) return impact;
       const lifecycle = await productLifecycleAdmin(url.pathname, request, env, ingress);
       if (lifecycle) return lifecycle;
       const admin = await catalogAdmin(url.pathname, request, env, ingress);

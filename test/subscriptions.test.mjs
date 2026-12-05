@@ -98,7 +98,7 @@ function fixture() {
       const path = new URL(request.url).pathname;
       if (path.endsWith('/token')) { const t = 'access-' + (++n); tokens.set(t, env.subject); return Response.json({ access_token: t, refresh_token: 'r' + n, expires_in: 900, token_type: 'Bearer' }); }
       const sub = tokens.get(request.headers.get('authorization')?.slice(7));
-      return sub ? Response.json({ active: true, sub, client_id: 'billing', sid: 'grant-session-1', ...(sub === 'admin' ? { identity_type: 'admin', authenticated_at: Math.floor(Date.now() / 1000) } : {}) }) : Response.json({}, { status: 401 });
+      return sub ? Response.json({ active: true, sub, client_id: 'billing', sid: 'grant-session-1', ...(sub === 'admin' ? { identity_type: 'admin', authenticated_at: Math.floor(Date.now() / 1000) - (env.authAge ?? 0) } : {}) }) : Response.json({}, { status: 401 });
     } },
   };
   const call = (path, init = {}) => worker.fetch(new Request(billing + path, init), env);
@@ -221,6 +221,19 @@ test('a paid subscription grants access per invoice line, renews idempotently, a
     const { access_token } = await (await f.env.AUTH_SERVICE.fetch(new Request(accounts + '/v2/auth/token', { method: 'POST' }))).json();
     const viaSdk = await sdk.subscriptions({ accessToken: access_token });
     assert.deepEqual(viaSdk.items.map(item => [item.plan_id, item.interval, item.active, item.access_until]), [['render-pro', 'month', true, start + 63 * DAY]]);
+    // Commercial impact preview (B03) is read-only and reflects the live subscription and its grants.
+    const before = f.sqlite.prepare('SELECT (SELECT COUNT(*) FROM app_entitlements) + (SELECT COUNT(*) FROM orders) + (SELECT COUNT(*) FROM subscriptions) AS n').get().n;
+    const impact = await (await admin('/v1/admin/catalog/impact/render')).json();
+    assert.equal(impact.app.access_model, 'subscription');
+    assert.deepEqual(impact.subscriptions, { live: 1, ending_at_period_end: 0 });
+    assert.equal(impact.entitlements.users, 1);
+    assert.equal(impact.entitlements.by_source.stripe_subscription, 2);
+    assert.equal(impact.orders.paid, 1);
+    assert.deepEqual(impact.plans.map(item => [item.plan_id, item.state]), [['render-pro', 'active']]);
+    assert.equal(impact.products.length, 1);
+    assert.equal(f.sqlite.prepare('SELECT (SELECT COUNT(*) FROM app_entitlements) + (SELECT COUNT(*) FROM orders) + (SELECT COUNT(*) FROM subscriptions) AS n').get().n, before);
+    assert.equal((await admin('/v1/admin/catalog/impact/missing-app')).status, 404);
+    assert.equal((await user('/v1/admin/catalog/impact/render')).status, 403);
     // An invoice for an unknown subscription price is never granted.
     stripe.invoice('in_foreign', subId, 'price_unknown', start + 60 * DAY, 4000);
     f.deliver('invoice.paid', 'in_foreign');
@@ -245,4 +258,25 @@ test('the webhook filter accepts only Billing subscription objects and subscript
   assert.equal(subscriptionEventObject({ type: 'customer.subscription.updated', data: { object: { object: 'subscription', id: 'sub_1', metadata: {} } } }), false);
   assert.equal(subscriptionEventObject({ type: 'invoice.paid', data: { object: { object: 'invoice', id: 'in_1', parent: { subscription_details: { subscription: 'sub_1' } } } } }), true);
   assert.equal(subscriptionEventObject({ type: 'invoice.paid', data: { object: { object: 'invoice', id: 'in_1' } } }), false);
+});
+
+test('price writes need a recent sign-in (step-up); plan text and reads do not', async () => {
+  const stripe = fakeStripe();
+  const f = fixture();
+  try {
+    const admin = await f.login('admin');
+    assert.ok((await admin('/v1/admin/subscription-plans', plan)).ok);
+    f.env.authAge = 600;
+    const stale = await admin('/v1/admin/subscription-plans/render-pro/prices', price('month', 4000, 0));
+    assert.equal(stale.status, 403);
+    assert.equal((await stale.json()).code, 'recent_login_required');
+    const lifetime = await admin('/v1/admin/catalog/default-price', { currency: 'hkd', unit_amount: 25000, tax_behavior: 'unspecified', reason: 'Stale attempt', expected_version: 1 });
+    assert.equal((await lifetime.json()).code, 'recent_login_required');
+    const override = await admin('/v1/admin/catalog/lifetime-overrides', { app_id: 'notes', unit_amount: 18000, tax_behavior: 'unspecified', reason: 'Stale attempt', expected_version: 0 });
+    assert.equal((await override.json()).code, 'recent_login_required');
+    assert.equal((await admin('/v1/admin/subscription-plans')).status, 200, 'reads stay available');
+    assert.equal(f.sqlite.prepare('SELECT COUNT(*) AS n FROM subscription_plan_prices').get().n, 0);
+    f.env.authAge = 0;
+    assert.ok((await admin('/v1/admin/subscription-plans/render-pro/prices', price('month', 4000, 0))).ok);
+  } finally { stripe.restore(); f.sqlite.close(); }
 });

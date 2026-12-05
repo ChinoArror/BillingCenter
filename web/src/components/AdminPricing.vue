@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed, onMounted, ref } from 'vue';
-import { adminGet, adminSend, describeError, formatAmount, formatEpoch } from '../lib/admin-api';
+import { adminGet, adminSend, describeError, formatAmount, formatBytes, formatEpoch } from '../lib/admin-api';
 
 type Price = { version: number; currency: string; unit_amount: number; tax_behavior: string; created_by: string; reason: string; created_at: number };
 type Effective = { ref: string; source: 'default' | 'override'; version: number; currency: string; unit_amount: number; tax_behavior: string };
@@ -16,6 +16,25 @@ const history = ref<Price[]>([]);
 const currency = ref('hkd');
 const error = ref('');
 const message = ref('');
+type Impact = { app: { app_id: string; access_model: string; status: string };
+  entitlements: { active: number; users: number; permanent: number; by_source: Record<string, number> };
+  subscriptions: { live: number; ending_at_period_end: number }; orders: { open_checkouts: number; paid_unfulfilled: number; paid: number };
+  products: { product_id: string; state: string; sale_enabled: boolean }[]; plans: { plan_id: string; name: string; state: string }[];
+  gifts: { signup_campaigns: { campaign_id: string; label: string }[]; pending_admin_gifts: number }; storage: { users: number; bytes: number }; generated_at: number };
+const impact = ref<Impact | null>(null);
+const impactError = ref('');
+async function loadImpact(appId: string) {
+  impactError.value = '';
+  const result = await adminGet<Impact>(`/v1/admin/catalog/impact/${encodeURIComponent(appId)}`);
+  if (result.ok) impact.value = result.data; else impactError.value = describeError(result.code);
+  return result.ok ? result.data : null;
+}
+function impactSummary(value: Impact | null) {
+  if (!value) return 'The impact preview is unavailable.';
+  return `Impact for ${value.app.app_id}: ${value.entitlements.users} users with access (${value.entitlements.permanent} permanent), `
+    + `${value.subscriptions.live} live subscriptions, ${value.orders.open_checkouts} open checkouts, `
+    + `${value.gifts.signup_campaigns.length} signup gift campaigns and ${value.gifts.pending_admin_gifts} pending gifts include this App. Existing access is not revoked.`;
+}
 const amount = ref<number | null>(null);
 const tax = ref('unspecified');
 const reason = ref('');
@@ -74,7 +93,8 @@ async function saveOverride(clear = false) {
   await load();
 }
 async function setSale(product: Product, enabled: boolean) {
-  if (!confirm(enabled ? 'Make this product available for purchase again?' : 'Stop selling this product? It disappears from the store and open checkouts are closed. Existing purchases are unaffected.')) return;
+  const preview = enabled ? '' : '\n\n' + impactSummary(await loadImpact(product.app_id));
+  if (!confirm(enabled ? 'Make this product available for purchase again?' : 'Stop selling this product? It disappears from the store and open checkouts are closed. Existing purchases are unaffected.' + preview)) return;
   const why = prompt('Audit reason');
   if (!why || why.trim().length < 3) return;
   const result = await adminSend(`/v1/admin/catalog/lifecycle/${encodeURIComponent(product.product_id)}/sale`, 'POST', { enabled, reason: why });
@@ -84,7 +104,8 @@ async function setSale(product: Product, enabled: boolean) {
 
 async function act(product: Product, action: 'provision' | 'retire' | 'restore') {
   const prompts = { provision: 'Provision this product in Stripe at its current price and put it on sale?', retire: 'Delist this product now? It can be restored for 15 days.', restore: 'Restore this product to sale?' };
-  if (!confirm(prompts[action])) return;
+  const preview = action === 'retire' ? '\n\n' + impactSummary(await loadImpact(product.app_id)) : '';
+  if (!confirm(prompts[action] + preview)) return;
   const why = prompt('Audit reason');
   if (!why || why.trim().length < 3) return;
   const result = await adminSend<{ state?: string; reason?: string }>(`/v1/admin/catalog/lifecycle/${encodeURIComponent(product.product_id)}/${action}`, 'POST', { reason: why });
@@ -161,11 +182,31 @@ onMounted(load);
               <button v-if="['draft', 'live'].includes(product.state)" class="ui-button-ghost" type="button" @click="setSale(product, !product.sale_enabled)">{{ product.sale_enabled ? 'Hide from sale' : 'Make public' }}</button>
               <button v-if="['draft', 'live'].includes(product.state)" class="ui-button-ghost" type="button" @click="act(product, 'retire')">Delist</button>
               <button v-if="product.state === 'pending_retirement'" class="ui-button-ghost" type="button" @click="act(product, 'restore')">Restore</button>
+              <button class="ui-button-ghost" type="button" @click="loadImpact(product.app_id)">Impact</button>
             </td>
           </tr></tbody></table>
       </div>
       <p v-else class="muted">No products yet. Registering a lifetime App in AuthCenter creates its product here.</p>
       <p v-if="message" role="status">{{ message }}</p>
+    </article>
+
+    <article v-if="impact || impactError" class="ui-card section-stack" aria-labelledby="impact-heading" aria-live="polite">
+      <div class="inline-form spread"><h2 id="impact-heading">Commercial impact{{ impact ? ' · ' + impact.app.app_id : '' }}</h2>
+        <button class="ui-button-ghost" type="button" @click="impact = null; impactError = ''">Close</button></div>
+      <p v-if="impactError" role="alert">{{ impactError }}</p>
+      <template v-else-if="impact">
+        <p class="muted">Read-only preview of what changes to this App's products, prices or sale state touch. Delisting or hiding never revokes existing access. Generated {{ formatEpoch(impact.generated_at) }}.</p>
+        <div class="table-wrap" tabindex="0"><table class="data-table"><tbody>
+          <tr><th scope="row">Access model</th><td>{{ impact.app.access_model }} ({{ impact.app.status }})</td></tr>
+          <tr><th scope="row">Users with access</th><td>{{ impact.entitlements.users }} · {{ impact.entitlements.permanent }} permanent · {{ Object.entries(impact.entitlements.by_source).map(([k, v]) => k.replace(/_/g, ' ') + ' ' + v).join(', ') || 'none' }}</td></tr>
+          <tr><th scope="row">Subscriptions</th><td>{{ impact.subscriptions.live }} live · {{ impact.subscriptions.ending_at_period_end }} ending at period end</td></tr>
+          <tr><th scope="row">Orders</th><td>{{ impact.orders.open_checkouts }} open checkouts · {{ impact.orders.paid_unfulfilled }} paid awaiting fulfilment · {{ impact.orders.paid }} paid</td></tr>
+          <tr><th scope="row">Products</th><td>{{ impact.products.map(item => item.product_id + ' (' + (stateLabels[item.state] ?? item.state) + (item.sale_enabled ? '' : ', hidden') + ')').join(', ') || 'none' }}</td></tr>
+          <tr><th scope="row">Subscription plans</th><td>{{ impact.plans.map(item => item.name + ' (' + item.state + ')').join(', ') || 'none' }}</td></tr>
+          <tr><th scope="row">Gifts</th><td>{{ impact.gifts.signup_campaigns.length }} enabled signup campaigns{{ impact.gifts.signup_campaigns.length ? ' (' + impact.gifts.signup_campaigns.map(item => item.label).join(', ') + ')' : '' }} · {{ impact.gifts.pending_admin_gifts }} pending gifts</td></tr>
+          <tr><th scope="row">Storage</th><td>{{ impact.storage.users }} users · {{ formatBytes(impact.storage.bytes) }}</td></tr>
+        </tbody></table></div>
+      </template>
     </article>
   </section>
 </template>

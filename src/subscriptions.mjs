@@ -4,7 +4,7 @@
 // idempotent calls. Access is granted once per paid invoice line, never from a return URL.
 import { accountPrincipal, apiError, noStore } from './account-session.mjs';
 import { readJsonBody } from './json-body.mjs';
-import { requireScope } from './operations.mjs';
+import { requireRecentLogin, requireScope } from './operations.mjs';
 import { stripeClient } from './stripe/adapter.mjs';
 import { checkoutCurrency } from './stripe/currency.mjs';
 
@@ -293,6 +293,7 @@ export async function subscriptionAdmin(path, request, env, ingress) {
     // Prices are commercial decisions (owner); plan text, state and sync need catalog:write.
     const principal = await requireScope(request, env, ingress, match[2] === 'prices' ? 'owner' : 'catalog:write');
     if (principal instanceof Response) return principal;
+    if (match[2] === 'prices') { const stale = requireRecentLogin(principal); if (stale) return stale; }
     const body = await readJsonBody(request, 8192);
     if (!match[1]) return await savePlan(env, principal, body);
     if (match[2] === 'prices') return await savePrice(env, principal, match[1], body);

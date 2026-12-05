@@ -4,7 +4,7 @@
 // stable idempotency key; uncertain outcomes stop for reconciliation instead of blind replay.
 import { apiError, noStore } from './account-session.mjs';
 import { readJsonBody } from './json-body.mjs';
-import { requireScope } from './operations.mjs';
+import { requireRecentLogin, requireScope } from './operations.mjs';
 import { checkoutCurrency } from './stripe/currency.mjs';
 import { stripeClient } from './stripe/adapter.mjs';
 
@@ -319,6 +319,7 @@ export async function productLifecycleAdmin(path, request, env, ingress) {
       if (!['GET','POST'].includes(request.method)) return apiError('method_not_allowed', 405);
       const principal = await requireScope(request, env, ingress, writing ? 'owner' : 'catalog:write');
       if (principal instanceof Response) return principal;
+      if (writing) { const stale = requireRecentLogin(principal); if (stale) return stale; }
       return await lifetimeOverrides(request, env, principal);
     }
     if (path === '/v1/admin/catalog/default-price') {
@@ -326,6 +327,7 @@ export async function productLifecycleAdmin(path, request, env, ingress) {
       // Price changes are commercial decisions: owner only.
       const principal = await requireScope(request, env, ingress, writing ? 'owner' : 'catalog:write');
       if (principal instanceof Response) return principal;
+      if (writing) { const stale = requireRecentLogin(principal); if (stale) return stale; }
       return await defaultPrice(request, env, principal);
     }
     if (!action[1]) {

@@ -6,6 +6,7 @@ export type AdminResult<T> = { ok: true; data: T } | { ok: false; status: number
 const messages: Record<string, string> = {
   authentication_required: 'Your session has ended. Sign in again to continue.',
   billing_admin_required: 'Your account does not have permission for this action.',
+  recent_login_required: 'For price changes, sign out and sign in again, then retry within five minutes.',
   invalid_origin: 'This request was blocked for security reasons. Reload the page and try again.',
   reason_required: 'Enter an audit reason of at least three characters.',
   idempotency_conflict: 'This command was already submitted with different details. Start a new command.',

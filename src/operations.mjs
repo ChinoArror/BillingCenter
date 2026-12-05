@@ -25,6 +25,12 @@ async function audit(env, actor, action, subject, target, reason, detail) {
     .bind(crypto.randomUUID(), actor, action, subject ?? null, target ?? null, reason ?? null, detail ? JSON.stringify(detail) : null).run();
 }
 
+// High-risk commercial writes (prices) need a sign-in within the last five minutes (step-up), as refunds and role grants do.
+export function requireRecentLogin(principal, maxAge = 300) {
+  const age = Math.floor(Date.now() / 1000) - principal.authenticatedAt;
+  return !Number.isSafeInteger(principal.authenticatedAt) || age < 0 || age > maxAge ? apiError('recent_login_required', 403) : null;
+}
+
 export async function requireScope(request, env, ingress, scope) {
   if (request.method !== 'GET' && !validWriteOrigin(request, ingress)) return apiError('invalid_origin', 403);
   const principal = await accountPrincipal(request, env, ingress);
