@@ -1,8 +1,8 @@
 ## 官方SDKをインストールしてください。
 
-0.1.0-alpha.2は、アプリスコープの削除、PPの付属方法、およびBillingBrowserClientから同一オリジンのBillingページからCheckoutまたはPortalを起動する機能をサポートしています。
+現在のプレリリースでは、App スコープの取り消し、PP 添付ファイルのメソッド、BillingBrowserClient による同一オリジンの Checkout / Portal に加えて、Billing SDK に Meter・Reset Card のメソッドと `subscriptions()`、Auth SDK にスコープとセッション保証の型、AI SDK にトークン `usage` の型を追加しています。
 
-Auth、Billing、Storageは`0.1.0-alpha.2`；他の4つのパッケージは`0.1.0-alpha.1`です。これらはGitHub Packagesから`aryuki-dev`組織を介して読み込まれます。プロジェクト`.npmrc`に以下の内容を追加してください：
+Auth、Billing、Storage は `0.1.0-alpha.3`、AI は `0.1.0-alpha.2`、Shared Types、Transfer Client、Storage Vue は `0.1.0-alpha.1` です。すべて非公開で `alpha` dist-tag で公開されています。バージョンは固定してください。これらはGitHub Packagesから`aryuki-dev`組織を介して読み込まれます。プロジェクト`.npmrc`に以下の内容を追加してください：
 
 ~~~ini
 @aryuki-dev:registry=https://npm.pkg.github.com
@@ -12,7 +12,7 @@ PowerShellで以下のコマンドを実行してください。Git Bashは`npm`
 
 ~~~powershell
 npm.cmd login --scope=@aryuki-dev --auth-type=legacy --registry=https://npm.pkg.github.com
-npm.cmd install --save-exact @aryuki-dev/shared-types@0.1.0-alpha.1 @aryuki-dev/auth-sdk@0.1.0-alpha.2 @aryuki-dev/billing-sdk@0.1.0-alpha.2
+npm.cmd install --save-exact @aryuki-dev/shared-types@0.1.0-alpha.1 @aryuki-dev/auth-sdk@0.1.0-alpha.3 @aryuki-dev/billing-sdk@0.1.0-alpha.3
 ~~~
 
 プロジェクトは必要に応じて`@aryuki-dev/ai-sdk`、`@aryuki-dev/storage-sdk`、`@aryuki-dev/transfer-client`、および`@aryuki-dev/storage-vue`をインストールできます。パッケージリンク、Cloudflare Workersのビルド設定、および実行可能な例は、[AuthCenter SDK統合ガイド](https://accounts.aryuki.com/dev/docs/en/sdk-packages-and-subapp-integration)で提供されています。

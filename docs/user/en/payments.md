@@ -1,6 +1,10 @@
 ## One-time purchase
 
-The one-time buyout price is quoted in Hong Kong Dollars (HKD). Log in with your Aryuki account, navigate to the product details page, and proceed to the Stripe-hosted payment page to confirm and complete the payment. Order and payment status can be checked on the transaction page. Orders may show as "processing" until the payment platform confirms the transaction. The product must be configured with a valid HKD price before it can be sold.
+The one-time buyout price is quoted in Hong Kong Dollars (HKD). Log in with your Aryuki account, navigate to the product details page, and proceed to the Stripe-hosted payment page to confirm and complete the payment. Order and payment status can be checked on the transaction page. Orders may show as "processing" until the payment platform confirms the transaction. Each App has its own lifetime price; a later price change does not affect purchases you have already made.
+
+## Subscriptions
+
+Some Apps offer monthly or annual subscription plans. Choose a plan in the store and pay on the Stripe-hosted page. Your plans, their price and how long your access lasts are shown under **Subscriptions** in your Billing account. To change your payment method or cancel, select **Manage subscriptions** to open the Stripe billing portal. When you cancel at the end of a period, access continues until the end of the period you have paid for. Access can continue for a short grace period after a renewal payment fails, so you have time to update your payment method.
 
 ## Refund
 

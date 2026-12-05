@@ -77,3 +77,17 @@ billing SDK（0.1.0-alpha.3）では `meterBalance`、`reserveMeter`、`commitMe
 ## 登録ギフト
 
 登録ギフトは AuthCenter の登録コードに代わるものです。`grants:write` を持つ管理者は、AdminDash の Registration gifts でバージョン管理されたキャンペーン（買い切り App のみ。Billing システム App は対象外）を作成し、1 回限りのコードを発行します。コードは発行時に一度だけ表示され、ハッシュのみが保存されます。コードは AuthCenter でのアカウント作成中に予約され、AuthCenter がサインアップ完了を通知した後に適用されます。各コードは 1 回だけ使用でき、キャンペーンの上限数を超えて付与されることはありません。利用には両方の Worker で `SIGNUP_GIFTS_ENABLED=true` が必要です。
+
+## サブスクリプション
+
+Billing 管理者は AdminDash の「Subscriptions」で App ごとにサブスクリプションを定義します。1 つの App に複数のプランを設定でき、各プランに月額・年額の価格（HKD、最小通貨単位）、猶予日数、権利の説明を持たせます。プランの状態は `draft`、`active`、`disabled`、`retired` です。有効な価格が 1 つ以上あり、Stripe の Product と Price が同期済みの場合にのみ有効化できます。価格を変更すると新しい価格バージョンが作成され、既存のサブスクリプションは変わりません。プランを終了すると Stripe のオブジェクトはアーカイブされ、履歴は保持されます。
+
+有効なプランは `GET /v1/catalog` に `sub-<plan>-month` と `sub-<plan>-year` の価格コードで表示されます。購入は Billing サイトから同じ `POST /v1/checkout/session`（数量 1）を使います。同じ App で有効なサブスクリプションがある間は、2 つ目を開始できません。支払い済みの請求明細ごとに、期間終了日と猶予日数までの App アクセスが 1 回だけ付与されます。解約すると、アクセスは終了時刻までに制限されます。一覧は `GET /v1/me/subscriptions`（Billing セッションまたは Billing ベアラートークン）、または billing-sdk 0.1.0-alpha.3 の `BillingClient.subscriptions()` で取得します。アクセス判定には `entitlements` を使ってください。
+
+## 買い切り価格
+
+App が Lifetime として登録または変換されると、Billing はプラットフォームの既定の買い切り価格（初期値 HKD 200、Stripe の金額 `20000`、1 回払い）で商品を準備します。管理者は既定価格の変更、App ごとの上書き価格の設定、販売の表示・非表示の切り替えができます。変更は次回の準備時、または明示的な「Apply price」で適用されます。既存の商品、完了済みの購入、付与済みのアクセスが遡って変わることはありません。
+
+## AI モデルエイリアス
+
+App はモデルエイリアス（例: `gemini-a`）を呼び出します。管理者は AdminDash の「Models」で、再デプロイなしにエイリアスを Gemini Developer API の上流モデルに割り当てます。各エイリアスには使用量の重み（課金単位 = プロバイダーのトークン数 × 重み ÷ 100、切り上げ）、最大入力・出力、任意の App およびサブスクリプションプランの許可リスト、任意のトークン単価があります。プロバイダーの制限（1 分あたりのリクエスト数とトークン数、1 日あたりのリクエスト数、同時実行数、任意の 1 日あたりのトークン上限とコスト上限）は上流モデルごとに設定され、同じモデルを指すすべてのエイリアスで共有されます。`GET /v1/models` は呼び出し元が利用できるエイリアスのみを返し、利用できないエイリアスは `model_not_available_for_plan`（`403`）を返します。`generate` は `usage.total_tokens` と `usage.billed_units` を返します。

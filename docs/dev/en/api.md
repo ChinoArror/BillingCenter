@@ -77,3 +77,17 @@ The billing SDK (0.1.0-alpha.3) wraps these calls as `meterBalance`, `reserveMet
 ## Registration Gifts
 
 Signup gifts replace AuthCenter register codes. Administrators with `grants:write` create versioned campaigns (lifetime Apps only, never the Billing system App) and issue one-time codes in AdminDash under Registration gifts. Codes are shown once and stored only as hashes. A code is reserved while the account is created in AuthCenter and applied after AuthCenter reports the completed signup; each code works once, and a campaign's capacity limits the total. Redemption requires `SIGNUP_GIFTS_ENABLED=true` on both Workers.
+
+## Subscriptions
+
+Billing administrators define subscription offerings per App in AdminDash under Subscriptions. An App can have several plans; each plan has its own monthly and annual price (HKD, smallest currency unit), grace days and entitlement description. A plan moves through `draft`, `active`, `disabled` and `retired`. It can be activated only when it has at least one enabled price and its Stripe Product and Prices are synced; a price change creates a new price version and never changes existing subscriptions. Retiring a plan archives its Stripe objects and keeps subscription history.
+
+Active plans appear in `GET /v1/catalog` with price codes `sub-<plan>-month` and `sub-<plan>-year`. Checkout uses the same `POST /v1/checkout/session` (quantity 1) from the Billing site; a user cannot start a second subscription to an App while one is live. Each paid invoice line grants App access until the period end plus the plan's grace days, exactly once; cancellation caps access at the end time. Users and Apps read the list with `GET /v1/me/subscriptions` (Billing session or Billing bearer token), or `BillingClient.subscriptions()` in billing-sdk 0.1.0-alpha.3. Use `entitlements` for the access decision.
+
+## Lifetime pricing
+
+When an App is registered as, or converted to, Lifetime, Billing provisions its product at the platform default lifetime price (initially HKD 200, Stripe amount `20000`, one-time). Administrators can change the default, set a per-App override, and hide or show a product for sale. Changes apply to the next provisioning or to an explicit "Apply price"; existing products, completed purchases and granted access are never changed retroactively.
+
+## AI model aliases
+
+Apps call model aliases (for example `gemini-a`) that administrators map to upstream Gemini Developer API models in AdminDash under Models, without a redeploy. Each alias has a usage weight (billed units = provider tokens × weight ÷ 100, rounded up), maximum input and output, an optional App and subscription-plan allow-list, and optional per-token costs. Provider limits (requests and tokens per minute, requests per day, concurrency, optional daily token and cost caps) are set per upstream model and shared by every alias that points to it. `GET /v1/models` lists only the aliases available to the caller; an unavailable alias returns `model_not_available_for_plan` (`403`). `generate` returns `usage.total_tokens` and `usage.billed_units`.
