@@ -131,7 +131,7 @@ onMounted(load);
         <label>Campaign ID <input v-model="form.campaign_id" class="ui-input" required pattern="[a-z0-9][a-z0-9_\-]{2,63}" :readonly="Boolean(form.expected_version)"></label>
         <label>Name <input v-model="form.label" class="ui-input" maxlength="80"></label>
         <label>Capacity <input v-model.number="form.capacity" class="ui-input" type="number" min="0" max="1000000" required></label>
-        <label class="inline-form"><input v-model="form.enabled" type="checkbox"> Enabled</label>
+        <label class="check-row"><input v-model="form.enabled" type="checkbox"> Enabled</label>
       </div>
       <fieldset>
         <legend>Lifetime Apps granted</legend>

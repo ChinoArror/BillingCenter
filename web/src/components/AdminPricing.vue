@@ -1,11 +1,13 @@
 <script setup lang="ts">
-import { onMounted, ref } from 'vue';
+import { computed, onMounted, ref } from 'vue';
 import { adminGet, adminSend, describeError, formatAmount, formatEpoch } from '../lib/admin-api';
 
 type Price = { version: number; currency: string; unit_amount: number; tax_behavior: string; created_by: string; reason: string; created_at: number };
-type Product = { product_id: string; app_id: string; name: string; kind: string; generation: number; state: string;
-  active_price: { price_code: string; version: number; currency: string; unit_amount: number } | null;
-  retire_after: number | null; retirement_state: string | null; provisioning_state: string | null };
+type Effective = { ref: string; source: 'default' | 'override'; version: number; currency: string; unit_amount: number; tax_behavior: string };
+type Product = { product_id: string; app_id: string; name: string; kind: string; generation: number; state: string; sale_enabled: boolean;
+  active_price: { price_code: string; version: number; currency: string; unit_amount: number; pricing_ref: string | null } | null;
+  effective_price: Effective | null; retire_after: number | null; retirement_state: string | null; provisioning_state: string | null };
+type Override = { app_id: string; version: number; currency: string; unit_amount: number; tax_behavior: string; reason: string; created_at: number };
 
 const props = defineProps<{ isOwner: boolean }>();
 const products = ref<Product[] | null>(null);
@@ -18,14 +20,24 @@ const amount = ref<number | null>(null);
 const tax = ref('unspecified');
 const reason = ref('');
 const busy = ref(false);
+const overrides = ref<Override[]>([]);
+const overrideVersions = ref<Record<string, number>>({});
+const overrideForm = ref({ app_id: '', amount: null as number | null, tax: 'unspecified', reason: '' });
+const appIds = computed(() => [...new Set((products.value ?? []).map(product => product.app_id).filter(Boolean))].sort());
+const overrideFor = (app: string) => overrides.value.find(item => item.app_id === app) ?? null;
+// The live price differs from what the next provisioning would use (new default or override).
+const priceOutdated = (product: Product) => Boolean(product.effective_price && product.active_price
+  && (product.active_price.pricing_ref ?? `default:v${product.active_price.version}`) !== product.effective_price.ref);
 const stateLabels: Record<string, string> = { draft: 'Not on sale', live: 'On sale', pending_retirement: 'Delisted (restorable)',
   retirement_executing: 'Retiring', retirement_unknown: 'Retirement needs review', archived: 'Archived', deleted: 'Deleted' };
 
 async function load() {
-  const [list, price] = await Promise.all([
+  const [list, price, overrideList] = await Promise.all([
     adminGet<{ items: Product[] }>('/v1/admin/catalog/lifecycle'),
     adminGet<{ current: Price | null; history: Price[]; checkout_currency: string }>('/v1/admin/catalog/default-price'),
+    adminGet<{ items: Override[]; latest_versions: Record<string, number> }>('/v1/admin/catalog/lifetime-overrides'),
   ]);
+  if (overrideList.ok) { overrides.value = overrideList.data.items; overrideVersions.value = overrideList.data.latest_versions; }
   if (list.ok) products.value = list.data.items; else error.value = describeError(list.code);
   if (price.ok) { current.value = price.data.current; history.value = price.data.history; currency.value = price.data.checkout_currency; }
 }
@@ -43,8 +55,35 @@ async function saveDefault() {
   await load();
 }
 
+async function saveOverride(clear = false) {
+  const form = overrideForm.value;
+  const app = form.app_id;
+  if (!app) return;
+  const minor = clear ? null : Math.round((form.amount ?? 0) * 100);
+  if (!clear && (!minor || minor <= 0)) { message.value = describeError('invalid_lifetime_override'); return; }
+  const expected = overrideVersions.value[app] ?? 0;
+  if (!confirm(clear ? `Remove the price override for ${app}? The next provisioning uses the default price.`
+    : `Set the lifetime price for ${app} to ${formatAmount(minor!, currency.value)}? Existing sales and grants are unchanged; use “Apply price” to update the live product.`)) return;
+  busy.value = true;
+  const result = await adminSend<{ version: number }>('/v1/admin/catalog/lifetime-overrides', 'POST', clear
+    ? { app_id: app, unit_amount: null, reason: form.reason, expected_version: expected }
+    : { app_id: app, currency: currency.value, unit_amount: minor, tax_behavior: form.tax, reason: form.reason, expected_version: expected });
+  busy.value = false;
+  message.value = result.ok ? (clear ? 'Override removed.' : 'Override saved.') : describeError(result.code);
+  if (result.ok) overrideForm.value = { app_id: '', amount: null, tax: 'unspecified', reason: '' };
+  await load();
+}
+async function setSale(product: Product, enabled: boolean) {
+  if (!confirm(enabled ? 'Make this product available for purchase again?' : 'Stop selling this product? It disappears from the store and open checkouts are closed. Existing purchases are unaffected.')) return;
+  const why = prompt('Audit reason');
+  if (!why || why.trim().length < 3) return;
+  const result = await adminSend(`/v1/admin/catalog/lifecycle/${encodeURIComponent(product.product_id)}/sale`, 'POST', { enabled, reason: why });
+  message.value = result.ok ? (enabled ? 'Product is on sale.' : 'Product is hidden from sale.') : describeError(result.code);
+  await load();
+}
+
 async function act(product: Product, action: 'provision' | 'retire' | 'restore') {
-  const prompts = { provision: 'Provision this product in Stripe and put it on sale?', retire: 'Delist this product now? It can be restored for 15 days.', restore: 'Restore this product to sale?' };
+  const prompts = { provision: 'Provision this product in Stripe at its current price and put it on sale?', retire: 'Delist this product now? It can be restored for 15 days.', restore: 'Restore this product to sale?' };
   if (!confirm(prompts[action])) return;
   const why = prompt('Audit reason');
   if (!why || why.trim().length < 3) return;
@@ -63,6 +102,7 @@ onMounted(load);
       <h2 id="default-price">Default lifetime price</h2>
       <p v-if="current">Current: <strong>{{ formatAmount(current.unit_amount, current.currency) }}</strong> (version {{ current.version }}, tax {{ current.tax_behavior }}, set {{ formatEpoch(current.created_at) }})</p>
       <p v-else class="muted">No default price has been set. Lifetime products cannot go on sale until the Owner sets one.</p>
+      <p class="muted">New lifetime Apps are provisioned automatically at the current default. Changing it never alters existing products, completed purchases or granted access.</p>
       <form v-if="props.isOwner" class="section-stack" @submit.prevent="saveDefault">
         <div class="admin-grid">
           <label>Amount ({{ currency.toUpperCase() }}) <input v-model.number="amount" class="ui-input" type="number" min="0.01" step="0.01" required></label>
@@ -77,21 +117,48 @@ onMounted(load);
       </details>
     </article>
 
+    <article class="ui-card section-stack" aria-labelledby="override-heading">
+      <h2 id="override-heading">App price overrides</h2>
+      <p class="muted">Give an individual App its own lifetime price. It applies the next time the product is provisioned; use “Apply price” below to update a product already on sale.</p>
+      <div v-if="overrides.length" class="table-wrap" tabindex="0">
+        <table class="data-table"><thead><tr><th>App</th><th>Override</th><th>Version</th><th>Reason</th></tr></thead>
+          <tbody><tr v-for="item in overrides" :key="item.app_id"><td>{{ item.app_id }}</td><td>{{ formatAmount(item.unit_amount, item.currency) }}</td><td>v{{ item.version }}</td><td>{{ item.reason }}</td></tr></tbody></table>
+      </div>
+      <p v-else class="muted">No overrides. Every App uses the default lifetime price.</p>
+      <form v-if="props.isOwner" class="section-stack" @submit.prevent="saveOverride(false)">
+        <div class="admin-grid">
+          <label>App <select v-model="overrideForm.app_id" class="ui-input" required>
+            <option value="" disabled>Select an App</option><option v-for="app in appIds" :key="app" :value="app">{{ app }}</option></select></label>
+          <label>Amount ({{ currency.toUpperCase() }}) <input v-model.number="overrideForm.amount" class="ui-input" type="number" min="0.01" step="0.01"></label>
+          <label>Tax behavior <select v-model="overrideForm.tax" class="ui-input"><option value="unspecified">Use Stripe account default</option><option value="inclusive">Inclusive</option><option value="exclusive">Exclusive</option></select></label>
+        </div>
+        <label>Audit reason <input v-model="overrideForm.reason" class="ui-input" required minlength="3" maxlength="300"></label>
+        <div class="inline-form">
+          <button class="ui-button-primary" type="submit" :disabled="busy || !overrideForm.app_id || !overrideForm.amount">Save override</button>
+          <button v-if="overrideForm.app_id && overrideFor(overrideForm.app_id)" class="ui-button-ghost" type="button" :disabled="busy" @click="saveOverride(true)">Remove override</button>
+        </div>
+      </form>
+    </article>
+
     <article class="ui-card section-stack" aria-labelledby="lifecycle-heading">
       <h2 id="lifecycle-heading">Product lifecycle</h2>
       <p v-if="error" role="alert">{{ error }}</p>
       <p v-else-if="!products" role="status">Loading products…</p>
       <div v-else-if="products.length" class="table-wrap" tabindex="0">
-        <table class="data-table"><thead><tr><th>Product</th><th>App</th><th>Price</th><th>Status</th><th><span class="visually-hidden">Actions</span></th></tr></thead>
+        <table class="data-table"><thead><tr><th>Product</th><th>App</th><th>Price</th><th>Next price</th><th>Sale</th><th>Status</th><th><span class="visually-hidden">Actions</span></th></tr></thead>
           <tbody><tr v-for="product in products" :key="product.product_id">
             <td>{{ product.name }} <small class="muted">({{ product.kind.replace('_', ' ') }})</small></td>
             <td>{{ product.app_id }}</td>
             <td>{{ product.active_price ? formatAmount(product.active_price.unit_amount, product.active_price.currency) : '—' }}</td>
+            <td>{{ product.effective_price ? formatAmount(product.effective_price.unit_amount, product.effective_price.currency) : '—' }}
+              <small v-if="product.effective_price" class="muted">({{ product.effective_price.source === 'override' ? 'App override' : 'default' }})</small></td>
+            <td><span class="status-pill" :class="product.sale_enabled ? 'status-pill--success' : 'status-pill--primary'">{{ product.sale_enabled ? 'Public' : 'Hidden' }}</span></td>
             <td><span class="status-pill" :class="product.state === 'live' ? 'status-pill--success' : product.state.startsWith('retirement') ? 'status-pill--danger' : 'status-pill--warning'">{{ stateLabels[product.state] ?? product.state }}</span>
               <small v-if="product.state === 'pending_retirement' && product.retire_after" class="muted"> · final {{ formatEpoch(product.retire_after) }}</small></td>
             <td class="row-actions">
               <button v-if="product.state === 'draft' && product.kind === 'lifetime_access'" class="ui-button-secondary" type="button" @click="act(product, 'provision')">Put on sale</button>
-              <button v-if="product.state === 'live' && product.kind === 'lifetime_access' && current && product.active_price?.version !== current.version" class="ui-button-ghost" type="button" @click="act(product, 'provision')">Apply new default price</button>
+              <button v-if="product.state === 'live' && priceOutdated(product)" class="ui-button-ghost" type="button" @click="act(product, 'provision')">Apply price</button>
+              <button v-if="['draft', 'live'].includes(product.state)" class="ui-button-ghost" type="button" @click="setSale(product, !product.sale_enabled)">{{ product.sale_enabled ? 'Hide from sale' : 'Make public' }}</button>
               <button v-if="['draft', 'live'].includes(product.state)" class="ui-button-ghost" type="button" @click="act(product, 'retire')">Delist</button>
               <button v-if="product.state === 'pending_retirement'" class="ui-button-ghost" type="button" @click="act(product, 'restore')">Restore</button>
             </td>

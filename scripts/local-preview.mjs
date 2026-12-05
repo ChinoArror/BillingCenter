@@ -10,9 +10,16 @@ import { extname, join, normalize } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import worker from '../src/index.mjs';
 import { UserQuota } from '../src/quota/user-quota.mjs';
+import { ProviderRate } from '../src/ai/provider-rate.mjs';
 import { projectQuota } from '../src/quota/project.mjs';
 
 const port = Number(process.argv[2] || 8787);
+// Optional: --gemini-key-file <path> reads GEMINI_API_KEY from a local KEY=value file (never printed), for live provider checks.
+const keyFileIndex = process.argv.indexOf('--gemini-key-file');
+if (keyFileIndex > 0 && !process.env.GEMINI_API_KEY) {
+  const line = readFileSync(process.argv[keyFileIndex + 1], 'utf8').split(/\r?\n/).find(entry => /^\s*GEMINI_API_KEY\s*=/.test(entry));
+  if (line) process.env.GEMINI_API_KEY = line.replace(/^\s*GEMINI_API_KEY\s*=\s*/, '').trim().replace(/;$/, '');
+}
 const origin = `http://localhost:${port}`;
 const publicDir = new URL('../public/', import.meta.url);
 
@@ -34,18 +41,41 @@ function d1(sqlite) {
   };
 }
 
-const objects = new Map();
-const quotaNamespace = {
-  idFromName: name => name,
-  get(name) {
+function namespace(Class) {
+  const objects = new Map();
+  return { idFromName: name => name, get(name) {
     if (!objects.has(name)) {
       const db = new DatabaseSync(':memory:');
-      const storage = { sql: { exec(query, ...values) { const prepared = db.prepare(query); return { toArray: () => prepared.all(...values) }; } },
+      const storage = { sql: { exec(query, ...values) { const prepared = db.prepare(query); return { toArray: () => /^\s*(select|with)/i.test(query) ? prepared.all(...values) : (prepared.run(...values), []) }; } },
         transactionSync(work) { db.exec('BEGIN'); try { const r = work(); db.exec('COMMIT'); return r; } catch (e) { db.exec('ROLLBACK'); throw e; } } };
-      objects.set(name, new UserQuota({ storage }));
+      objects.set(name, new Class({ storage }));
     }
     return objects.get(name);
-  },
+  } };
+}
+const quotaNamespace = namespace(UserQuota);
+
+// Simulated Stripe (test mode) so catalog, lifetime and subscription flows can be exercised locally.
+// Every other host (for example the Gemini API when GEMINI_API_KEY is set) passes through.
+const realFetch = globalThis.fetch;
+const stripe = { products: new Map(), prices: new Map(), keys: new Map(), customers: 0, sessions: 0 };
+globalThis.fetch = async (input, init = {}) => {
+  const url = new URL(typeof input === 'string' ? input : input.url);
+  if (url.origin !== 'https://api.stripe.com') return realFetch(input, init);
+  const path = url.pathname.replace('/v1/', '');
+  const form = init.body ? Object.fromEntries(new URLSearchParams(init.body)) : null;
+  const key = init.headers?.['Idempotency-Key'];
+  if (key && stripe.keys.has(key)) return Response.json(stripe.keys.get(key));
+  let out;
+  if (path === 'account') out = { id: 'acct_preview' };
+  else if (path === 'products' && form) { out = { id: 'prod_preview' + (stripe.products.size + 1), active: true, metadata: { aryuki_service: 'billing', aryuki_product_id: form['metadata[aryuki_product_id]'] } }; stripe.products.set(out.id, out); }
+  else if (path === 'prices' && form) { out = { id: 'price_preview' + (stripe.prices.size + 1), active: true, product: form.product, currency: form.currency, unit_amount: Number(form.unit_amount), recurring: form['recurring[interval]'] ? { interval: form['recurring[interval]'] } : null }; stripe.prices.set(out.id, out); }
+  else if (/^prices\/price_/.test(path)) { out = stripe.prices.get(path.slice(7)); out.active = form.active === 'true'; }
+  else if (/^products\/prod_/.test(path)) { out = stripe.products.get(path.slice(9)); out.active = form.active === 'true'; }
+  else if (path === 'customers' && form) out = { object: 'customer', id: 'cus_preview' + (++stripe.customers), livemode: false, metadata: { aryuki_customer_id: form['metadata[aryuki_customer_id]'] } };
+  else return new Response('{}', { status: 404 });
+  if (key) stripe.keys.set(key, out);
+  return Response.json(out);
 };
 
 const types = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript', '.css': 'text/css', '.svg': 'image/svg+xml',
@@ -70,7 +100,9 @@ const env = {
   RELEASE_MODE: 'local', AUTH_BROWSER_ORIGIN: 'https://accounts.preview.invalid', AUTH_SERVER_ORIGIN: 'https://accounts.preview.invalid',
   BILLING_BFF_KEY: 'local-preview-only-billing-bff-sealing-key', BILLING_AUTH_SERVICE_TOKEN: 'local-preview-only-service-token',
   SIGNUP_GIFTS_ENABLED: 'true', SIGNUP_GIFT_SERVICE_TOKEN: 'local-preview-only-signup-gift-token-000000',
-  DB: d1(sqlite), USER_QUOTA: quotaNamespace, ASSETS: assets,
+  DB: d1(sqlite), USER_QUOTA: quotaNamespace, ASSETS: assets, PROVIDER_RATE: namespace(ProviderRate),
+  STRIPE_ACCOUNT_ID: 'acct_preview', STRIPE_WEBHOOK_MODE: 'test', STRIPE_SECRET_KEY: 'sk_test_preview_simulated', STRIPE_CHECKOUT_ENABLED: 'true',
+  AI_GATEWAY_ENABLED: 'true', GEMINI_PROJECT_CODE: 'gemini-primary', ...(process.env.GEMINI_API_KEY ? { GEMINI_API_KEY: process.env.GEMINI_API_KEY } : {}),
   AUTH_SERVICE: { async fetch(request) {
     const path = new URL(request.url).pathname;
     const body = await request.json().catch(() => ({}));
@@ -94,7 +126,18 @@ const env = {
 // Synthetic seed data (fixture names only).
 const now = Math.floor(Date.now() / 1000);
 sqlite.exec(`INSERT INTO registered_apps (app_id,registry_version,access_model,status) VALUES
-  ('notes',1,'lifetime','active'),('render',1,'lifetime','active'),('billing',1,'free','active'),('open',1,'free','active')`);
+  ('notes',1,'lifetime','active'),('render',1,'lifetime','active'),('billing',1,'free','active'),('open',1,'free','active'),('studio',1,'subscription','active')`);
+sqlite.exec(`INSERT INTO products (product_id,app_id,name,kind,generation,state) VALUES ('lifetime_notes','notes','Notes','lifetime_access',1,'draft'),('lifetime_render','render','Render','lifetime_access',1,'draft')`);
+// Synthetic AI pool, aliases and usage (fixture values only).
+sqlite.prepare(`INSERT INTO ai_provider_limits (project_code,provider_model,rate_rpm,rate_tpm,rate_rpd,concurrency,daily_token_cap,updated_by,updated_at)
+  VALUES ('gemini-primary','gemini-3.5-flash-lite',30,200000,1000,4,2000000,'admin',?)`).run(now);
+sqlite.prepare(`INSERT INTO ai_models (model_code,label,project_code,provider_model,max_input_bytes,max_output_tokens,reserve_units,enabled,usage_weight,version,updated_by,updated_at)
+  VALUES ('gemini-a','Gemini A','gemini-primary','gemini-3.5-flash-lite',16384,2048,20000,1,100,1,'admin',?),
+         ('gemini-b','Gemini B','gemini-primary','gemini-3.5-flash-lite',16384,2048,40000,1,200,1,'admin',?)`).run(now, now);
+for (const [i, model, result, tokens] of [[1,'gemini-a','succeeded',9],[2,'gemini-b','succeeded',9],[3,'gemini-a','succeeded',9],[4,'gemini-b','failed',null]]) {
+  sqlite.prepare(`INSERT INTO ai_usage_facts (app_id,user_uuid,operation_id,model_code,recorded_at,result,input_tokens,output_tokens,total_tokens,billed_units)
+    VALUES ('billing','preview-user',?,?,?,?,?,?,?,?)`).run('preview-op-' + i, model, now - i * 60, result, tokens && 8, tokens && 1, tokens, tokens === null ? 0 : model === 'gemini-b' ? tokens * 2 : tokens);
+}
 sqlite.exec("INSERT INTO billing_platform_owner (user_uuid) VALUES ('admin')");
 sqlite.prepare(`INSERT INTO signup_gift_campaigns (campaign_id,version,capacity,enabled,benefits_json,label,updated_at,updated_by)
   VALUES ('launch-preview',1,50,1,'{"lifetime_app_ids":["notes"]}','Launch preview',?, 'admin')`).run(now);
@@ -118,6 +161,28 @@ async function seed() {
   await admin('/v1/admin/gifts', { user_uuid: 'preview-user', command_key: 'preview-gift-0001', reason: 'Preview seed',
     components: [{ kind: 'lifetime_apps', app_ids: ['render'] }, { kind: 'credits', units: 300, expires_at: null }, { kind: 'reset_cards', reset_kind: 'session', count: 2, expires_at: null }] });
   await projectQuota(env, 'preview-user');
+  // Lifetime products at the seeded HKD 200 default; a subscription offering prepared through the admin API.
+  await admin('/v1/admin/catalog/lifecycle/lifetime_notes/provision', { reason: 'Preview: put on sale' });
+  await admin('/v1/admin/catalog/lifetime-overrides', { app_id: 'render', currency: 'hkd', unit_amount: 15000, tax_behavior: 'unspecified', reason: 'Preview override', expected_version: 0 });
+  await admin('/v1/admin/catalog/lifecycle/lifetime_render/provision', { reason: 'Preview: put on sale' });
+  await admin('/v1/admin/subscription-plans', { plan_id: 'studio-pro', app_id: 'studio', plan_code: 'pro', name: 'Studio Pro', description: 'Synthetic preview plan',
+    grace_days: 3, entitlement: { ai_tier: 'pro', features: ['Priority rendering'] }, reason: 'Preview plan', expected_version: 0 });
+  await admin('/v1/admin/subscription-plans/studio-pro/prices', { interval: 'month', currency: 'hkd', unit_amount: 3800, tax_behavior: 'unspecified', enabled: true, reason: 'Preview price', expected_version: 0 });
+  await admin('/v1/admin/subscription-plans/studio-pro/prices', { interval: 'year', currency: 'hkd', unit_amount: 38000, tax_behavior: 'unspecified', enabled: true, reason: 'Preview price', expected_version: 0 });
+  await admin('/v1/admin/subscription-plans/studio-pro/state', { state: 'active', reason: 'Preview: on sale' });
+  await admin('/v1/admin/subscription-plans', { plan_id: 'studio-team', app_id: 'studio', plan_code: 'team', name: 'Studio Team', description: 'Draft preview plan',
+    grace_days: 3, reason: 'Preview draft', expected_version: 0 });
+  // Synthetic subscription for preview-user so /user/preview-user/subscriptions has a row (no real Stripe objects).
+  const now = Math.floor(Date.now() / 1000);
+  sqlite.prepare(`INSERT INTO orders (order_id, stripe_account, stripe_mode, user_uuid, operation_id, request_fingerprint, product_id, product_generation,
+      price_code, price_version, stripe_price_id, app_id, quantity, currency, unit_amount, checkout_state, created_at, updated_at, order_kind, plan_id, stripe_subscription_id)
+    SELECT 'ord_preview_sub', r.stripe_account, r.stripe_mode, 'preview-user', 'preview-sub-op', 'preview', p.product_id, p.generation, r.price_code, r.version,
+      r.stripe_price_id, 'studio', 1, r.currency, r.unit_amount, 'complete', ?, ?, 'subscription', 'studio-pro', 'sub_preview1'
+    FROM prices r JOIN products p ON p.product_id = r.product_id WHERE r.price_code = 'sub-studio-pro-month' ORDER BY r.version DESC LIMIT 1`).run(now, now);
+  sqlite.prepare(`INSERT INTO subscriptions (stripe_account, stripe_mode, stripe_subscription_id, order_id, user_uuid, app_id, plan_id, stripe_customer_id,
+      stripe_price_id, status, current_period_end, cancel_at_period_end, provider_updated_at, updated_at)
+    SELECT stripe_account, stripe_mode, 'sub_preview1', order_id, user_uuid, app_id, plan_id, 'cus_preview_sub', stripe_price_id, 'active', ?, 0, ?, ?
+    FROM orders WHERE order_id = 'ord_preview_sub'`).run(now + 30 * 86400, now, now);
 }
 
 createServer(async (req, res) => {

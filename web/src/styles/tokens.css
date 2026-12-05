@@ -1660,6 +1660,7 @@ dialog.ac-dialog::backdrop {
 .inline-form.spread { justify-content: space-between; align-items: center; }
 .inline-form .grow { flex: 1 1 220px; }
 .inline-form label, .admin-grid label, .section-stack > label { display: grid; gap: 6px; font-size: 13px; font-weight: 500; color: var(--text-secondary); }
+.admin-grid label.check-row, .inline-form label.check-row, legend label.check-row, label.check-row { display: flex; align-items: center; gap: 8px; min-height: 34px; font-size: 13px; font-weight: 500; color: var(--text-secondary); }
 .ui-input.narrow { width: 96px; }
 select.ui-input { padding-right: 32px; }
 .admin-grid { display: grid; gap: 16px; grid-template-columns: repeat(auto-fit, minmax(260px, 1fr)); align-items: start; }

@@ -44,7 +44,8 @@ async function lifetimeOverrides(request, env, principal) {
   if (request.method === 'GET') {
     const { results } = await env.DB.prepare(`SELECT o.* FROM app_lifetime_price_overrides o WHERE o.version =
       (SELECT MAX(version) FROM app_lifetime_price_overrides i WHERE i.app_id=o.app_id) ORDER BY o.app_id`).bind().all();
-    return json({ items: results.filter(row => row.unit_amount !== null), default_price: await currentDefaultPrice(env), checkout_currency: checkoutCurrency });
+    return json({ items: results.filter(row => row.unit_amount !== null), default_price: await currentDefaultPrice(env), checkout_currency: checkoutCurrency,
+      latest_versions: Object.fromEntries(results.map(row => [row.app_id, row.version])) });
   }
   const body = await readJsonBody(request, 2048);
   const clearing = body?.unit_amount === null;

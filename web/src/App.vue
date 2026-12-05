@@ -81,6 +81,8 @@ import AdminMeters from './components/AdminMeters.vue';
 import AdminModels from './components/AdminModels.vue';
 import AdminPricing from './components/AdminPricing.vue';
 import UserResetCards from './components/UserResetCards.vue';
+import UserSubscriptions from './components/UserSubscriptions.vue';
+import AdminSubscriptions from './components/AdminSubscriptions.vue';
 
 const VALID_SECTIONS: NavSection[] = ['billing', 'orders', 'usage', 'entitlements', 'notifications'];
 
@@ -211,14 +213,14 @@ const workspaceDenied = computed(() => sessionState.value.kind === 'ready' && (a
   ? sessionState.value.data.principal_kind!=='admin'
   : Boolean(userWorkspace && (userWorkspace[1]!==sessionState.value.data.user_uuid || userWorkspace[1]==='admin'))));
 const userNavigation = [
-  ['', 'Overview'],['usage','Usage'],['transactions','Transactions'],['apps','My Apps'],
+  ['', 'Overview'],['usage','Usage'],['subscriptions','Subscriptions'],['transactions','Transactions'],['apps','My Apps'],
   ['storage','Storage'],['reset-cards','Reset Cards'],['notifications','Notifications'],['settings','Settings'],
 ];
 const adminScopes = computed(() => sessionIdentity.value?.admin_scopes ?? []);
 const hasScope = (scope: string) => adminScopes.value.includes(scope) || adminScopes.value.includes('owner');
 const adminTitles: Record<string,string> = {
   users:'Users', 'reset-cards':'Users and reset cards', gifts:'Gifts', 'registration-gifts':'Registration gifts', orders:'Orders', apps:'Applications', products:'Product presentation',
-  prices:'Prices and product lifecycle', refunds:'Refunds', disputes:'Disputes', meters:'Resource meters', models:'Models and rate limits',
+  prices:'Prices and product lifecycle', subscriptions:'Subscription offerings', refunds:'Refunds', disputes:'Disputes', meters:'Resource meters', models:'Models and rate limits',
   'rate-limits':'Models and rate limits', storage:'Storage', audit:'Audit log', reconciliation:'Reconciliation', health:'System health',
   access:'Administrator access', notifications:'Notifications',
 };
@@ -569,6 +571,7 @@ onUnmounted(() => {
           <a v-if="hasScope('operations:read')" class="ui-nav-pill" href="/dash/orders" :aria-current="adminArea==='orders'?'page':undefined">Orders</a>
           <a v-if="hasScope('operations:read')" class="ui-nav-pill" href="/dash/apps" :aria-current="adminArea==='apps'?'page':undefined">Applications</a>
           <a v-if="isCatalogAdmin" class="ui-nav-pill" href="/dash/prices" :aria-current="adminArea==='prices'?'page':undefined">Prices</a>
+          <a v-if="isCatalogAdmin" class="ui-nav-pill" href="/dash/subscriptions" :aria-current="adminArea==='subscriptions'?'page':undefined">Subscriptions</a>
           <a v-if="isCatalogAdmin" class="ui-nav-pill" href="/dash/products" :aria-current="adminArea==='products'?'page':undefined">Products</a>
           <a v-if="hasScope('grants:write')" class="ui-nav-pill" href="/dash/meters" :aria-current="adminArea==='meters'?'page':undefined">Meters</a>
           <a v-if="hasScope('operations:read')" class="ui-nav-pill" href="/dash/models" :aria-current="adminArea==='models' || adminArea==='rate-limits'?'page':undefined">Models</a>
@@ -764,6 +767,7 @@ onUnmounted(() => {
             <AdminMeters v-else-if="adminArea==='meters'"/>
             <AdminModels v-else-if="adminArea==='models' || adminArea==='rate-limits'" :is-owner="isOwner"/>
             <AdminPricing v-else-if="adminArea==='prices'" :is-owner="isOwner"/>
+            <AdminSubscriptions v-else-if="adminArea==='subscriptions' && isCatalogAdmin" :can-write="isCatalogAdmin" :is-owner="isOwner"/>
             <AdminCatalogView v-else-if="adminArea==='products'" :login-url="loginUrl"/>
             <AdminStorageCheck v-else-if="adminArea==='storage'" :login-url="loginUrl"/>
             <AdminRefunds v-else-if="adminArea==='refunds'" :login-url="loginUrl"/>
@@ -773,6 +777,7 @@ onUnmounted(() => {
             <p v-else class="ui-card">This management area is unavailable.</p>
           </template>
           <UserResetCards v-else-if="userArea==='reset-cards'"/>
+          <UserSubscriptions v-else-if="userArea==='subscriptions'" :portal-available="Boolean(showPortal)" @open-portal="openPortal"/>
           <p v-else-if="userArea && !userViews[userArea]" class="ui-card">This section is unavailable.</p>
           <ProductDetailView v-else-if="page.kind === 'product'" :product-id="productId" :state="detailState"
             :session-state="sessionState" :retrying="detailState.kind === 'loading'" :login-url="loginUrl"
