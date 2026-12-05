@@ -23,6 +23,8 @@ import { meterRoute, operationsAdmin, personalOperations, resetRoute } from './o
 import { registrationGiftsAdmin } from './registration-gifts.mjs';
 import { retryPendingGifts } from './gifts.mjs';
 import { productLifecycleAdmin, resumeProvisioning, runRetirementJobs } from './product-lifecycle.mjs';
+import { resumePlanSync, subscriptionAdmin, userSubscriptionsRoute } from './subscriptions.mjs';
+import { aiAdmin } from './ai/admin.mjs';
 export { ProviderRate } from './ai/provider-rate.mjs';
 export { UserQuota } from './quota/user-quota.mjs';
 const publicDocs = /^(\/(?:dev|user)\/docs)(?:\/(en|ja|zh))?(?:\/([a-z-]+\.html|search\.json))?$/;
@@ -52,6 +54,15 @@ export default {
     }
     if (url.pathname === '/v1/resets/redeem') return await resetRoute(url.pathname,request,env);
     if (url.pathname.startsWith('/v1/admin/registration-gifts')) return await registrationGiftsAdmin(url.pathname,request,env,ingress);
+    if (url.pathname.startsWith('/v1/admin/subscription')) {
+      const response = await subscriptionAdmin(url.pathname,request,env,ingress);
+      if (response) return response;
+    }
+    if (url.pathname.startsWith('/v1/admin/ai/')) {
+      const response = await aiAdmin(url.pathname,request,env,ingress);
+      if (response) return response;
+    }
+    if (url.pathname === '/v1/me/subscriptions') return userSubscriptionsRoute(request,env,ingress);
     if (url.pathname.startsWith('/v1/admin/')) {
       const response = await operationsAdmin(url.pathname,request,env,ingress);
       if (response) return response;
@@ -161,6 +172,7 @@ export default {
       await retryPendingGifts(env);
       await runRetirementJobs(env);
       await resumeProvisioning(env);
+      await resumePlanSync(env);
     }
   },
 };

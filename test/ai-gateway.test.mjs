@@ -29,7 +29,7 @@ function setup() {
 test('AI generation consumes authoritative final usage once and never redispatches the same operation', async () => {
   const f = setup();
   const first = await runGeneration(f.options, model, input, false);
-  assert.deepEqual(await first.json(), {request_id:input.operation_id,text:'Hello — there'});
+  assert.deepEqual(await first.json(), {request_id:input.operation_id,text:'Hello — there',usage:{total_tokens:37,billed_units:37}});
   assert.equal((await runGeneration(f.options, model, input, false)).status,409);
   assert.deepEqual(f.calls.filter(([route])=>route==='settle').map(([,b])=>b.actual),[37]);
   assert.equal(f.calls.filter(([route])=>route==='provider').length,1);

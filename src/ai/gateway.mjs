@@ -7,6 +7,16 @@ import { recordAiUsage } from '../usage-analytics.mjs';
 const paths = new Set(['/v1/models', '/v1/ai/generate', '/v1/ai/stream']);
 const safeId = /^[A-Za-z0-9_-]{12,128}$/;
 const safeModel = /^[a-z][a-z0-9_.-]{0,95}$/;
+const liveSubscription = "('active','trialing','past_due')";
+// Quota units charged for a request: provider tokens scaled by the alias usage weight (100 = 1:1).
+export const weighted = (tokens, model) => Math.ceil(tokens * (model.usage_weight ?? 100) / 100);
+// Cost in the administrator's cost unit, from the per-million-token prices entered in AdminDash.
+export function usageCost(usage, model) {
+  if (!usage || (model.input_cost_per_mtok == null && model.output_cost_per_mtok == null)) return null;
+  const input = (usage.input ?? 0) * (model.input_cost_per_mtok ?? 0);
+  const output = ((usage.output ?? 0) + (usage.thinking ?? 0)) * (model.output_cost_per_mtok ?? 0);
+  return Math.ceil((input + output) / 1_000_000);
+}
 const rejectedByProvider = new Set([400,401,403,404,429]);
 const encoder = new TextEncoder();
 const eventFrame = value => encoder.encode('data: ' + JSON.stringify(value) + '\n\n');
@@ -49,7 +59,7 @@ async function* vendorFrames(response) {
   }
 }
 
-function clientStream(response, id, settle, record, abort) {
+function clientStream(response, id, settle, record, abort, release = async () => {}) {
   async function* safelyStream() {
     yield { type:'start', request_id:id };
     let usage = null;
@@ -64,10 +74,12 @@ function clientStream(response, id, settle, record, abort) {
         if (chunk.text) yield { type:'delta', request_id:id, text:chunk.text };
       }
       if (usage === null || !await settle(usage.total)) throw new Error('Final usage unavailable');
-      await record('succeeded',usage,usage.total);
+      await record('succeeded',usage);
+      await release(usage);
       yield { type:'end', request_id:id };
     } catch {
       await record('unknown',usage);
+      await release(usage);
       yield { type:'error', request_id:id, code:'settlement_pending', retryable:false };
     }
   }
@@ -82,6 +94,7 @@ function clientStream(response, id, settle, record, abort) {
       abort?.abort();
       await frames.return();
       await record('unknown');
+      await release(null);
     },
   }), { headers: { ...noStore, 'content-type':'text/event-stream; charset=utf-8' } });
 }
@@ -94,10 +107,14 @@ export async function runGeneration(deps, model, input, stream, abort) {
   const reservation = await deps.quota('admit', { id, units:model.reserve_units });
   if (!reservation.ok) return reservation;
   if ((await reservation.json()).duplicate) return apiError('ai_operation_already_started', 409);
+  // Billed units are the weighted token total; failures bill zero and unknown outcomes stay unbilled until reconciled.
   const record=async (status,usage,billed)=>{
-    if (deps.record) await deps.record(status,usage,billed).catch(()=>{});
+    const units = billed ?? (status === 'succeeded' && usage ? weighted(usage.total, model) : billed);
+    if (deps.record) await deps.record(status,usage,units).catch(()=>{});
   };
-  const settle = async actual => {
+  const release = async usage => { if (deps.release) await deps.release(usage?.total ?? null, usageCost(usage, model)).catch(()=>{}); };
+  const settle = async tokens => {
+    const actual = weighted(tokens, model);
     if (actual > model.reserve_units) return false;
     return (await deps.quota('settle', { id, actual })).ok;
   };
@@ -106,7 +123,7 @@ export async function runGeneration(deps, model, input, stream, abort) {
     if (!limiter.ok) {
       await settle(0);
       await record('failed',null,0);
-      return limiter;
+      return limiter.status === 429 ? apiError((await limiter.json().catch(() => ({}))).code ?? 'provider_rate_limited', 429) : limiter;
     }
   } catch {
     await settle(0);
@@ -118,25 +135,29 @@ export async function runGeneration(deps, model, input, stream, abort) {
     if (!upstream.ok) {
       await upstream.body?.cancel().catch(() => {});
       if (rejectedByProvider.has(upstream.status)) await settle(0);
-      await record(rejectedByProvider.has(upstream.status)?'failed':'unknown');
+      await record(rejectedByProvider.has(upstream.status)?'failed':'unknown', null, rejectedByProvider.has(upstream.status) ? 0 : undefined);
+      await release(rejectedByProvider.has(upstream.status) ? { total: 0 } : null);
       return apiError(upstream.status === 429 ? 'provider_rate_limited' : 'provider_unavailable', upstream.status === 429 ? 429 : 503);
     }
     if (stream) {
       if (!upstream.body || !/^text\/event-stream(?:;|$)/i.test(upstream.headers.get('content-type') ?? '')) {
         await upstream.body?.cancel().catch(() => {});
         await record('unknown');
+        await release(null);
         return apiError('settlement_pending', 503);
       }
-      return clientStream(upstream,id,settle,record,abort);
+      return clientStream(upstream,id,settle,record,abort,release);
     }
     const output = publicOutput(await upstream.json());
     if (output.usage === null || !await settle(output.usage.total)) {
       await record('unknown',output.usage);
+      await release(output.usage);
       return apiError('settlement_pending', 503);
     }
-    await record('succeeded',output.usage,output.usage.total);
-    return Response.json({ request_id:id, text:output.text },{ headers:noStore });
-  } catch { await record('unknown'); return apiError('settlement_pending', 503); }
+    await record('succeeded',output.usage);
+    await release(output.usage);
+    return Response.json({ request_id:id, text:output.text, usage:{ total_tokens:output.usage.total, billed_units:weighted(output.usage.total, model) } },{ headers:noStore });
+  } catch { await record('unknown'); await release(null); return apiError('settlement_pending', 503); }
 }
 
 async function appAiPrincipal(request,env,app) {
@@ -155,15 +176,39 @@ async function appAiPrincipal(request,env,app) {
   return {userUuid:result.sub,bearer:true};
 }
 
-async function rate(env, model, units) {
-  const policy = env.PROVIDER_RATE.get(env.PROVIDER_RATE.idFromName(JSON.stringify([model.project_code,model.provider_model])));
-  return policy.fetch(new Request('https://rate.internal/admit',{ method:'POST', body:JSON.stringify({
-    id:crypto.randomUUID(), input_units:units, rpm:model.rate_rpm, tpm:model.rate_tpm, rpd:model.rate_rpd,
+// Every alias pointing at the same project + upstream model shares one limiter object.
+function limiter(env, model) {
+  return env.PROVIDER_RATE.get(env.PROVIDER_RATE.idFromName(JSON.stringify([model.project_code,model.provider_model])));
+}
+
+async function rate(env, model, units, admission) {
+  const estimated = usageCost({ input: units, output: model.max_output_tokens, thinking: 0 }, model);
+  return limiter(env, model).fetch(new Request('https://rate.internal/admit',{ method:'POST', body:JSON.stringify({
+    id:admission, input_units:units, rpm:model.rate_rpm, tpm:model.rate_tpm, rpd:model.rate_rpd, concurrency:model.concurrency ?? undefined,
+    daily_token_cap:model.daily_token_cap ?? undefined, daily_cost_cap:model.daily_cost_cap ?? undefined,
+    ...(estimated === null ? {} : { estimated_cost: estimated }),
   }) }));
+}
+
+async function releaseAdmission(env, model, admission, tokens, cost) {
+  await limiter(env, model).fetch(new Request('https://rate.internal/release',{ method:'POST', body:JSON.stringify({ id:admission, tokens, cost }) }));
+}
+
+// Alias availability: optional App allow-list, and optional subscription plans the user must hold.
+async function modelAvailable(env, model, app, userUuid) {
+  const apps = model.app_ids_json ? JSON.parse(model.app_ids_json) : null;
+  if (apps && !apps.includes(app)) return false;
+  const plans = model.plan_ids_json ? JSON.parse(model.plan_ids_json) : null;
+  if (!plans) return true;
+  if (!plans.length) return false;
+  const row = await env.DB.prepare(`SELECT 1 AS ok FROM subscriptions WHERE user_uuid=? AND status IN ${liveSubscription}
+    AND plan_id IN (SELECT value FROM json_each(?)) LIMIT 1`).bind(userUuid, JSON.stringify(plans)).first();
+  return Boolean(row);
 }
 
 function gemini(env, model, input, stream, signal) {
   if (!/^gemini-[A-Za-z0-9._-]+$/u.test(model.provider_model) || model.project_code !== env.GEMINI_PROJECT_CODE) throw new Error('Invalid model deployment');
+  // Thinking tokens are billed by the provider; they count toward usage and are never returned as text.
   const path = stream ? 'streamGenerateContent?alt=sse' : 'generateContent';
   return fetch(`https://generativelanguage.googleapis.com/v1beta/models/${model.provider_model}:${path}`, {
     method:'POST', redirect:'error', headers:{ 'content-type':'application/json','x-goog-api-key':env.GEMINI_API_KEY },
@@ -193,22 +238,30 @@ export async function aiRoute(path, request, env, ingress) {
     if (list) {
       const capability = new URL(request.url).searchParams.get('capability');
       if (capability && !['text','stream'].includes(capability)) return Response.json({ items:[] },{ headers:noStore });
-      const { results } = await env.DB.prepare('SELECT model_code, label FROM ai_models WHERE enabled = 1 AND project_code = ? ORDER BY model_code')
-        .bind(env.GEMINI_PROJECT_CODE).all();
-      return Response.json({ items:results.map(item=>({ ...item, capabilities:['text','stream'] })) },{ headers:noStore });
+      const { results } = await env.DB.prepare(`SELECT model_code, label, app_ids_json, plan_ids_json, usage_weight FROM ai_models
+        WHERE enabled = 1 AND project_code = ? ORDER BY model_code`).bind(env.GEMINI_PROJECT_CODE).all();
+      const items = [];
+      for (const item of results) {
+        if (await modelAvailable(env, item, app, principal.userUuid)) items.push({ model_code:item.model_code, label:item.label,
+          usage_weight:item.usage_weight, capabilities:['text','stream'] });
+      }
+      return Response.json({ items },{ headers:noStore });
     }
     const body = await readJsonBody(request, 131072);
     const code = body?.model_code ?? env.GEMINI_DEFAULT_MODEL_CODE;
     if (typeof body?.input !== 'string' || !safeId.test(body.operation_id ?? '') || typeof code !== 'string' || !safeModel.test(code)
         || request.headers.get('idempotency-key') !== body.operation_id) return apiError('invalid_ai_request',400);
-    const model = await env.DB.prepare(`SELECT m.*, p.rate_rpm, p.rate_tpm, p.rate_rpd FROM ai_models m
+    const model = await env.DB.prepare(`SELECT m.*, p.rate_rpm, p.rate_tpm, p.rate_rpd, p.concurrency, p.daily_token_cap, p.daily_cost_cap FROM ai_models m
       JOIN ai_provider_limits p USING(project_code,provider_model) WHERE m.enabled = 1 AND m.model_code = ? AND m.project_code = ?`)
       .bind(code, env.GEMINI_PROJECT_CODE).first();
     if (!model || !/^gemini-[A-Za-z0-9._-]+$/u.test(model.provider_model)) return apiError('model_unavailable',404);
+    if (!await modelAvailable(env, model, app, principal.userUuid)) return apiError('model_not_available_for_plan',403);
     await trackQuotaSubject(env, principal.userUuid);
     const control = new AbortController();
+    const admission = crypto.randomUUID();
     const deps = { quota:(route, input)=>userQuotaCall(env, principal.userUuid, route, input),
-      rate:(p, size)=>rate(env,p,size),
+      rate:(p, size)=>rate(env,p,size,admission),
+      release:(tokens,cost)=>releaseAdmission(env,model,admission,tokens,cost),
       record:(status,usage,billed)=>recordAiUsage(env.DB,app,principal.userUuid,body.operation_id,model.model_code,status,usage,billed),
       provider:(p,text,stream,signal)=>gemini(env,p,text,stream,AbortSignal.any([request.signal,signal])) };
     return await runGeneration(deps,model,body,path.endsWith('/stream'),control);

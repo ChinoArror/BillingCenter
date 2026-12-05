@@ -37,6 +37,16 @@ export function stripeClient(env) {
     },
     async createSession(order, publicOrigin) {
       await confirmAccount();
+      if (order.order_kind === 'subscription') {
+        return send('checkout/sessions', {
+          mode: 'subscription', customer: order.stripe_customer_id, client_reference_id: order.order_id,
+          'line_items[0][price]': order.stripe_price_id, 'line_items[0][quantity]': String(order.quantity),
+          'metadata[aryuki_service]': 'billing', 'metadata[aryuki_order_id]': order.order_id,
+          'subscription_data[metadata][aryuki_service]': 'billing', 'subscription_data[metadata][aryuki_order_id]': order.order_id,
+          'subscription_data[metadata][aryuki_plan_id]': order.plan_id,
+          success_url: publicOrigin + '/user?view=subscriptions', cancel_url: publicOrigin + '/store?checkout=canceled',
+        }, 'aryuki-subscription-checkout-v1-' + order.order_id);
+      }
       return send('checkout/sessions', {
         mode: 'payment', customer: order.stripe_customer_id, client_reference_id: order.order_id,
         'line_items[0][price]': order.stripe_price_id, 'line_items[0][quantity]': String(order.quantity),
@@ -136,6 +146,25 @@ export function stripeClient(env) {
         'metadata[aryuki_service]': 'billing', 'metadata[aryuki_product_id]': productId,
         'metadata[aryuki_generation]': String(generation), 'metadata[aryuki_price_version]': String(priceVersion) },
         `aryuki-price-v1-${productId}-${generation}-${priceVersion}`);
+    },
+    async createRecurringPrice(stripeProduct, productId, generation, priceCode, priceVersion, interval, currency, amount, taxBehavior) {
+      if (!/^prod_[A-Za-z0-9_]{1,125}$/.test(stripeProduct ?? '') || !['month','year'].includes(interval)) throw new Error('Invalid recurring price');
+      await confirmAccount();
+      return send('prices', { product: stripeProduct, currency, unit_amount: String(amount), 'recurring[interval]': interval,
+        ...(taxBehavior !== 'unspecified' ? { tax_behavior: taxBehavior } : {}),
+        'metadata[aryuki_service]': 'billing', 'metadata[aryuki_product_id]': productId, 'metadata[aryuki_generation]': String(generation),
+        'metadata[aryuki_price_code]': priceCode, 'metadata[aryuki_price_version]': String(priceVersion) },
+        `aryuki-recurring-price-v1-${priceCode}-${priceVersion}`);
+    },
+    async getSubscription(id) {
+      if (!/^sub_[A-Za-z0-9_]{1,125}$/.test(id ?? '')) throw new Error('Invalid subscription ID');
+      await confirmAccount();
+      return send('subscriptions/' + id);
+    },
+    async getInvoice(id) {
+      if (!/^in_[A-Za-z0-9_]{1,125}$/.test(id ?? '')) throw new Error('Invalid invoice ID');
+      await confirmAccount();
+      return send('invoices/' + id);
     },
     async listProductPrices(stripeProduct) {
       if (!/^prod_[A-Za-z0-9_]{1,125}$/.test(stripeProduct ?? '')) throw new Error('Invalid Stripe product');

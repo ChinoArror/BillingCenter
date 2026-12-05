@@ -2,6 +2,7 @@ import { stripeClient } from './adapter.mjs';
 import { settleCheckoutEvent } from './checkout.mjs';
 import { refundEvents, settleRefundEvent } from './refunds.mjs';
 import { disputeEvents, settleDisputeEvent } from './disputes.mjs';
+import { settleSubscriptionEvent, subscriptionEvents } from '../subscriptions.mjs';
 
 const time = () => Math.floor(Date.now() / 1000);
 
@@ -23,6 +24,7 @@ export async function drainStripeInbox(env, stripe = stripeClient(env)) {
     try {
       if (refundEvents.has(event.event_type)) await settleRefundEvent(env, stripe, event);
       else if (disputeEvents.has(event.event_type)) await settleDisputeEvent(env,stripe,event);
+      else if (subscriptionEvents.has(event.event_type)) await settleSubscriptionEvent(env,stripe,event);
       else await settleCheckoutEvent(env, stripe, event);
       await db.prepare(`UPDATE stripe_events SET status = 'processed', lease_id = NULL, lease_until = NULL
         WHERE account = ? AND mode = ? AND event_id = ? AND lease_id = ?`).bind(account, mode, event.event_id, lease).run();

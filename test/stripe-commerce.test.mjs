@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { readFileSync } from 'node:fs';
+import { readFileSync, readdirSync } from 'node:fs';
 import { DatabaseSync } from 'node:sqlite';
 import test from 'node:test';
 import { startCheckout, settleCheckoutEvent,reconcileCheckoutOrders } from '../src/stripe/checkout.mjs';
@@ -10,14 +10,17 @@ import { requestRefund,drainRefundCommands } from '../src/stripe/refund-commands
 function fixture() {
   const sqlite = new DatabaseSync(':memory:');
   sqlite.exec('PRAGMA foreign_keys=ON');
-  for (const file of ['0001_billing_core.sql', '0002_stripe_events.sql', '0003_catalog.sql', '0005_checkout.sql',
-    '0013_stripe_refund_ledger.sql','0016_stripe_disputes.sql','0017_admin_refund_requests.sql']) {
+  for (const file of ['0001_billing_core.sql', '0002_stripe_events.sql', '0003_catalog.sql', '0005_checkout.sql', '0013_stripe_refund_ledger.sql', '0016_stripe_disputes.sql', '0017_admin_refund_requests.sql']) {
     sqlite.exec(readFileSync(new URL('../migrations/' + file, import.meta.url), 'utf8'));
   }
+  // V2.4 0020 adds columns to tables this subset fixture owns; statements for tables outside the subset are skipped.
+  for (const statement of readFileSync(new URL('../migrations/0020_subscriptions_pricing_ai_models.sql', import.meta.url), 'utf8').split(/;\s*\n/)) {
+    try { sqlite.exec(statement); } catch (error) { if (!/no such table/.test(String(error.message))) throw error; }
+  }
   sqlite.exec(`INSERT INTO registered_apps VALUES ('demo',1,'lifetime','active');
-    INSERT INTO products VALUES ('product','demo','Private fixture',NULL,'lifetime_access',1,'live','acct_fixture','test','prod_fixture');
-    INSERT INTO prices VALUES ('buy',1,'product',1,'hkd',950,NULL,'acct_fixture','test','price_fixture',1);
-    INSERT INTO prices VALUES ('wrong-currency',1,'product',1,'usd',950,NULL,'acct_fixture','test','price_usd',1);`);
+    INSERT INTO products (product_id,app_id,name,description,kind,generation,state,stripe_account,stripe_mode,stripe_product_id) VALUES ('product','demo','Private fixture',NULL,'lifetime_access',1,'live','acct_fixture','test','prod_fixture');
+    INSERT INTO prices (price_code,version,product_id,product_generation,currency,unit_amount,billing_interval,stripe_account,stripe_mode,stripe_price_id,active) VALUES ('buy',1,'product',1,'hkd',950,NULL,'acct_fixture','test','price_fixture',1);
+    INSERT INTO prices (price_code,version,product_id,product_generation,currency,unit_amount,billing_interval,stripe_account,stripe_mode,stripe_price_id,active) VALUES ('wrong-currency',1,'product',1,'usd',950,NULL,'acct_fixture','test','price_usd',1);`);
   const db = { prepare(sql) {
     let values = [];
     const statement = { bind(...args) { values = args; return statement; },

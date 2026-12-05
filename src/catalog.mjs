@@ -18,7 +18,8 @@ export async function readCatalog(env, productId = null) {
         AND p.stripe_account = r.stripe_account AND p.stripe_mode = r.stripe_mode
       LEFT JOIN registered_apps a ON a.app_id = p.app_id
       LEFT JOIN catalog_presentations c ON c.product_id = p.product_id
-      WHERE r.active = 1 AND p.state = 'live' AND r.stripe_account = ? AND r.stripe_mode = ? AND r.currency = ?
+      WHERE r.active = 1 AND p.state = 'live' AND p.sale_enabled = 1 AND r.stripe_account = ? AND r.stripe_mode = ? AND r.currency = ?
+        AND (p.kind <> 'subscription_plan' OR EXISTS (SELECT 1 FROM subscription_plans s WHERE s.product_id = p.product_id AND s.state = 'active'))
         AND (p.app_id IS NULL OR a.status = 'active')
         AND (${productId === null ? 'COALESCE(c.listing_visible,1) = 1' : 'p.product_id = ? AND COALESCE(c.detail_visible,1) = 1'})
       ORDER BY COALESCE(c.listing_position,0), p.name, r.price_code

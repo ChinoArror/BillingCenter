@@ -92,6 +92,10 @@ test('lifetime provisioning needs an owner default price, is idempotent, and rec
   const f = fixture();
   try {
     const admin = await f.login('admin');
+    // The owner-confirmed default (HKD 200, one-time) is seeded by migration 0020.
+    const seeded = await (await admin('/v1/admin/catalog/default-price')).json();
+    assert.deepEqual({ v: seeded.current.version, c: seeded.current.currency, a: seeded.current.unit_amount }, { v: 1, c: 'hkd', a: 20000 });
+    f.sqlite.exec('DELETE FROM default_lifetime_prices');
     let result = await admin('/v1/admin/catalog/lifecycle/lifetime_notes/provision', { reason: 'Open sales' });
     assert.equal((await result.json()).state, 'configuration_required');
     assert.equal((await admin('/v1/admin/catalog/default-price', { currency: 'usd', unit_amount: 1000, tax_behavior: 'unspecified', reason: 'x1x', expected_version: 0 })).status, 400);
@@ -146,5 +150,40 @@ test('retirement delists immediately, restores within 15 days, and the cron arch
     assert.equal(list.items[0].retirement_state, 'archived');
     const actions = f.sqlite.prepare('SELECT action FROM billing_admin_audit ORDER BY recorded_at').all().map(row => row.action);
     assert.ok(actions.includes('catalog.retire') && actions.includes('catalog.restore'));
+  } finally { stripe.restore(); f.sqlite.close(); }
+});
+
+test('per-App lifetime overrides and sale control never rewrite existing prices or orders', async () => {
+  const stripe = fakeStripe();
+  const f = fixture();
+  try {
+    const admin = await f.login('admin');
+    let result = await admin('/v1/admin/catalog/lifecycle/lifetime_notes/provision', { reason: 'Open sales' });
+    assert.equal((await result.json()).state, 'completed');
+    assert.equal([...stripe.prices.values()][0].unit_amount, 20000, 'seeded default HKD 200');
+    // A new platform default does not touch the live product.
+    assert.equal((await admin('/v1/admin/catalog/default-price', { currency: 'hkd', unit_amount: 25000, tax_behavior: 'unspecified', reason: 'New default', expected_version: 1 })).status, 201);
+    assert.equal(f.sqlite.prepare("SELECT unit_amount FROM prices WHERE active=1").get().unit_amount, 20000);
+    // An App override applies when the administrator re-provisions, as a new price version.
+    assert.equal((await admin('/v1/admin/catalog/lifetime-overrides', { app_id: 'notes', currency: 'hkd', unit_amount: 15000, tax_behavior: 'unspecified', reason: 'Launch price', expected_version: 0 })).status, 201);
+    assert.equal((await admin('/v1/admin/catalog/lifetime-overrides', { app_id: 'notes', currency: 'hkd', unit_amount: 15000, tax_behavior: 'unspecified', reason: 'Stale', expected_version: 0 })).status, 409);
+    const list = await (await admin('/v1/admin/catalog/lifecycle')).json();
+    assert.equal(list.items[0].effective_price.unit_amount, 15000);
+    assert.equal(list.items[0].active_price.unit_amount, 20000);
+    await admin('/v1/admin/catalog/lifecycle/lifetime_notes/provision', { reason: 'Apply override' });
+    const rows = f.sqlite.prepare("SELECT version, unit_amount, active, pricing_ref FROM prices ORDER BY version").all().map(row => ({ ...row }));
+    assert.deepEqual(rows, [{ version: 1, unit_amount: 20000, active: 0, pricing_ref: 'default:v1' }, { version: 2, unit_amount: 15000, active: 1, pricing_ref: 'override:notes:v1' }]);
+    // Clearing the override falls back to the current default on the next provisioning.
+    assert.equal((await admin('/v1/admin/catalog/lifetime-overrides', { app_id: 'notes', unit_amount: null, reason: 'End launch price', expected_version: 1 })).status, 201);
+    await admin('/v1/admin/catalog/lifecycle/lifetime_notes/provision', { reason: 'Back to default' });
+    assert.equal(f.sqlite.prepare("SELECT unit_amount FROM prices WHERE active=1").get().unit_amount, 25000);
+    // Sale control hides the offer from the public catalog and reopens it.
+    assert.equal((await f.call('/v1/catalog').then(r => r.json())).items.length, 1);
+    assert.equal((await admin('/v1/admin/catalog/lifecycle/lifetime_notes/sale', { enabled: false, reason: 'Pause sales' })).status, 200);
+    assert.equal((await f.call('/v1/catalog').then(r => r.json())).items.length, 0);
+    await admin('/v1/admin/catalog/lifecycle/lifetime_notes/sale', { enabled: true, reason: 'Resume sales' });
+    assert.equal((await f.call('/v1/catalog').then(r => r.json())).items.length, 1);
+    const user = await f.login('user-z');
+    assert.equal((await user('/v1/admin/catalog/lifetime-overrides', { app_id: 'notes', currency: 'hkd', unit_amount: 1, tax_behavior: 'unspecified', reason: 'hack', expected_version: 2 })).status, 403);
   } finally { stripe.restore(); f.sqlite.close(); }
 });

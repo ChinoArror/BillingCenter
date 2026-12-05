@@ -5,14 +5,23 @@ import { checkoutCurrency } from './currency.mjs';
 
 const validCode = /^[A-Za-z0-9_-]{1,128}$/;
 const validOperation = /^[A-Za-z0-9_-]{12,128}$/;
-const eligible = `p.kind = 'lifetime_access' AND p.state = 'live' AND a.status = 'active' AND a.access_model = 'lifetime'
+const eligible = `p.kind = 'lifetime_access' AND p.state = 'live' AND p.sale_enabled = 1 AND a.status = 'active' AND a.access_model = 'lifetime'
   AND r.active = 1 AND r.billing_interval IS NULL AND r.unit_amount > 0 AND r.currency = '${checkoutCurrency}'
   AND p.generation = r.product_generation
   AND p.stripe_account = r.stripe_account AND p.stripe_mode = r.stripe_mode`;
+// Subscription offers: an active plan of a subscription-model App with an enabled monthly or annual price.
+export const eligibleSubscription = `p.kind = 'subscription_plan' AND p.state = 'live' AND p.sale_enabled = 1 AND a.status = 'active'
+  AND a.access_model = 'subscription' AND r.active = 1 AND r.billing_interval IN ('month','year') AND r.unit_amount > 0
+  AND r.currency = '${checkoutCurrency}' AND p.generation = r.product_generation
+  AND p.stripe_account = r.stripe_account AND p.stripe_mode = r.stripe_mode
+  AND EXISTS (SELECT 1 FROM subscription_plans s WHERE s.product_id = p.product_id AND s.state = 'active')`;
+const activeSubscription = `SELECT 1 FROM subscriptions s WHERE s.user_uuid = ? AND s.app_id = p.app_id
+  AND s.status IN ('active','trialing','past_due','incomplete')`;
 const purchasable = `EXISTS (SELECT 1 FROM prices r JOIN products p ON p.product_id = r.product_id
   JOIN registered_apps a ON a.app_id = p.app_id WHERE r.price_code = orders.price_code AND r.version = orders.price_version
   AND r.stripe_account = orders.stripe_account AND r.stripe_mode = orders.stripe_mode
-  AND p.product_id = orders.product_id AND p.generation = orders.product_generation AND ${eligible})`;
+  AND p.product_id = orders.product_id AND p.generation = orders.product_generation
+  AND ((orders.order_kind = 'lifetime' AND ${eligible}) OR (orders.order_kind = 'subscription' AND ${eligibleSubscription})))`;
 const json = value => Response.json(value, { headers: noStore });
 const now = () => Math.floor(Date.now() / 1000);
 
@@ -51,7 +60,7 @@ async function customer(env, stripe, userUuid) {
 
 function hasAssociation(item, order) {
   return item?.object === 'checkout.session' && /^cs_[A-Za-z0-9_]{1,125}$/.test(item.id ?? '') && stripeModeMatches(item, order.stripe_mode)
-    && item.mode === 'payment' && item.customer === order.stripe_customer_id && item.client_reference_id === order.order_id
+    && item.mode === (order.order_kind === 'subscription' ? 'subscription' : 'payment') && item.customer === order.stripe_customer_id && item.client_reference_id === order.order_id
     && item.metadata?.aryuki_service === 'billing' && item.metadata.aryuki_order_id === order.order_id
     && (!order.stripe_session_id || order.stripe_session_id === item.id);
 }
@@ -97,14 +106,18 @@ export async function startCheckout(env, stripe, userUuid, input, publicOrigin) 
   const timestamp = now();
   await db.prepare(`INSERT INTO orders (order_id, stripe_account, stripe_mode, user_uuid, operation_id, request_fingerprint,
     product_id, product_generation, price_code, price_version, stripe_price_id, app_id, quantity, currency, unit_amount,
-    checkout_state, created_at, updated_at)
+    checkout_state, created_at, updated_at, order_kind, plan_id)
     SELECT ?, r.stripe_account, r.stripe_mode, ?, ?, ?, p.product_id, p.generation, r.price_code, r.version,
-      r.stripe_price_id, a.app_id, 1, r.currency, r.unit_amount, 'pending', ?, ?
+      r.stripe_price_id, a.app_id, 1, r.currency, r.unit_amount, 'pending', ?, ?,
+      CASE WHEN r.billing_interval IS NULL THEN 'lifetime' ELSE 'subscription' END,
+      (SELECT s.plan_id FROM subscription_plans s WHERE s.product_id = p.product_id)
     FROM prices r JOIN products p ON p.product_id = r.product_id JOIN registered_apps a ON a.app_id = p.app_id
-    WHERE r.price_code = ? AND r.stripe_account = ? AND r.stripe_mode = ? AND ${eligible}
-      AND NOT EXISTS (SELECT 1 FROM app_entitlements WHERE user_uuid = ? AND app_id = p.app_id AND permanent = 1 AND revoked_at IS NULL)
+    WHERE r.price_code = ? AND r.stripe_account = ? AND r.stripe_mode = ?
+      AND ((r.billing_interval IS NULL AND ${eligible}
+          AND NOT EXISTS (SELECT 1 FROM app_entitlements WHERE user_uuid = ? AND app_id = p.app_id AND permanent = 1 AND revoked_at IS NULL))
+        OR (r.billing_interval IS NOT NULL AND ${eligibleSubscription} AND NOT EXISTS (${activeSubscription})))
     ON CONFLICT DO NOTHING`)
-    .bind(orderId, userUuid, operation, fingerprint, timestamp, timestamp, priceCode, env.STRIPE_ACCOUNT_ID, env.STRIPE_WEBHOOK_MODE, userUuid).run();
+    .bind(orderId, userUuid, operation, fingerprint, timestamp, timestamp, priceCode, env.STRIPE_ACCOUNT_ID, env.STRIPE_WEBHOOK_MODE, userUuid, userUuid).run();
   const order = await orderByOperation(env, userUuid, operation);
   if (!order) return apiError('offer_unavailable', 409);
   if (order.request_fingerprint !== fingerprint) return apiError('idempotency_conflict', 409);
@@ -153,6 +166,15 @@ export async function settleCheckoutEvent(env, stripe, event) {
     .bind(orderId, env.STRIPE_ACCOUNT_ID, env.STRIPE_WEBHOOK_MODE).first();
   if (!order) return;
   if (session.id !== event.stripe_object_id || !hasAssociation(session, order)) throw new Error('Mismatched Checkout association');
+  if (order.order_kind === 'subscription') {
+    if (session.status === 'expired' || session.status !== 'complete') {
+      if (session.status === 'expired') await db.prepare(`UPDATE orders SET stripe_session_id = ?, checkout_state = 'expired', checkout_url = NULL,
+        payment_status = 'failed', updated_at = ? WHERE order_id = ? AND payment_status <> 'paid'`).bind(session.id, now(), orderId).run();
+      return;
+    }
+    const { settleSubscriptionCheckout } = await import('../subscriptions.mjs');
+    return settleSubscriptionCheckout(env, stripe, session, order);
+  }
   if (session.status === 'expired') {
     await db.prepare(`UPDATE orders SET stripe_session_id = ?, checkout_state = 'expired', checkout_url = NULL,
       payment_status = 'failed', updated_at = ? WHERE order_id = ? AND payment_status <> 'paid'`)

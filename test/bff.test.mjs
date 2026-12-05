@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { readFileSync } from 'node:fs';
+import { readFileSync, readdirSync } from 'node:fs';
 import { DatabaseSync } from 'node:sqlite';
 import test from 'node:test';
 import worker from '../src/index.mjs';
@@ -10,8 +10,12 @@ const userId = 'user-a';
 
 function fixture() {
   const sqlite = new DatabaseSync(':memory:');
-  for (const file of ['0001_billing_core.sql','0003_catalog.sql','0004_account_service.sql','0007_catalog_presentation.sql']) {
+  for (const file of ['0001_billing_core.sql', '0003_catalog.sql', '0004_account_service.sql', '0007_catalog_presentation.sql']) {
     sqlite.exec(readFileSync(new URL('../migrations/' + file, import.meta.url), 'utf8'));
+  }
+  // V2.4 0020 adds columns to tables this subset fixture owns; statements for tables outside the subset are skipped.
+  for (const statement of readFileSync(new URL('../migrations/0020_subscriptions_pricing_ai_models.sql', import.meta.url), 'utf8').split(/;\s*\n/)) {
+    try { sqlite.exec(statement); } catch (error) { if (!/no such table/.test(String(error.message))) throw error; }
   }
   let revoked = false;
   const calls = [];
@@ -97,8 +101,8 @@ test('Billing login validates callback state, keeps provider tokens out of cooki
 test('catalog admin independently configures listing and detail with scope checks, revisions and audit', async () => {
   const f = fixture();
   try {
-    f.sqlite.exec(`INSERT INTO products VALUES ('sample',NULL,'Base title','Base description','lifetime_access',1,'live','acct_fixture','test','prod_example');
-      INSERT INTO prices VALUES ('sample-offer',1,'sample',1,'hkd',950,NULL,'acct_fixture','test','price_example',1);`);
+    f.sqlite.exec(`INSERT INTO products (product_id,app_id,name,description,kind,generation,state,stripe_account,stripe_mode,stripe_product_id) VALUES ('sample',NULL,'Base title','Base description','lifetime_access',1,'live','acct_fixture','test','prod_example');
+      INSERT INTO prices (price_code,version,product_id,product_generation,currency,unit_amount,billing_interval,stripe_account,stripe_mode,stripe_price_id,active) VALUES ('sample-offer',1,'sample',1,'hkd',950,NULL,'acct_fixture','test','price_example',1);`);
     const start = await f.call('/auth/login');
     const browser = start.headers.get('set-cookie').split(';')[0];
     const state = new URL(start.headers.get('location')).searchParams.get('state');

@@ -24,6 +24,76 @@ export async function currentDefaultPrice(env) {
   return env.DB.prepare('SELECT * FROM default_lifetime_prices ORDER BY version DESC LIMIT 1').bind().first();
 }
 
+async function currentOverride(env, appId) {
+  const row = await env.DB.prepare('SELECT * FROM app_lifetime_price_overrides WHERE app_id=? ORDER BY version DESC LIMIT 1').bind(appId).first();
+  return row?.unit_amount ? row : null;
+}
+
+// The price a lifetime product is provisioned at: the App override when one is set, otherwise the
+// platform default. Changing either never edits existing prices; it applies on the next provisioning.
+export async function effectiveLifetimePrice(env, appId) {
+  const override = await currentOverride(env, appId);
+  if (override) return { ref: `override:${appId}:v${override.version}`, source: 'override', version: override.version,
+    currency: override.currency, unit_amount: override.unit_amount, tax_behavior: override.tax_behavior };
+  const price = await currentDefaultPrice(env);
+  return price ? { ref: `default:v${price.version}`, source: 'default', version: price.version, currency: price.currency,
+    unit_amount: price.unit_amount, tax_behavior: price.tax_behavior } : null;
+}
+
+async function lifetimeOverrides(request, env, principal) {
+  if (request.method === 'GET') {
+    const { results } = await env.DB.prepare(`SELECT o.* FROM app_lifetime_price_overrides o WHERE o.version =
+      (SELECT MAX(version) FROM app_lifetime_price_overrides i WHERE i.app_id=o.app_id) ORDER BY o.app_id`).bind().all();
+    return json({ items: results.filter(row => row.unit_amount !== null), default_price: await currentDefaultPrice(env), checkout_currency: checkoutCurrency });
+  }
+  const body = await readJsonBody(request, 2048);
+  const clearing = body?.unit_amount === null;
+  if (!body || typeof body.app_id !== 'string' || !productPattern.test(body.app_id) || !validReason(body.reason)
+      || !Number.isSafeInteger(body.expected_version) || body.expected_version < 0
+      || (!clearing && (body.currency !== checkoutCurrency || !Number.isSafeInteger(body.unit_amount) || body.unit_amount <= 0
+        || body.unit_amount > 100_000_000 || !['unspecified','inclusive','exclusive'].includes(body.tax_behavior)))) {
+    return apiError('invalid_lifetime_override', 400);
+  }
+  const app = await env.DB.prepare("SELECT access_model FROM registered_apps WHERE app_id=? AND app_id<>'billing'").bind(body.app_id).first();
+  if (!app) return apiError('app_not_found', 404);
+  const latest = await env.DB.prepare('SELECT MAX(version) AS v FROM app_lifetime_price_overrides WHERE app_id=?').bind(body.app_id).first();
+  if ((latest?.v ?? 0) !== body.expected_version) return apiError('lifetime_override_version_conflict', 409);
+  const version = body.expected_version + 1;
+  try {
+    await env.DB.batch([
+      env.DB.prepare(`INSERT INTO app_lifetime_price_overrides (app_id,version,currency,unit_amount,tax_behavior,created_by,reason) VALUES (?,?,?,?,?,?,?)`)
+        .bind(body.app_id, version, clearing ? null : body.currency, clearing ? null : body.unit_amount, clearing ? null : body.tax_behavior,
+          principal.userUuid, body.reason.trim()),
+      env.DB.prepare('INSERT INTO billing_admin_audit (id,actor,action,target,reason,detail_json) VALUES (?,?,?,?,?,?)')
+        .bind(crypto.randomUUID(), principal.userUuid, clearing ? 'catalog.lifetime_override_clear' : 'catalog.lifetime_override', body.app_id,
+          body.reason.trim(), JSON.stringify({ version, currency: body.currency ?? null, unit_amount: body.unit_amount, tax_behavior: body.tax_behavior ?? null })),
+    ]);
+  } catch { return apiError('lifetime_override_version_conflict', 409); }
+  return json({ app_id: body.app_id, version, effective: await effectiveLifetimePrice(env, body.app_id) }, 201);
+}
+
+async function setSale(env, productId, principal, reason, enabled) {
+  if (typeof enabled !== 'boolean') return apiError('invalid_request', 400);
+  const product = await env.DB.prepare('SELECT product_id FROM products WHERE product_id=?').bind(productId).first();
+  if (!product) return apiError('product_not_found', 404);
+  await env.DB.batch([
+    env.DB.prepare('UPDATE products SET sale_enabled=? WHERE product_id=?').bind(Number(enabled), productId),
+    env.DB.prepare('INSERT INTO billing_admin_audit (id,actor,action,target,reason,detail_json) VALUES (?,?,?,?,?,?)')
+      .bind(crypto.randomUUID(), principal.userUuid, enabled ? 'catalog.sale_on' : 'catalog.sale_off', productId, reason, null),
+  ]);
+  // Hidden products keep existing open Checkout sessions out of reach as well.
+  if (!enabled) {
+    const now = epoch();
+    const stripe = stripeClient(env);
+    const { results } = await env.DB.prepare("SELECT order_id,stripe_session_id FROM orders WHERE product_id=? AND checkout_state='open'").bind(productId).all();
+    for (const order of results) {
+      await env.DB.prepare("UPDATE orders SET checkout_state='held', checkout_url=NULL, updated_at=? WHERE order_id=? AND checkout_state='open'").bind(now, order.order_id).run();
+      if (stripe && order.stripe_session_id) { try { await stripe.expireSession(order.stripe_session_id); } catch { /* reconciled later */ } }
+    }
+  }
+  return json({ product_id: productId, sale_enabled: enabled });
+}
+
 async function defaultPrice(request, env, principal) {
   if (request.method === 'GET') {
     const { results } = await env.DB.prepare('SELECT * FROM default_lifetime_prices ORDER BY version DESC LIMIT 20').bind().all();
@@ -51,16 +121,20 @@ async function defaultPrice(request, env, principal) {
 }
 
 async function lifecycleList(env) {
-  const { results } = await env.DB.prepare(`SELECT p.product_id,p.app_id,p.name,p.kind,p.generation,p.state,p.stripe_product_id,
-      (SELECT json_object('price_code',r.price_code,'version',r.version,'currency',r.currency,'unit_amount',r.unit_amount)
+  const { results } = await env.DB.prepare(`SELECT p.product_id,p.app_id,p.name,p.kind,p.generation,p.state,p.stripe_product_id,p.sale_enabled,
+      (SELECT json_object('price_code',r.price_code,'version',r.version,'currency',r.currency,'unit_amount',r.unit_amount,'pricing_ref',r.pricing_ref)
         FROM prices r WHERE r.product_id=p.product_id AND r.active=1) AS active_price,
       j.retire_after, j.state AS retirement_state, j.reason AS retirement_reason,
       (SELECT state FROM catalog_commands c WHERE c.product_id=p.product_id AND c.command='provision_lifetime'
         ORDER BY c.updated_at DESC LIMIT 1) AS provisioning_state
     FROM products p LEFT JOIN product_retirement_jobs j ON j.product_id=p.product_id AND j.generation=p.generation
-    ORDER BY p.app_id,p.product_id LIMIT 300`).bind().all();
-  return json({ items: results.map(row => ({ ...row, active_price: row.active_price ? JSON.parse(row.active_price) : null })),
-    default_price: await currentDefaultPrice(env) });
+    WHERE p.kind='lifetime_access' ORDER BY p.app_id,p.product_id LIMIT 300`).bind().all();
+  const items = [];
+  for (const row of results) {
+    const effective = row.app_id ? await effectiveLifetimePrice(env, row.app_id) : null;
+    items.push({ ...row, sale_enabled: row.sale_enabled === 1, active_price: row.active_price ? JSON.parse(row.active_price) : null, effective_price: effective });
+  }
+  return json({ items, default_price: await currentDefaultPrice(env) });
 }
 
 // Provisions (or resumes provisioning of) the Stripe Product and one-time Price for a lifetime
@@ -72,7 +146,7 @@ export async function provisionLifetime(env, productId, operator) {
   if (!product || product.kind !== 'lifetime_access') return { error: 'lifetime_product_not_found', status: 404 };
   if (product.app_status !== 'active' || product.access_model !== 'lifetime') return { error: 'app_not_lifetime', status: 409 };
   if (!['draft','live'].includes(product.state)) return { error: 'product_not_provisionable', status: 409 };
-  const price = await currentDefaultPrice(env);
+  const price = await effectiveLifetimePrice(env, product.app_id);
   const commandId = `provision:${productId}:${product.generation}`;
   await env.DB.prepare(`INSERT INTO catalog_commands (command_id,app_id,product_id,command,generation,state,detail_json)
     VALUES (?,?,?,'provision_lifetime',?,'pending',?) ON CONFLICT(command_id) DO NOTHING`)
@@ -109,16 +183,20 @@ export async function provisionLifetime(env, productId, operator) {
     }
     const priceCode = 'lifetime-' + product.app_id;
     const existing = await env.DB.prepare('SELECT * FROM prices WHERE product_id=? AND product_generation=? AND active=1').bind(productId, product.generation).first();
-    if (!existing || existing.version !== price.version) {
-      const created = await stripe.createPrice(stripeProduct, productId, product.generation, price.version, price.currency, price.unit_amount, price.tax_behavior);
+    const existingRef = existing ? (existing.pricing_ref ?? `default:v${existing.version}`) : null;
+    if (!existing || existingRef !== price.ref) {
+      // Price rows are versioned per price code; the next version number is stable across retries,
+      // so a retried Stripe call reuses the same idempotency key.
+      const next = ((await env.DB.prepare('SELECT MAX(version) AS v FROM prices WHERE price_code=?').bind(priceCode).first())?.v ?? 0) + 1;
+      const created = await stripe.createPrice(stripeProduct, productId, product.generation, next, price.currency, price.unit_amount, price.tax_behavior);
       if (!/^price_/.test(created?.id ?? '') || created.unit_amount !== price.unit_amount || created.currency !== price.currency) throw new Error('Unexpected Stripe price');
       await env.DB.batch([
         env.DB.prepare('UPDATE prices SET active=0 WHERE price_code=? AND active=1').bind(priceCode),
         env.DB.prepare(`INSERT INTO prices (price_code,version,product_id,product_generation,currency,unit_amount,billing_interval,
-          stripe_account,stripe_mode,stripe_price_id,active) VALUES (?,?,?,?,?,?,NULL,?,?,?,1)
+          stripe_account,stripe_mode,stripe_price_id,active,pricing_ref) VALUES (?,?,?,?,?,?,NULL,?,?,?,1,?)
           ON CONFLICT(price_code,version) DO UPDATE SET active=1`)
-          .bind(priceCode, price.version, productId, product.generation, price.currency, price.unit_amount,
-            env.STRIPE_ACCOUNT_ID, env.STRIPE_WEBHOOK_MODE, created.id),
+          .bind(priceCode, next, productId, product.generation, price.currency, price.unit_amount,
+            env.STRIPE_ACCOUNT_ID, env.STRIPE_WEBHOOK_MODE, created.id, price.ref),
       ]);
     }
     await env.DB.batch([
@@ -225,17 +303,23 @@ export async function runRetirementJobs(env, limit = 5) {
 
 // Cron: resume provisioning commands that are pending and whose default price now exists.
 export async function resumeProvisioning(env, limit = 5) {
-  if (env.CATALOG_AUTO_PROVISION !== 'true' || !stripeClient(env) || !await currentDefaultPrice(env)) return;
+  if (env.CATALOG_AUTO_PROVISION !== 'true' || !stripeClient(env)) return;
   const { results } = await env.DB.prepare(`SELECT p.product_id FROM products p JOIN registered_apps a ON a.app_id=p.app_id
     WHERE p.kind='lifetime_access' AND p.state='draft' AND a.status='active' AND a.access_model='lifetime' LIMIT ?`).bind(limit).all();
   for (const row of results) { try { await provisionLifetime(env, row.product_id, 'system'); } catch { /* Next scan. */ } }
 }
 
 export async function productLifecycleAdmin(path, request, env, ingress) {
-  const action = /^\/v1\/admin\/catalog\/lifecycle(?:\/([A-Za-z0-9_-]{1,128})\/(provision|retire|restore))?$/.exec(path);
-  if (path !== '/v1/admin/catalog/default-price' && !action) return null;
+  const action = /^\/v1\/admin\/catalog\/lifecycle(?:\/([A-Za-z0-9_-]{1,128})\/(provision|retire|restore|sale))?$/.exec(path);
+  if (path !== '/v1/admin/catalog/default-price' && path !== '/v1/admin/catalog/lifetime-overrides' && !action) return null;
   try {
     const writing = request.method !== 'GET';
+    if (path === '/v1/admin/catalog/lifetime-overrides') {
+      if (!['GET','POST'].includes(request.method)) return apiError('method_not_allowed', 405);
+      const principal = await requireScope(request, env, ingress, writing ? 'owner' : 'catalog:write');
+      if (principal instanceof Response) return principal;
+      return await lifetimeOverrides(request, env, principal);
+    }
     if (path === '/v1/admin/catalog/default-price') {
       if (!['GET','POST'].includes(request.method)) return apiError('method_not_allowed', 405);
       // Price changes are commercial decisions: owner only.
@@ -258,6 +342,7 @@ export async function productLifecycleAdmin(path, request, env, ingress) {
     if (!productPattern.test(productId)) return apiError('product_not_found', 404);
     if (action[2] === 'retire') return await retire(env, productId, principal, body.reason.trim());
     if (action[2] === 'restore') return await restore(env, productId, principal, body.reason.trim());
+    if (action[2] === 'sale') return await setSale(env, productId, principal, body.reason.trim(), body.enabled);
     const result = await provisionLifetime(env, productId, principal.userUuid);
     await audit(env, principal.userUuid, 'catalog.provision', productId, body.reason.trim(), { result: result.state ?? result.error });
     return result.error ? apiError(result.error, result.status) : json({ product_id: productId, ...result });

@@ -1,5 +1,6 @@
 import { refundEventObject } from './refunds.mjs';
 import { disputeEventObject } from './disputes.mjs';
+import { subscriptionEventObject } from '../subscriptions.mjs';
 
 const encoder = new TextEncoder();
 const decoder = new TextDecoder('utf-8', { fatal: true });
@@ -104,7 +105,7 @@ export async function receiveStripeWebhook(request, env) {
   const checkout = checkoutEvents.has(event.type) && object?.object === 'checkout.session'
     && object.metadata?.aryuki_service === 'billing'
     && /^[A-Za-z0-9_-]{12,128}$/.test(object.metadata?.aryuki_order_id ?? '');
-  if (!checkout && !refundEventObject(event) && !disputeEventObject(event)) {
+  if (!checkout && !refundEventObject(event) && !disputeEventObject(event) && !subscriptionEventObject(event)) {
     return Response.json({ received: true, ignored: true }, { headers });
   }
   const objectId = object.id;

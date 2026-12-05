@@ -10,14 +10,18 @@ test('the public catalog only exposes current-generation prices for active produ
     for (const name of ['0001_billing_core.sql', '0003_catalog.sql', '0007_catalog_presentation.sql']) {
       db.exec(readFileSync(new URL(`../migrations/${name}`, import.meta.url), 'utf8'));
     }
+    // V2.4 0020 adds columns to tables this subset fixture owns; statements for tables outside the subset are skipped.
+    for (const statement of readFileSync(new URL('../migrations/0020_subscriptions_pricing_ai_models.sql', import.meta.url), 'utf8').split(/;\s*\n/)) {
+      try { db.exec(statement); } catch (error) { if (!/no such table/.test(String(error.message))) throw error; }
+    }
     db.exec(`
       INSERT INTO registered_apps VALUES ('app',1,'lifetime','active');
-      INSERT INTO products VALUES ('p','app','A fixture','A description','lifetime_access',2,'live','acct_catalog','live','prod_fixture');
-      INSERT INTO prices VALUES ('obsolete',1,'p',1,'hkd',120,NULL,'acct_catalog','live','price_obsolete',1);
-      INSERT INTO prices VALUES ('sandbox',1,'p',2,'hkd',120,NULL,'acct_catalog','test','price_test',1);
-      INSERT INTO prices VALUES ('other-account',1,'p',2,'hkd',120,NULL,'acct_other','live','price_other',1);
-      INSERT INTO prices VALUES ('current',1,'p',2,'hkd',120,NULL,'acct_catalog','live','price_current',1);
-      INSERT INTO prices VALUES ('foreign',1,'p',2,'usd',120,NULL,'acct_catalog','live','price_foreign',1);
+      INSERT INTO products (product_id,app_id,name,description,kind,generation,state,stripe_account,stripe_mode,stripe_product_id) VALUES ('p','app','A fixture','A description','lifetime_access',2,'live','acct_catalog','live','prod_fixture');
+      INSERT INTO prices (price_code,version,product_id,product_generation,currency,unit_amount,billing_interval,stripe_account,stripe_mode,stripe_price_id,active) VALUES ('obsolete',1,'p',1,'hkd',120,NULL,'acct_catalog','live','price_obsolete',1);
+      INSERT INTO prices (price_code,version,product_id,product_generation,currency,unit_amount,billing_interval,stripe_account,stripe_mode,stripe_price_id,active) VALUES ('sandbox',1,'p',2,'hkd',120,NULL,'acct_catalog','test','price_test',1);
+      INSERT INTO prices (price_code,version,product_id,product_generation,currency,unit_amount,billing_interval,stripe_account,stripe_mode,stripe_price_id,active) VALUES ('other-account',1,'p',2,'hkd',120,NULL,'acct_other','live','price_other',1);
+      INSERT INTO prices (price_code,version,product_id,product_generation,currency,unit_amount,billing_interval,stripe_account,stripe_mode,stripe_price_id,active) VALUES ('current',1,'p',2,'hkd',120,NULL,'acct_catalog','live','price_current',1);
+      INSERT INTO prices (price_code,version,product_id,product_generation,currency,unit_amount,billing_interval,stripe_account,stripe_mode,stripe_price_id,active) VALUES ('foreign',1,'p',2,'usd',120,NULL,'acct_catalog','live','price_foreign',1);
     `);
     const env = {
       STRIPE_ACCOUNT_ID: 'acct_catalog', STRIPE_WEBHOOK_MODE: 'live',
