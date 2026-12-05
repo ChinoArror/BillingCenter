@@ -23,4 +23,6 @@ Review duplicate, incorrect, unfulfilled and other authorized refund requests by
 
 The dispute ledger verifies the original Charge, PaymentIntent and paid order. It shows evidence deadlines and current status. Submit evidence through the Stripe Dashboard. Dispute evidence, access changes and subscription refunds follow their separate approval rules. [Stripe Disputes API](https://docs.stripe.com/api/disputes/object) · [Stripe Refunds API](https://docs.stripe.com/api/refunds/create)
 
+The scheduled reconciliation first checks signed receipts and then inspects older unpaid Checkout orders. It looks up the existing Stripe Session by ID or by a verified customer and matching Aryuki operation metadata. A recovered open Session requires the original quote, line item and live product generation before reusing the URL. Retired or mismatched open sessions are held and expired when Stripe permits. No matching record or an ambiguous result leaves the original intent pending without a second create request. [Stripe Checkout Sessions API](https://docs.stripe.com/api/checkout/sessions/list)
+
 Disable STRIPE_CHECKOUT_ENABLED to stop creating new Checkout sessions. Leave the webhook and reconciliation active for in-flight payments and refunds.

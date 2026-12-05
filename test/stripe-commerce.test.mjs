@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { DatabaseSync } from 'node:sqlite';
 import test from 'node:test';
-import { startCheckout, settleCheckoutEvent } from '../src/stripe/checkout.mjs';
+import { startCheckout, settleCheckoutEvent,reconcileCheckoutOrders } from '../src/stripe/checkout.mjs';
 import { settleRefundEvent } from '../src/stripe/refunds.mjs';
 import { settleDisputeEvent } from '../src/stripe/disputes.mjs';
 import { requestRefund,drainRefundCommands } from '../src/stripe/refund-commands.mjs';
@@ -188,8 +188,14 @@ test('a lost Stripe response does not create another session the next day, and r
     f.sqlite.exec('UPDATE orders SET created_at = created_at - 86401');
     assert.equal((await f.start()).status,503);
     assert.equal(f.attempts(),1);
+    f.stripe.findCheckoutSession=async()=>f.session();
+    f.sqlite.exec('UPDATE orders SET updated_at=0');
+    await reconcileCheckoutOrders(f.env,f.stripe);
+    assert.equal((await f.start()).status,200);
+    assert.equal(f.attempts(),1);
     f.session().payment_status='paid'; f.session().status='complete';
-    await f.settle();
+    f.sqlite.exec('UPDATE orders SET updated_at=0');
+    await reconcileCheckoutOrders(f.env,f.stripe);
     assert.equal(f.sqlite.prepare('SELECT fulfillment_status FROM orders').get().fulfillment_status,'fulfilled');
   } finally { f.sqlite.close(); }
   const retiring = fixture();

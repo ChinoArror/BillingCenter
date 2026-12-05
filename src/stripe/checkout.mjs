@@ -60,6 +60,12 @@ function hasQuote(item, order) {
   return item.currency === order.currency && item.amount_total === order.unit_amount * order.quantity;
 }
 
+function hasOrderLine(item,order) {
+  const lines=item.line_items;
+  return lines && !lines.has_more && lines.data?.length===1 && lines.data[0].price?.id===order.stripe_price_id
+    && lines.data[0].quantity===order.quantity;
+}
+
 function hostedUrl(value) {
   try {
     const url = new URL(value);
@@ -161,12 +167,10 @@ export async function settleCheckoutEvent(env, stripe, event) {
       WHERE order_id = ? AND payment_status <> 'paid'`).bind(session.id, outcome, now(), orderId).run();
     return;
   }
-  const lines = session.line_items;
   const paymentIntent = session.payment_intent;
   if (!hasQuote(session, order) || !/^pi_[A-Za-z0-9_]{1,125}$/.test(paymentIntent ?? '')
       || (order.stripe_payment_intent_id && order.stripe_payment_intent_id !== paymentIntent)
-      || !lines || lines.has_more || lines.data?.length !== 1 || lines.data[0].price?.id !== order.stripe_price_id
-      || lines.data[0].quantity !== order.quantity) throw new Error('Unexpected Checkout settlement totals');
+      || !hasOrderLine(session,order)) throw new Error('Unexpected Checkout settlement totals');
   await db.batch([
     db.prepare(`UPDATE orders SET stripe_session_id = ?, stripe_payment_intent_id = ?, checkout_state = 'complete', checkout_url = NULL,
       payment_status = 'paid', updated_at = ? WHERE order_id = ? AND (stripe_session_id IS NULL OR stripe_session_id = ?)
@@ -185,6 +189,43 @@ export async function settleCheckoutEvent(env, stripe, event) {
     ) THEN 'fulfilled' ELSE 'manual_review' END, updated_at = ?
     WHERE order_id = ? AND payment_status = 'paid'`).bind(now(), orderId),
   ]);
+}
+
+export async function reconcileCheckoutOrders(env,stripe) {
+  if (!stripe) return;
+  const db=env.DB;
+  const cutoff=now()-300;
+  const candidate=`payment_status='unpaid' AND stripe_customer_id IS NOT NULL AND updated_at<=?
+    AND checkout_state IN ('dispatching','unknown','held','open','complete')`;
+  const {results}=await db.prepare(`SELECT order_id FROM orders WHERE stripe_account=? AND stripe_mode=? AND ${candidate}
+    ORDER BY updated_at,order_id LIMIT 5`).bind(env.STRIPE_ACCOUNT_ID,env.STRIPE_WEBHOOK_MODE,cutoff).all();
+  for (const entry of results) {
+    const order=await db.prepare(`UPDATE orders SET updated_at=? WHERE order_id=? AND ${candidate} RETURNING *`)
+      .bind(now(),entry.order_id,cutoff).first();
+    if (!order) continue;
+    try {
+      const located=order.stripe_session_id ? await stripe.getSession(order.stripe_session_id) : await stripe.findCheckoutSession(order);
+      if (!hasAssociation(located,order)) continue;
+      const item=located.status==='open' && !located.line_items ? await stripe.getSession(located.id) : located;
+      if (!hasAssociation(item,order)) continue;
+      if (item.status==='expired' || item.status==='complete') {
+        await settleCheckoutEvent(env,stripe,{stripe_object_id:item.id});
+        continue;
+      }
+      if (item.status!=='open') continue;
+      const url=hostedUrl(item.url);
+      const current=hasQuote(item,order) && hasOrderLine(item,order) && url && await db.prepare(`UPDATE orders SET stripe_session_id=?,checkout_url=?,checkout_state='open'
+        WHERE order_id=? AND payment_status='unpaid' AND checkout_state IN ('dispatching','unknown','open') AND ${purchasable}
+        AND (stripe_session_id IS NULL OR stripe_session_id=?) RETURNING order_id`).bind(item.id,url,order.order_id,item.id).first();
+      if (current) continue;
+      const held=await db.prepare(`UPDATE orders SET stripe_session_id=?,checkout_state='held',checkout_url=NULL
+        WHERE order_id=? AND payment_status='unpaid' AND checkout_state IN ('dispatching','unknown','open','held')
+        AND (stripe_session_id IS NULL OR stripe_session_id=?) RETURNING order_id`).bind(item.id,order.order_id,item.id).first();
+      if (held) await closeHeld(env,stripe,order.order_id,item.id);
+    } catch {
+      // Ambiguous or unavailable provider data never authorizes another Checkout creation.
+    }
+  }
 }
 
 export async function commerceRoute(path, request, env, ingress) {

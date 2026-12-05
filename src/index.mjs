@@ -3,7 +3,7 @@ import { rejectIngress, resolveIngress } from './ingress.mjs';
 import { readCatalog } from './catalog.mjs';
 import { accountPrincipal, accountRoute, billingAdminScopes, noStore, workspacePath } from './account-session.mjs';
 import { accountData } from './account-data.mjs';
-import { commerceRoute } from './stripe/checkout.mjs';
+import { commerceRoute,reconcileCheckoutOrders } from './stripe/checkout.mjs';
 import { listRefunds } from './stripe/refunds.mjs';
 import { listDisputes } from './stripe/disputes.mjs';
 import { adminRefundCommand,drainRefundCommands } from './stripe/refund-commands.mjs';
@@ -122,8 +122,10 @@ export default {
     });
   },
   async scheduled(_event, env) {
-    await drainStripeInbox(env);
-    await drainRefundCommands(env,stripeClient(env));
+    const stripe=stripeClient(env);
+    await drainStripeInbox(env,stripe);
+    await reconcileCheckoutOrders(env,stripe);
+    await drainRefundCommands(env,stripe);
     if (env.SIGNUP_GIFT_SERVICE_TOKEN) await fulfillSignupGifts(env.DB);
     if (env.RELEASE_MODE !== 'bootstrap') {
       const now = Math.floor(Date.now() / 1000);

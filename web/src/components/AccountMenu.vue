@@ -46,8 +46,8 @@ onUnmounted(()=>{cancelled=true;window.removeEventListener('focus',load);});
       <p>{{ owner?'Owner':admin?'Administrator':'Personal account' }}<template v-if="profile?.username && profile.username!==label"> · {{ profile.username }}</template></p>
     </div>
     <nav aria-label="Account actions">
-      <a :href="authRoot+(admin?'/dash':'/user/'+encodeURIComponent(uuid))">Manage Account</a>
-      <a :href="authRoot+(admin?'/admin/security':'/account/security')">Account Security</a>
+      <a :href="authRoot+(uuid==='admin'?'/dash':'/user/'+encodeURIComponent(uuid))">Manage Account</a>
+      <a :href="authRoot+(uuid==='admin'?'/admin/security':'/account/security')">Account Security</a>
       <a href="/user">Billing workspace</a>
       <a :href="admin?'/dash/notifications':'/user?view=settings'">Notification settings</a>
     </nav>

@@ -51,6 +51,28 @@ export function stripeClient(env) {
       await confirmAccount();
       return send('checkout/sessions/' + id + '?expand%5B%5D=line_items');
     },
+    async findCheckoutSession(order) {
+      if (!/^cus_[A-Za-z0-9_]+$/.test(order.stripe_customer_id ?? '')) throw new Error('Invalid Stripe customer');
+      await confirmAccount();
+      let cursor;
+      let match;
+      for (let page=0;page<5;page++) {
+        const query=new URLSearchParams({customer:order.stripe_customer_id,limit:'100',
+          'created[gte]':String(Math.max(0,order.created_at-60)),...(cursor?{starting_after:cursor}:{})});
+        const list=await send('checkout/sessions?'+query);
+        if (!Array.isArray(list.data)) throw new Error('Unexpected Checkout list');
+        for (const item of list.data) {
+          if (item.client_reference_id!==order.order_id || item.metadata?.aryuki_order_id!==order.order_id
+              || item.metadata?.aryuki_service!=='billing') continue;
+          if (match) throw new Error('Multiple matching Checkout sessions');
+          match=item;
+        }
+        if (!list.has_more) return match;
+        cursor=list.data.at(-1)?.id;
+        if (!sessionId.test(cursor??'')) throw new Error('Unexpected Checkout cursor');
+      }
+      throw new Error('Checkout list incomplete');
+    },
     async getRefund(id) {
       if (!/^re_[A-Za-z0-9_]{1,125}$/.test(id ?? '')) throw new Error('Invalid refund ID');
       await confirmAccount();
