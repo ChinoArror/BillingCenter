@@ -80,6 +80,8 @@ import AdminPricing from './components/AdminPricing.vue';
 import UserResetCards from './components/UserResetCards.vue';
 import UserSubscriptions from './components/UserSubscriptions.vue';
 import AdminSubscriptions from './components/AdminSubscriptions.vue';
+import UiToaster from './components/ui/UiToaster.vue';
+import UiConfirm from './components/ui/UiConfirm.vue';
 
 const VALID_SECTIONS: NavSection[] = ['billing', 'orders', 'usage', 'entitlements', 'notifications'];
 
@@ -792,5 +794,6 @@ onUnmounted(() => {
     @update:quantity="handleCheckoutQuantityChange"
     @submit="submitCheckout"
   />
-
+  <UiToaster />
+  <UiConfirm />
 </template>

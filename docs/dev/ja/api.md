@@ -84,9 +84,30 @@ Billing 管理者は AdminDash の「Subscriptions」で App ごとにサブス�
 
 有効なプランは `GET /v1/catalog` に `sub-<plan>-month` と `sub-<plan>-year` の価格コードで表示されます。購入は Billing サイトから同じ `POST /v1/checkout/session`（数量 1）を使います。同じ App で有効なサブスクリプションがある間は、2 つ目を開始できません。支払い済みの請求明細ごとに、期間終了日と猶予日数までの App アクセスが 1 回だけ付与されます。解約すると、アクセスは終了時刻までに制限されます。一覧は `GET /v1/me/subscriptions`（Billing セッションまたは Billing ベアラートークン）、または billing-sdk 0.1.0-alpha.3 の `BillingClient.subscriptions()` で取得します。アクセス判定には `entitlements` を使ってください。
 
+## 複数アカウント
+
+AuthCenter はブラウザーごとに最大 5 つのサインイン済みアカウントを保持します。AuthCenter または Billing のアバターメニュー、または `/accounts/choose` で、パスワードなしで切り替えられます。各アカウントはサーバー側に独自のセッションを持ち、ブラウザーには暗号化された HttpOnly のセッション参照リストだけが保存されます。ブラウザーに表示されるアカウント識別子は不透明な値です。切り替えとサインアウトのリンクはすべて署名付きで、約 10 分で期限切れになります。
+
+SubApp での対応は任意です。
+
+- `authorize` は `prompt=select_account`（アカウント選択）、`prompt=login`（アカウントの追加）、`prompt=none`（ページを表示せず `login_required` を返す）を受け付けます。指定できる値は 1 つだけです。
+- App セッションの主体（subject）は変わりません。リフレッシュしても、サインインしたアカウントのままです。
+- 切り替えを検知するには、登録済みのコールバックのオリジンから `GET /api/accounts/active?client_id=<app>` を呼び出します。応答は `{ signed_in, account_hint }` です。このヒントを、base64url(SHA-256(`<client_id>:<sub>`)) の先頭 22 文字と比較してください。一致しない場合は App セッションを削除し、新しいサインインを開始します。Billing はこの処理を `/auth/account-changed` で行います。
+- App が他のアカウントやその識別子を受け取ることはありません。
+
+auth-sdk `0.1.0-alpha.4`（リポジトリで準備済み、未公開）では、`authorizeUrl` に `prompt` が追加され、`accountHint`、`checkActiveAccount`、`watchActiveAccount`、`accountChooserUrl` が加わります。
+
 ## 買い切り価格
 
 App が Lifetime として登録または変換されると、Billing はプラットフォームの既定の買い切り価格（初期値 HKD 200、Stripe の金額 `20000`、1 回払い）で商品を準備します。管理者は既定価格の変更、App ごとの上書き価格の設定、販売の表示・非表示の切り替えができます。変更は次回の準備時、または明示的な「Apply price」で適用されます。既存の商品、完了済みの購入、付与済みのアクセスが遡って変わることはありません。
+
+既存（Legacy）の App は AuthCenter で変換します（**Applications → App → Convert to V2**）。ウィザードは 3 つのステップで構成されます。
+
+1. **Configure**：識別情報、コールバック、アクセスモデル（無料、買い切り、サブスクリプション、制限付き）、リソースメーター、ストレージポリシー、サービス認証情報を設定します。
+2. **Pricing**：Billing からプラットフォームの既定価格、App の上書き価格、サブスクリプションプランを読み込みます。理由を付けて上書き価格を保存するか、既定価格に戻せます。
+3. **Review**：取り消しできない変換の前に、商業的な影響（従来の許可、永続的な付与、商品、注文、ストレージ）を表示します。
+
+変換後に **Publish to Stripe** を実行すると、有効な金額で Stripe のライブ環境に Product と 1 回払いの Price が作成されます。顧客への請求は発生しません。繰り返し実行しても重複は作成されません。AuthCenter は非公開の Service Binding（`POST /v1/internal/apps/pricing`、アクション `read`、`set_override`、`provision`）で Billing に接続します。すべての変更は AuthCenter 管理者を `auth-admin:<id>` として監査記録に残します。サブスクリプションプランの価格は Billing の **Subscriptions** で管理します。
 
 ## AI モデルエイリアス
 

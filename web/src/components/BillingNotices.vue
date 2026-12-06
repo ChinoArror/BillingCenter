@@ -61,12 +61,15 @@ onUnmounted(()=>{
     <Bell :size="20" aria-hidden="true" />
     <span v-if="count" class="notice-count" aria-hidden="true">{{ count>99?'99+':count }}</span>
   </button>
-  <section :id="id" :popover="page?undefined:'auto'" :class="page?'ui-card section-stack':'account-popover'">
-    <h2>Notifications</h2>
+  <section :id="id" :popover="page?undefined:'auto'" :class="page?'ui-card section-stack':'menu-popover notice-popover'" aria-label="Notifications">
+    <header class="notice-head">
+      <h2>Notifications</h2>
+      <span v-if="count" class="status-pill status-pill--primary tabular">{{ count }} unread</span>
+    </header>
     <p v-if="error" role="status">{{ error }}</p>
     <p v-else-if="!data" role="status">Loading…</p>
     <p v-else-if="!data.items.length">No {{ page?'':'unread ' }}notifications.</p>
-    <button v-if="count" type="button" class="ui-button-secondary" :disabled="markBusy" @click="read()">Mark all as read</button>
+
     <ul v-if="data?.items.length" class="notice-list">
       <li v-for="item in data.items" :key="item.id">
         <div class="notice-title">
@@ -80,21 +83,32 @@ onUnmounted(()=>{
         <p>{{ item.body }}</p>
       </li>
     </ul>
-    <div class="notice-links">
-      <a v-if="!page" :href="fullUrl">View all notifications</a>
-      <a v-if="!admin" :href="settingsUrl">Notification settings</a>
-    </div>
+    <footer class="notice-foot">
+      <button v-if="count" type="button" class="ui-button-ghost" :disabled="markBusy" @click="read()"><Check :size="15" aria-hidden="true"/> Mark all as read</button>
+      <span class="notice-foot-links">
+        <a v-if="!admin" class="text-link" :href="settingsUrl">Settings</a>
+        <a v-if="!page" class="text-link" :href="fullUrl">View all</a>
+      </span>
+    </footer>
   </section>
 </template>
 
 <style scoped>
 .notice-button { position:relative; }
 .notice-count { position:absolute; inset-block-start:-.25rem; inset-inline-end:-.25rem; min-width:1.25rem; border-radius:1rem; padding-inline:.25rem; text-align:center; font-size:.7rem; line-height:1.25rem; font-weight:700; background:var(--danger); color:#181012; }
-.notice-list { list-style:none; margin:0; padding:0; }
-.notice-list li { border-block-end:1px solid var(--border); padding:.75rem 0; }
-.notice-list p { margin:.4rem 0 0; }
-.notice-title,.notice-links { display:flex; justify-content:space-between; gap:.5rem; }
-.notice-links { flex-wrap:wrap; }
-.notice-links a { display:inline-flex; align-items:center; min-height:44px; }
-.notice-meta { color:var(--text-secondary); font-size:.8rem; }
+.notice-popover { padding:0; gap:0; }
+.notice-popover > p { margin:0; padding:16px 18px; color:var(--text-secondary); }
+.notice-head { display:flex; align-items:center; justify-content:space-between; gap:.5rem; padding:14px 16px 12px; border-block-end:1px solid var(--divider); }
+.notice-head h2 { margin:0; font-size:15px; font-weight:650; }
+.notice-list { list-style:none; margin:0; padding:4px; max-block-size:min(26rem,60dvh); overflow:auto; }
+.notice-list li { padding:10px 12px; border-radius:10px; }
+.notice-list li + li { border-block-start:1px solid var(--divider); }
+.notice-list li:hover { background:var(--surface-alt); }
+.notice-list strong { font-weight:600; }
+.notice-list p { margin:.3rem 0 0; color:var(--text-secondary); font-size:13px; }
+.notice-title { display:flex; justify-content:space-between; gap:.5rem; }
+.notice-meta { color:var(--text-tertiary); font-size:12px; text-transform:capitalize; }
+.notice-foot { display:flex; align-items:center; justify-content:space-between; gap:.5rem; padding:8px 12px; border-block-start:1px solid var(--divider); background:var(--surface-alt); }
+.notice-foot-links { display:inline-flex; gap:16px; margin-inline-start:auto; }
+.notice-foot-links a { display:inline-flex; align-items:center; min-height:36px; }
 </style>

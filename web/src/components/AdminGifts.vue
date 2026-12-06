@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import UiDatePicker from './ui/UiDatePicker.vue';
 import { computed, onMounted, ref } from 'vue';
 import { adminGet, adminSend, commandKey, dateInputToEpoch, describeError, formatEpoch, resetKindLabels } from '../lib/admin-api';
 
@@ -116,16 +117,16 @@ onMounted(load);
       <div class="admin-grid" @change="preview = null">
         <fieldset class="section-stack"><legend>Extra AI Credits</legend>
           <label>Amount <input v-model.number="credits" class="ui-input" type="number" min="1"></label>
-          <label>Expires (optional) <input v-model="creditsExpiry" class="ui-input" type="date"></label>
+          <label><span>Expires (optional)</span> <UiDatePicker v-model="creditsExpiry" label="Expires (optional)" :min="new Date().toISOString().slice(0, 10)" /></label>
         </fieldset>
         <fieldset class="section-stack"><legend>Storage</legend>
           <label>MiB <input v-model.number="storageMiB" class="ui-input" type="number" min="1"></label>
-          <label>Expires (optional) <input v-model="storageExpiry" class="ui-input" type="date"></label>
+          <label><span>Expires (optional)</span> <UiDatePicker v-model="storageExpiry" label="Expires (optional)" :min="new Date().toISOString().slice(0, 10)" /></label>
         </fieldset>
         <fieldset class="section-stack"><legend>Reset cards</legend>
           <label>Type <select v-model="cardKind" class="ui-input"><option value="">None</option><option v-for="(label, key) in resetKindLabels" :key="key" :value="key">{{ label }}</option></select></label>
           <label>Count <input v-model.number="cardCount" class="ui-input" type="number" min="1" max="50"></label>
-          <label>Expires (optional) <input v-model="cardExpiry" class="ui-input" type="date"></label>
+          <label><span>Expires (optional)</span> <UiDatePicker v-model="cardExpiry" label="Expires (optional)" :min="new Date().toISOString().slice(0, 10)" /></label>
         </fieldset>
         <fieldset class="section-stack"><legend>Immediate reset and meters</legend>
           <label>Reset now <select v-model="immediateReset" class="ui-input"><option value="">None</option><option v-for="(label, key) in resetKindLabels" :key="key" :value="key">{{ label }}</option></select></label>

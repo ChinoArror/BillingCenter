@@ -1,3 +1,4 @@
+import { drainEmailOutbox } from './email-outbox.mjs';
 import { receiveStripeWebhook } from './stripe/webhook.mjs';
 import { rejectIngress, resolveIngress } from './ingress.mjs';
 import { readCatalog } from './catalog.mjs';
@@ -152,8 +153,10 @@ export default {
       headers.set('cache-control','private, no-store');
       headers.set('x-robots-tag','noindex, nofollow');
     }
+    // The account menu reads the signed-in account list and avatars from Auth Center (multi-account switching).
+    const accountsOrigin = /^https:\/\/[a-z0-9.-]+$/.test(env.AUTH_BROWSER_ORIGIN ?? '') ? ' ' + env.AUTH_BROWSER_ORIGIN : '';
     headers.set('content-security-policy', appRequest
-      ? "default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self'; connect-src 'self'; base-uri 'none'; frame-ancestors 'none'; form-action 'none'"
+      ? `default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self'${accountsOrigin}; connect-src 'self'${accountsOrigin}; base-uri 'none'; frame-ancestors 'none'; form-action 'none'`
       : "default-src 'none'; style-src 'self'; script-src 'self'; connect-src 'self'; base-uri 'none'; frame-ancestors 'none'; form-action 'none'");
     return new Response(request.method === 'HEAD' ? null : response.body, {
       status: workspaceStatus!==200 ? workspaceStatus : response.status, headers
@@ -176,6 +179,7 @@ export default {
       await runRetirementJobs(env);
       await resumeProvisioning(env);
       await resumePlanSync(env);
+      await drainEmailOutbox(env);
     }
   },
 };

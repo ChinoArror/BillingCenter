@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { askConfirm, askReason } from '../lib/confirm';
 import { computed, onMounted, ref } from 'vue';
 import { adminGet, adminSend, describeError, formatAmount, formatBytes, formatEpoch } from '../lib/admin-api';
 
@@ -12,6 +13,7 @@ type Override = { app_id: string; version: number; currency: string; unit_amount
 const props = defineProps<{ isOwner: boolean }>();
 const products = ref<Product[] | null>(null);
 const current = ref<Price | null>(null);
+const loaded = ref(false);
 const history = ref<Price[]>([]);
 const currency = ref('hkd');
 const error = ref('');
@@ -59,12 +61,14 @@ async function load() {
   if (overrideList.ok) { overrides.value = overrideList.data.items; overrideVersions.value = overrideList.data.latest_versions; }
   if (list.ok) products.value = list.data.items; else error.value = describeError(list.code);
   if (price.ok) { current.value = price.data.current; history.value = price.data.history; currency.value = price.data.checkout_currency; }
+  if (price.ok && current.value && !amount.value) { amount.value = current.value.unit_amount / 100; tax.value = current.value.tax_behavior; }
+  loaded.value = true;
 }
 
 async function saveDefault() {
   if (!amount.value || amount.value <= 0) { message.value = describeError('invalid_default_price'); return; }
   const minor = Math.round(amount.value * 100);
-  if (!confirm(`Set the default lifetime price to ${formatAmount(minor, currency.value)}? Existing products keep their current price until provisioned again.`)) return;
+  if (!await askConfirm(`Existing products keep their current price until provisioned again.`, { title: `Set the default lifetime price to ${formatAmount(minor, currency.value)}?`, confirmLabel: 'Set default price' })) return;
   busy.value = true;
   const result = await adminSend('/v1/admin/catalog/default-price', 'POST', { currency: currency.value, unit_amount: minor,
     tax_behavior: tax.value, reason: reason.value, expected_version: current.value?.version ?? 0 });
@@ -81,8 +85,9 @@ async function saveOverride(clear = false) {
   const minor = clear ? null : Math.round((form.amount ?? 0) * 100);
   if (!clear && (!minor || minor <= 0)) { message.value = describeError('invalid_lifetime_override'); return; }
   const expected = overrideVersions.value[app] ?? 0;
-  if (!confirm(clear ? `Remove the price override for ${app}? The next provisioning uses the default price.`
-    : `Set the lifetime price for ${app} to ${formatAmount(minor!, currency.value)}? Existing sales and grants are unchanged; use “Apply price” to update the live product.`)) return;
+  if (!await askConfirm(clear ? 'The next provisioning uses the default price.'
+    : 'Existing sales and grants are unchanged; use “Apply price” to update the live product.',
+    { title: clear ? `Remove the price override for ${app}?` : `Set the lifetime price for ${app} to ${formatAmount(minor!, currency.value)}?`, confirmLabel: clear ? 'Remove override' : 'Save price' })) return;
   busy.value = true;
   const result = await adminSend<{ version: number }>('/v1/admin/catalog/lifetime-overrides', 'POST', clear
     ? { app_id: app, unit_amount: null, reason: form.reason, expected_version: expected }
@@ -94,9 +99,9 @@ async function saveOverride(clear = false) {
 }
 async function setSale(product: Product, enabled: boolean) {
   const preview = enabled ? '' : '\n\n' + impactSummary(await loadImpact(product.app_id));
-  if (!confirm(enabled ? 'Make this product available for purchase again?' : 'Stop selling this product? It disappears from the store and open checkouts are closed. Existing purchases are unaffected.' + preview)) return;
-  const why = prompt('Audit reason');
-  if (!why || why.trim().length < 3) return;
+  const why = await askReason(enabled ? 'Users can buy this product again.' : 'It disappears from the store and open checkouts are closed. Existing purchases are unaffected.' + preview,
+    { title: enabled ? 'Resume sales?' : 'Stop selling this product?', confirmLabel: enabled ? 'Resume sales' : 'Stop selling', tone: enabled ? undefined : 'danger' });
+  if (!why) return;
   const result = await adminSend(`/v1/admin/catalog/lifecycle/${encodeURIComponent(product.product_id)}/sale`, 'POST', { enabled, reason: why });
   message.value = result.ok ? (enabled ? 'Product is on sale.' : 'Product is hidden from sale.') : describeError(result.code);
   await load();
@@ -105,9 +110,9 @@ async function setSale(product: Product, enabled: boolean) {
 async function act(product: Product, action: 'provision' | 'retire' | 'restore') {
   const prompts = { provision: 'Provision this product in Stripe at its current price and put it on sale?', retire: 'Delist this product now? It can be restored for 15 days.', restore: 'Restore this product to sale?' };
   const preview = action === 'retire' ? '\n\n' + impactSummary(await loadImpact(product.app_id)) : '';
-  if (!confirm(prompts[action] + preview)) return;
-  const why = prompt('Audit reason');
-  if (!why || why.trim().length < 3) return;
+  const why = await askReason(prompts[action] + preview, { title: action === 'provision' ? 'Publish to Stripe?' : action === 'retire' ? 'Delist this product?' : 'Restore this product?',
+    confirmLabel: action === 'provision' ? 'Publish' : action === 'retire' ? 'Delist' : 'Restore', tone: action === 'retire' ? 'danger' : undefined });
+  if (!why) return;
   const result = await adminSend<{ state?: string; reason?: string }>(`/v1/admin/catalog/lifecycle/${encodeURIComponent(product.product_id)}/${action}`, 'POST', { reason: why });
   if (!result.ok) message.value = describeError(result.code);
   else if (result.data.state === 'configuration_required') message.value = result.data.reason === 'default_price_missing' ? 'Set a default lifetime price first.' : 'Stripe is not configured for this deployment.';
@@ -122,6 +127,7 @@ onMounted(load);
     <article class="ui-card section-stack" aria-labelledby="default-price">
       <h2 id="default-price">Default lifetime price</h2>
       <p v-if="current">Current: <strong>{{ formatAmount(current.unit_amount, current.currency) }}</strong> (version {{ current.version }}, tax {{ current.tax_behavior }}, set {{ formatEpoch(current.created_at) }})</p>
+      <p v-else-if="!loaded" class="muted" role="status">Loading prices…</p>
       <p v-else class="muted">No default price has been set. Lifetime products cannot go on sale until the Owner sets one.</p>
       <p class="muted">New lifetime Apps are provisioned automatically at the current default. Changing it never alters existing products, completed purchases or granted access.</p>
       <form v-if="props.isOwner" class="section-stack" @submit.prevent="saveDefault">
@@ -145,7 +151,7 @@ onMounted(load);
         <table class="data-table"><thead><tr><th>App</th><th>Override</th><th>Version</th><th>Reason</th></tr></thead>
           <tbody><tr v-for="item in overrides" :key="item.app_id"><td>{{ item.app_id }}</td><td>{{ formatAmount(item.unit_amount, item.currency) }}</td><td>v{{ item.version }}</td><td>{{ item.reason }}</td></tr></tbody></table>
       </div>
-      <p v-else class="muted">No overrides. Every App uses the default lifetime price.</p>
+      <p v-else-if="loaded" class="muted">No overrides. Every App uses the default lifetime price.</p>
       <form v-if="props.isOwner" class="section-stack" @submit.prevent="saveOverride(false)">
         <div class="admin-grid">
           <label>App <select v-model="overrideForm.app_id" class="ui-input" required>
@@ -186,7 +192,7 @@ onMounted(load);
             </td>
           </tr></tbody></table>
       </div>
-      <p v-else class="muted">No products yet. Registering a lifetime App in AuthCenter creates its product here.</p>
+      <p v-else-if="loaded" class="muted">No products yet. Registering a lifetime App in AuthCenter creates its product here.</p>
       <p v-if="message" role="status">{{ message }}</p>
     </article>
 

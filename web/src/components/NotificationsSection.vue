@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { computed, ref, watch } from 'vue';
-import { Check, ChevronRight, ExternalLink, Info, Save } from '@lucide/vue';
+import { Check, ChevronRight, ExternalLink, Info, LoaderCircle } from '@lucide/vue';
+import { toast } from '../lib/toast';
 import type {
   NotificationCategory,
   NotificationItem,
@@ -43,9 +44,7 @@ const selectedNotification = ref<NotificationItem | null>(null);
 const busy = ref(false);
 const statusMessage = ref('');
 const statusError = ref(false);
-const saving = ref(false);
-const preferencesMessage = ref('');
-const preferencesError = ref(false);
+const saving = ref<'' | 'usage_email' | 'app_release_email'>('');
 const usageEmail = ref(false);
 const appReleaseEmail = ref(false);
 const canUpdate = computed(() => props.preferencesState.kind==='ready' &&
@@ -57,23 +56,25 @@ watch(() => props.preferencesState, state => {
   appReleaseEmail.value=state.data.rows.find(row => row.key==='app_release_email')?.value==='Enabled';
 }, {immediate:true});
 
-async function savePreferences() {
+// Each switch saves on change; the switch reverts if saving fails, so it always reflects the stored value.
+async function savePreference(key: 'usage_email' | 'app_release_email', value: boolean) {
   if (saving.value) return;
-  saving.value=true;
-  preferencesError.value=false;
-  preferencesMessage.value='';
+  const target = key === 'usage_email' ? usageEmail : appReleaseEmail;
+  const previous = !value;
+  target.value = value;
+  saving.value = key;
   try {
     const response=await fetch(BILLING_ENDPOINTS.notificationPreferences,{
       method:'PUT',credentials:'same-origin',headers:{'Content-Type':'application/json'},
       body:JSON.stringify({usage_email:usageEmail.value,app_release_email:appReleaseEmail.value}),
     });
     if (!response.ok) throw new Error();
-    preferencesMessage.value='Notification preferences saved.';
+    toast(value ? 'Email notifications turned on.' : 'Email notifications turned off.');
     emit('retryPreferences');
   } catch {
-    preferencesError.value=true;
-    preferencesMessage.value='Unable to save your preferences. Try again.';
-  } finally {saving.value=false;}
+    target.value = previous;
+    toast('Could not save this setting. Check your connection and try again.', 'error');
+  } finally {saving.value='';}
 }
 
 async function markRead(id?: string) {
@@ -218,11 +219,6 @@ function handleTabKeydown(event: KeyboardEvent, index: number) {
     </section>
 
     <section v-if="mode !== 'inbox'" aria-labelledby="preferences-heading">
-      <div class="section-head">
-        <div>
-          <h2 id="preferences-heading" class="section-heading">Email notifications</h2>
-        </div>
-      </div>
 
       <StateCard
         v-if="preferencesState.kind !== 'ready'"
@@ -239,31 +235,46 @@ function handleTabKeydown(event: KeyboardEvent, index: number) {
         description="Notification settings will appear here when they become available for your account."
       />
 
-      <form v-else-if="canUpdate" class="section-stack" @submit.prevent="savePreferences">
-        <label class="list-row"><span>Usage alerts by email</span><input type="checkbox" v-model="usageEmail" /></label>
-        <label class="list-row"><span>App announcements by email</span><input type="checkbox" v-model="appReleaseEmail" /></label>
-        <div><button type="submit" class="ui-button-primary" :disabled="saving">
-          <Save :size="16" aria-hidden="true" /> Save preferences
-        </button></div>
-      </form>
-      <div v-else class="grouped-list">
-        <div v-for="row in preferencesState.data.rows" :key="row.key" class="list-row">
-          <div class="list-row-main">
-            <p class="list-row-title">{{ row.label }}</p>
-          </div>
-          <div class="list-row-meta">
-            <span class="status-pill">{{ row.value }}</span>
+      <div v-else class="settings-card">
+        <div class="settings-card-head">
+          <div>
+            <h2 id="preferences-heading">Email notifications</h2>
+            <p>Choose which optional emails reach your inbox. Changes save automatically.</p>
           </div>
         </div>
-      </div>
-      <p v-if="preferencesMessage" class="section-sub" :role="preferencesError ? 'alert' : 'status'">{{ preferencesMessage }}</p>
-
-      <div class="ui-card-subtle">
-        <div class="state-meta-row">
+        <template v-if="canUpdate">
+          <label class="settings-row">
+            <span class="settings-row-copy">
+              <span class="settings-row-title">Usage alerts</span>
+              <span class="settings-row-hint">When an App's usage or storage is close to its limit.</span>
+            </span>
+            <span class="settings-row-status" aria-hidden="true">
+              <LoaderCircle v-if="saving === 'usage_email'" class="spin" :size="15" />
+            </span>
+            <input type="checkbox" role="switch" :checked="usageEmail" :disabled="saving !== ''" :aria-busy="saving === 'usage_email'"
+              @change="savePreference('usage_email', ($event.target as HTMLInputElement).checked)" />
+          </label>
+          <label class="settings-row">
+            <span class="settings-row-copy">
+              <span class="settings-row-title">App announcements</span>
+              <span class="settings-row-hint">New versions and features of Apps you use.</span>
+            </span>
+            <span class="settings-row-status" aria-hidden="true">
+              <LoaderCircle v-if="saving === 'app_release_email'" class="spin" :size="15" />
+            </span>
+            <input type="checkbox" role="switch" :checked="appReleaseEmail" :disabled="saving !== ''" :aria-busy="saving === 'app_release_email'"
+              @change="savePreference('app_release_email', ($event.target as HTMLInputElement).checked)" />
+          </label>
+        </template>
+        <template v-else>
+          <div v-for="row in preferencesState.data.rows" :key="row.key" class="settings-row">
+            <span class="settings-row-copy"><span class="settings-row-title">{{ row.label }}</span></span>
+            <span class="status-pill">{{ row.value }}</span>
+          </div>
+        </template>
+        <div class="settings-card-foot">
           <Info :size="15" :stroke-width="1.75" aria-hidden="true" />
-          <span class="section-sub">
-            Security notices and payment receipts are always sent, whatever you choose here.
-          </span>
+          <span>Security notices and payment receipts are always sent, whatever you choose here.</span>
         </div>
       </div>
     </section>

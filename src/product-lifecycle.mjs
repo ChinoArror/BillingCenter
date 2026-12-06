@@ -48,29 +48,91 @@ async function lifetimeOverrides(request, env, principal) {
       latest_versions: Object.fromEntries(results.map(row => [row.app_id, row.version])) });
   }
   const body = await readJsonBody(request, 2048);
+  const written = await writeOverride(env, body, principal.userUuid, false);
+  return written.error ? apiError(written.error, written.status) : json(written, 201);
+}
+
+// Shared by the Billing admin and the Auth Center conversion wizard (internal registry).
+// createPaused lets the wizard price an App before its first conversion: the paused row exposes no sale.
+async function writeOverride(env, body, actor, createPaused) {
   const clearing = body?.unit_amount === null;
   if (!body || typeof body.app_id !== 'string' || !productPattern.test(body.app_id) || !validReason(body.reason)
       || !Number.isSafeInteger(body.expected_version) || body.expected_version < 0
       || (!clearing && (body.currency !== checkoutCurrency || !Number.isSafeInteger(body.unit_amount) || body.unit_amount <= 0
         || body.unit_amount > 100_000_000 || !['unspecified','inclusive','exclusive'].includes(body.tax_behavior)))) {
-    return apiError('invalid_lifetime_override', 400);
+    return { error: 'invalid_lifetime_override', status: 400 };
   }
+  if (body.app_id === 'billing') return { error: 'app_not_found', status: 404 };
+  if (createPaused) await env.DB.prepare(`INSERT INTO registered_apps(app_id,registry_version,access_model,status)
+    VALUES (?,0,'lifetime','paused') ON CONFLICT(app_id) DO NOTHING`).bind(body.app_id).run();
   const app = await env.DB.prepare("SELECT access_model FROM registered_apps WHERE app_id=? AND app_id<>'billing'").bind(body.app_id).first();
-  if (!app) return apiError('app_not_found', 404);
+  if (!app) return { error: 'app_not_found', status: 404 };
   const latest = await env.DB.prepare('SELECT MAX(version) AS v FROM app_lifetime_price_overrides WHERE app_id=?').bind(body.app_id).first();
-  if ((latest?.v ?? 0) !== body.expected_version) return apiError('lifetime_override_version_conflict', 409);
+  if ((latest?.v ?? 0) !== body.expected_version) return { error: 'lifetime_override_version_conflict', status: 409 };
   const version = body.expected_version + 1;
   try {
     await env.DB.batch([
       env.DB.prepare(`INSERT INTO app_lifetime_price_overrides (app_id,version,currency,unit_amount,tax_behavior,created_by,reason) VALUES (?,?,?,?,?,?,?)`)
         .bind(body.app_id, version, clearing ? null : body.currency, clearing ? null : body.unit_amount, clearing ? null : body.tax_behavior,
-          principal.userUuid, body.reason.trim()),
+          actor, body.reason.trim()),
       env.DB.prepare('INSERT INTO billing_admin_audit (id,actor,action,target,reason,detail_json) VALUES (?,?,?,?,?,?)')
-        .bind(crypto.randomUUID(), principal.userUuid, clearing ? 'catalog.lifetime_override_clear' : 'catalog.lifetime_override', body.app_id,
+        .bind(crypto.randomUUID(), actor, clearing ? 'catalog.lifetime_override_clear' : 'catalog.lifetime_override', body.app_id,
           body.reason.trim(), JSON.stringify({ version, currency: body.currency ?? null, unit_amount: body.unit_amount, tax_behavior: body.tax_behavior ?? null })),
     ]);
-  } catch { return apiError('lifetime_override_version_conflict', 409); }
-  return json({ app_id: body.app_id, version, effective: await effectiveLifetimePrice(env, body.app_id) }, 201);
+  } catch { return { error: 'lifetime_override_version_conflict', status: 409 }; }
+  return { app_id: body.app_id, version, effective: await effectiveLifetimePrice(env, body.app_id) };
+}
+
+const pricingActor = value => typeof value === 'string' && /^[A-Za-z0-9_.:@-]{1,120}$/.test(value) ? 'auth-admin:' + value : null;
+
+// Pricing view and actions for the Auth Center App conversion wizard (service binding only).
+// read: platform default, App override, effective lifetime price, subscription plans, lifetime product state.
+// set_override: same validation as the Billing admin. provision: create the Stripe Product/Price for
+// the lifetime product (no charge is made). Prices are never invented here: only stored values are used.
+export async function appPricingInternal(env, input) {
+  if (!input || typeof input.app_id !== 'string' || !productPattern.test(input.app_id) || input.app_id === 'billing')
+    return { error: 'invalid_app_registry', status: 400 };
+  const appId = input.app_id;
+  if (input.action === 'set_override') {
+    const actor = pricingActor(input.actor);
+    if (!actor) return { error: 'invalid_actor', status: 400 };
+    return writeOverride(env, input, actor, true);
+  }
+  if (input.action === 'provision') {
+    const actor = pricingActor(input.actor);
+    if (!actor || !validReason(input.reason)) return { error: 'reason_required', status: 400 };
+    const product = await env.DB.prepare("SELECT product_id FROM products WHERE app_id=? AND kind='lifetime_access' ORDER BY generation DESC LIMIT 1").bind(appId).first();
+    if (!product) return { error: 'lifetime_product_not_found', status: 404 };
+    const result = await provisionLifetime(env, product.product_id, actor);
+    await audit(env, actor, 'catalog.provision', product.product_id, input.reason.trim(), { result: result.state ?? result.error, via: 'auth_conversion_wizard' });
+    return result.error ? result : { product_id: product.product_id, ...result };
+  }
+  if (input.action !== 'read') return { error: 'invalid_action', status: 400 };
+  const [app, latest, product, plans, defaults] = await Promise.all([
+    env.DB.prepare('SELECT access_model,status,registry_version FROM registered_apps WHERE app_id=?').bind(appId).first(),
+    env.DB.prepare('SELECT MAX(version) AS v FROM app_lifetime_price_overrides WHERE app_id=?').bind(appId).first(),
+    env.DB.prepare(`SELECT p.product_id,p.state,p.generation,p.stripe_product_id IS NOT NULL AS in_stripe,
+        (SELECT json_object('currency',r.currency,'unit_amount',r.unit_amount,'pricing_ref',r.pricing_ref) FROM prices r WHERE r.product_id=p.product_id AND r.active=1) AS active_price,
+        (SELECT state FROM catalog_commands c WHERE c.product_id=p.product_id AND c.command='provision_lifetime' ORDER BY c.updated_at DESC LIMIT 1) AS provisioning_state
+      FROM products p WHERE p.app_id=? AND p.kind='lifetime_access' ORDER BY p.generation DESC LIMIT 1`).bind(appId).first(),
+    env.DB.prepare(`SELECT p.plan_id,p.name,p.state,p.version,
+        (SELECT json_group_array(json_object('interval',x.interval,'currency',x.currency,'unit_amount',x.unit_amount,'tax_behavior',x.tax_behavior))
+          FROM subscription_plan_prices x WHERE x.plan_id=p.plan_id AND x.enabled=1
+            AND x.version=(SELECT MAX(version) FROM subscription_plan_prices y WHERE y.plan_id=x.plan_id AND y.interval=x.interval)) AS prices
+      FROM subscription_plans p WHERE p.app_id=? AND p.state<>'retired' ORDER BY p.position,p.plan_code LIMIT 20`).bind(appId).all(),
+    currentDefaultPrice(env),
+  ]);
+  const override = await currentOverride(env, appId);
+  return {
+    app_id: appId, checkout_currency: checkoutCurrency, registered: !!app && app.registry_version > 0, access_model: app?.access_model ?? null,
+    default_price: defaults ? { version: defaults.version, currency: defaults.currency, unit_amount: defaults.unit_amount, tax_behavior: defaults.tax_behavior } : null,
+    override: override ? { version: override.version, currency: override.currency, unit_amount: override.unit_amount, tax_behavior: override.tax_behavior, reason: override.reason } : null,
+    override_version: latest?.v ?? 0, effective: await effectiveLifetimePrice(env, appId),
+    lifetime_product: product ? { product_id: product.product_id, state: product.state, in_stripe: product.in_stripe === 1,
+      active_price: product.active_price ? JSON.parse(product.active_price) : null, provisioning_state: product.provisioning_state ?? null } : null,
+    subscription_plans: plans.results.map(plan => ({ plan_id: plan.plan_id, name: plan.name, state: plan.state, version: plan.version, prices: JSON.parse(plan.prices || '[]') })),
+    stripe_configured: !!stripeClient(env), auto_provision: env.CATALOG_AUTO_PROVISION === 'true',
+  };
 }
 
 async function setSale(env, productId, principal, reason, enabled) {

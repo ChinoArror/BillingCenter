@@ -84,9 +84,30 @@ Billing administrators define subscription offerings per App in AdminDash under 
 
 Active plans appear in `GET /v1/catalog` with price codes `sub-<plan>-month` and `sub-<plan>-year`. Checkout uses the same `POST /v1/checkout/session` (quantity 1) from the Billing site; a user cannot start a second subscription to an App while one is live. Each paid invoice line grants App access until the period end plus the plan's grace days, exactly once; cancellation caps access at the end time. Users and Apps read the list with `GET /v1/me/subscriptions` (Billing session or Billing bearer token), or `BillingClient.subscriptions()` in billing-sdk 0.1.0-alpha.3. Use `entitlements` for the access decision.
 
+## Multiple accounts
+
+AuthCenter keeps up to five signed-in accounts per browser. People switch from the avatar menu in AuthCenter or Billing, or on `/accounts/choose`; no password is needed. Each account keeps its own server session, and the browser holds only an encrypted, HttpOnly list of session references. Account identifiers shown to the browser are opaque, and every switch or sign-out link is signed and expires after about ten minutes.
+
+SubApp support is optional:
+
+- `authorize` accepts `prompt=select_account` (account chooser), `prompt=login` (add an account) or `prompt=none` (`login_required` instead of a page). Only one value is allowed.
+- An App session never changes subject; refresh keeps the account that signed in.
+- To detect a switch, call `GET /api/accounts/active?client_id=<app>` from a registered callback origin. It returns `{ signed_in, account_hint }`. Compare the hint with base64url(SHA-256(`<client_id>:<sub>`)) truncated to 22 characters. On a mismatch, delete the App session and start a new sign-in. Billing does this at `/auth/account-changed`.
+- Apps never receive other accounts or their identifiers.
+
+auth-sdk `0.1.0-alpha.4` (prepared in the repository, not yet published) adds `prompt` to `authorizeUrl`, plus `accountHint`, `checkActiveAccount`, `watchActiveAccount` and `accountChooserUrl`.
+
 ## Lifetime pricing
 
 When an App is registered as, or converted to, Lifetime, Billing provisions its product at the platform default lifetime price (initially HKD 200, Stripe amount `20000`, one-time). Administrators can change the default, set a per-App override, and hide or show a product for sale. Changes apply to the next provisioning or to an explicit "Apply price"; existing products, completed purchases and granted access are never changed retroactively.
+
+Legacy Apps are converted in AuthCenter (**Applications → App → Convert to V2**). The wizard has three steps:
+
+1. **Configure**: identity, callbacks, access model (Free, Lifetime purchase, Subscription, Restricted), resource meters, storage policy and service credential.
+2. **Pricing**: reads the platform default, the App override and the subscription plans from Billing. It can save an override with a reason, or return to the default.
+3. **Review**: shows the commercial impact (legacy permissions, permanent grants, products, orders and storage) before the irreversible conversion.
+
+After conversion, **Publish to Stripe** creates the live Stripe Product and one-time Price at the effective amount. No customer is charged. Repeating the action is idempotent. AuthCenter reaches Billing over the private Service Binding (`POST /v1/internal/apps/pricing`, actions `read`, `set_override` and `provision`). Every change is audited with the AuthCenter administrator as `auth-admin:<id>`. Subscription plan prices are managed in Billing under **Subscriptions**.
 
 ## AI model aliases
 

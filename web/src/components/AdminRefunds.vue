@@ -107,7 +107,7 @@ onMounted(load);
         <label>Order ID <input v-model="orderId" required maxlength="128" autocomplete="off"></label>
         <label>Refund amount (HKD) <input v-model="refundAmount" required inputmode="decimal" pattern="[0-9]+(\.[0-9]{1,2})?" maxlength="12"></label>
         <label>Audit reason <input v-model="reason" required minlength="4" maxlength="300"></label>
-        <label><input v-model="confirmed" type="checkbox" required> Refund the approved amount to the original payment method.</label>
+        <label class="check-row"><input v-model="confirmed" type="checkbox" required> Refund the approved amount to the original payment method.</label>
         <button type="submit" class="ui-button-primary" :disabled="busy">Issue refund</button>
       </form>
       <p v-if="message" role="status">{{ message }}</p>

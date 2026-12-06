@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { askConfirm } from '../lib/confirm';
 import { onMounted, ref } from 'vue';
 import { adminGet, adminSend, formatIso, resetKindLabels } from '../lib/admin-api';
 
@@ -31,7 +32,7 @@ async function load() {
 }
 
 async function redeem(card: Card) {
-  if (!confirm(`Use your ${resetKindLabels[card.kind]} card now? ${descriptions[card.kind]}`)) return;
+  if (!await askConfirm(descriptions[card.kind], { title: `Use your ${resetKindLabels[card.kind]} card now?`, confirmLabel: 'Use card' })) return;
   busy.value = card.card_id;
   message.value = '';
   const result = await adminSend('/v1/me/reset-cards/redeem', 'POST', { card_id: card.card_id }, 'redeem-' + crypto.randomUUID());

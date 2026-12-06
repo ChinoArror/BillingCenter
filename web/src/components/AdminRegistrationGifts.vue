@@ -1,4 +1,6 @@
 <script setup lang="ts">
+import { askReason } from '../lib/confirm';
+import UiDatePicker from './ui/UiDatePicker.vue';
 import { computed, onMounted, ref } from 'vue';
 import { adminGet, adminSend, dateInputToEpoch, describeError, formatEpoch } from '../lib/admin-api';
 
@@ -81,9 +83,9 @@ async function issueCodes() {
 
 async function revoke(ids: string[] | 'all') {
   if (!selected.value) return;
-  if (!confirm(ids === 'all' ? 'Revoke every unused code in this campaign?' : 'Revoke this code?')) return;
-  const reason = prompt('Audit reason');
-  if (!reason || reason.trim().length < 3) return;
+  const reason = await askReason(ids === 'all' ? 'Every unused code in this campaign stops working. Redeemed codes are not affected.' : 'This code can no longer be redeemed.',
+    { title: ids === 'all' ? 'Revoke all unused codes?' : 'Revoke this code?', confirmLabel: 'Revoke', tone: 'danger' });
+  if (!reason) return;
   const result = await adminSend<{ revoked: number }>(`/v1/admin/registration-gifts/${selected.value.campaign_id}/codes/revoke`, 'POST',
     ids === 'all' ? { all_active: true, reason } : { code_ids: ids, reason });
   message.value = result.ok ? `${result.data.revoked} code(s) revoked.` : explain(result.code);
@@ -131,7 +133,7 @@ onMounted(load);
         <label>Campaign ID <input v-model="form.campaign_id" class="ui-input" required pattern="[a-z0-9][a-z0-9_\-]{2,63}" :readonly="Boolean(form.expected_version)"></label>
         <label>Name <input v-model="form.label" class="ui-input" maxlength="80"></label>
         <label>Capacity <input v-model.number="form.capacity" class="ui-input" type="number" min="0" max="1000000" required></label>
-        <label class="check-row"><input v-model="form.enabled" type="checkbox"> Enabled</label>
+        <label class="check-row"><input v-model="form.enabled" type="checkbox" role="switch"> Enabled</label>
       </div>
       <fieldset>
         <legend>Lifetime Apps granted</legend>
@@ -150,7 +152,7 @@ onMounted(load);
       <form v-if="props.canWrite" class="section-stack" @submit.prevent="issueCodes">
         <div class="admin-grid">
           <label>Number of codes <input v-model.number="issue.count" class="ui-input" type="number" min="1" max="200" required></label>
-          <label>Expires on <input v-model="issue.expires" class="ui-input" type="date" required></label>
+          <label><span>Expires on</span> <UiDatePicker v-model="issue.expires" label="Expires on" required :min="new Date().toISOString().slice(0, 10)" /></label>
         </div>
         <label>Audit reason <input v-model="issue.reason" class="ui-input" required minlength="3" maxlength="300"></label>
         <button class="ui-button-primary" type="submit" :disabled="busy">Issue codes</button>

@@ -6,7 +6,7 @@ export class AuthClient {
     requireString(appId, 'appId');
   }
 
-  authorizeUrl(origin: string, input: {redirectUri: string; state: string; challenge: string}) {
+  authorizeUrl(origin: string, input: {redirectUri: string; state: string; challenge: string; prompt?: AuthorizePrompt}) {
     const url = new URL('/v2/auth/authorize', verifiedOrigin(origin));
     const redirect = new URL(input.redirectUri);
     if (redirect.protocol !== 'https:' || redirect.username || redirect.password || redirect.hash) {
@@ -17,6 +17,10 @@ export class AuthClient {
       state: requireString(input.state, 'state'), code_challenge: requireString(input.challenge, 'challenge'),
       code_challenge_method: 'S256'
     }).toString();
+    if (input.prompt !== undefined) {
+      if (!['select_account', 'login', 'none'].includes(input.prompt)) throw new TypeError('prompt must be select_account, login or none');
+      url.searchParams.set('prompt', input.prompt);
+    }
     return url;
   }
 
@@ -101,4 +105,67 @@ export class AuthClient {
     return {access_token:grant.access_token, refresh_token:grant.refresh_token,
       token_type:grant.token_type, expires_in:grant.expires_in};
   }
+}
+
+/** select_account: show the account chooser; login: add another account; none: never show UI (fails with login_required). */
+export type AuthorizePrompt = 'select_account' | 'login' | 'none';
+
+export type ActiveAccountStatus = 'match' | 'mismatch' | 'signed_out' | 'unavailable';
+
+/**
+ * Pairwise reference for an App's user: base64url(SHA-256(clientId + ':' + sub)), first 22 characters.
+ * Auth Center returns the same value for its active account, so an App can detect an account switch
+ * without learning which other accounts are signed in.
+ */
+export async function accountHint(clientId: string, sub: string) {
+  requireString(clientId, 'clientId'); requireString(sub, 'sub');
+  const digest = new Uint8Array(await crypto.subtle.digest('SHA-256', new TextEncoder().encode(`${clientId}:${sub}`)));
+  return btoa(String.fromCharCode(...digest)).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '').slice(0, 22);
+}
+
+/**
+ * Browser helper: compares the App's signed-in subject with Auth Center's active account.
+ * Call it on load and when the tab becomes visible; on 'mismatch' or 'signed_out' re-run authorization
+ * (or sign the App out). 'unavailable' means the check could not run: keep the current session.
+ */
+export async function checkActiveAccount(input: {origin: string; clientId: string; sub: string; fetch?: typeof fetch}): Promise<ActiveAccountStatus> {
+  const url = new URL('/api/accounts/active', verifiedOrigin(input.origin));
+  url.searchParams.set('client_id', requireString(input.clientId, 'clientId'));
+  try {
+    const response = await (input.fetch || fetch)(url, { credentials: 'include', headers: { accept: 'application/json' } });
+    if (!response.ok) return 'unavailable';
+    const body = await response.json() as { signed_in?: boolean; account_hint?: string | null };
+    if (!body.signed_in) return 'signed_out';
+    return body.account_hint === await accountHint(input.clientId, input.sub) ? 'match' : 'mismatch';
+  } catch {
+    return 'unavailable';
+  }
+}
+
+/** Runs checkActiveAccount whenever the page becomes visible (and every intervalMs, default 60 s). Returns a stop function. */
+export function watchActiveAccount(input: {origin: string; clientId: string; sub: string; intervalMs?: number;
+  onChange(status: Exclude<ActiveAccountStatus, 'match' | 'unavailable'>): void; fetch?: typeof fetch}) {
+  let stopped = false;
+  const run = async () => {
+    if (stopped || (typeof document !== 'undefined' && document.visibilityState === 'hidden')) return;
+    const status = await checkActiveAccount(input);
+    if (!stopped && (status === 'mismatch' || status === 'signed_out')) input.onChange(status);
+  };
+  const onVisible = () => { void run(); };
+  if (typeof document !== 'undefined') document.addEventListener('visibilitychange', onVisible);
+  const timer = setInterval(run, Math.max(15_000, input.intervalMs ?? 60_000));
+  void run();
+  return () => { stopped = true; clearInterval(timer); if (typeof document !== 'undefined') document.removeEventListener('visibilitychange', onVisible); };
+}
+
+/** URL of Auth Center's account chooser; after a choice the browser continues to continueUrl (an authorize URL). */
+export function accountChooserUrl(origin: string, continueUrl?: URL | string) {
+  const url = new URL('/accounts/choose', verifiedOrigin(origin));
+  if (continueUrl) {
+    const next = new URL(String(continueUrl));
+    if (next.origin !== url.origin || next.pathname !== '/v2/auth/authorize') throw new TypeError('continueUrl must be an Auth Center authorize URL');
+    next.searchParams.delete('prompt');
+    url.searchParams.set('continue', next.pathname + next.search);
+  }
+  return url;
 }

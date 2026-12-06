@@ -3,6 +3,7 @@ import { apiError,noStore } from './account-session.mjs';
 import { readJsonBody } from './json-body.mjs';
 import { notificationFeed, markNotificationRead } from './notifications.mjs';
 import { usageAnalytics } from './usage-analytics.mjs';
+import { appPricingInternal } from './product-lifecycle.mjs';
 
 export const registryBindingHost='billing-registry.internal';
 const encoder=new TextEncoder();
@@ -97,6 +98,10 @@ export async function storageRegistry(request,env) {
       return await notificationFeed(env,uuid,uuid==='admin',new URL(request.url).searchParams.get('summary')==='1');
     }
     if (path==='/v1/internal/apps/apply-version' && request.method==='POST') return await appVersionCommand(request,env);
+    if (path==='/v1/internal/apps/pricing' && request.method==='POST') {
+      const result=await appPricingInternal(env,await readJsonBody(request,2048));
+      return result.error ? apiError(result.error,result.status) : respond(result);
+    }
     if (path==='/v1/internal/apps/usage-analytics' && request.method==='POST') return await usageAnalytics(env,await readJsonBody(request,2048));
     if (path==='/v1/internal/apps/impact' && request.method==='POST') {
       const input=await readJsonBody(request,2048);

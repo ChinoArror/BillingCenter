@@ -164,7 +164,7 @@ async function roleDestination(env, principal, target, publicOrigin) {
   return target==='/' || !acceptable ? fallback : target;
 }
 
-async function login(request, env, ingress, explicitTarget) {
+async function login(request, env, ingress, explicitTarget, prompt) {
   const returnPath = safeReturn(explicitTarget ?? new URL(request.url).searchParams.get('return_to'), ingress.publicOrigin);
   if (returnPath === null) return apiError('invalid_return_path', 400);
   const { browser } = authOrigins(env, ingress);
@@ -180,6 +180,7 @@ async function login(request, env, ingress, explicitTarget) {
   const url = new URL('/v2/auth/authorize', browser);
   url.search = new URLSearchParams({ client_id: 'billing', redirect_uri: redirectUri, state, response_type: 'code',
     code_challenge_method: 'S256', code_challenge: await hash(verifier) });
+  if (prompt === 'select_account' || prompt === 'login') url.searchParams.set('prompt', prompt);
   return redirect(url.href, [cookieHeader(browserCookie, browserId, loginSeconds)]);
 }
 
@@ -302,6 +303,20 @@ export async function accountRoute(path, request, env, ingress) {
       return destination ? redirect(destination) : apiError('billing_admin_required',403);
     }
     if (path === '/auth/login' && request.method === 'GET') return await login(request, env, ingress);
+    // Multi-account: choose or add an account at Auth Center, then sign Billing in with the chosen account.
+    if (path === '/auth/switch-account' && request.method === 'GET') return await login(request, env, ingress, undefined, 'select_account');
+    if (path === '/auth/add-account' && request.method === 'GET') return await login(request, env, ingress, undefined, 'login');
+    // Auth Center redirects here after the active account changed: end this browser's Billing session (the old
+    // account stays signed in centrally) and sign in again with the now-active account. No identity is taken
+    // from the request; the new principal comes from the authorization code exchange as usual.
+    if (path === '/auth/account-changed' && request.method === 'GET') {
+      const browser = cookie(request, sessionCookie);
+      if (browser) await env.DB.prepare('DELETE FROM billing_web_sessions WHERE session_hash = ? AND origin = ?')
+        .bind(await hash(browser), ingress.publicOrigin).run();
+      const result = await login(request, env, ingress);
+      if (result.status < 400) result.headers.append('set-cookie', cookieHeader(sessionCookie, '', 0));
+      return result;
+    }
     if (path === '/auth/callback' && request.method === 'GET') {
       try {
         const result=await callback(request,env,ingress);

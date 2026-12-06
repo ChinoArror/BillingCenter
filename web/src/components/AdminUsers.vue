@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { askReason } from '../lib/confirm';
 import { computed, ref } from 'vue';
 import { Search } from '@lucide/vue';
 import { adminGet, adminSend, commandKey, describeError, formatAmount, formatBytes, formatEpoch, formatIso, resetKindLabels } from '../lib/admin-api';
@@ -61,9 +62,9 @@ async function act(kind: 'reset' | 'cards') {
 }
 
 async function revoke(cardId: string) {
-  if (!summary.value || !confirm('Revoke this unused reset card? This cannot be undone.')) return;
-  const why = prompt('Audit reason for revoking this card');
-  if (!why || why.trim().length < 3) return;
+  if (!summary.value) return;
+  const why = await askReason('The card can no longer be used. This cannot be undone.', { title: 'Revoke this reset card?', confirmLabel: 'Revoke card', tone: 'danger' });
+  if (!why) return;
   const result = await adminSend(`/v1/admin/users/${encodeURIComponent(summary.value.user_uuid)}/reset-cards/revoke`, 'POST', { card_id: cardId, reason: why });
   notice.value = result.ok ? 'Reset card revoked.' : describeError(result.code);
   await load();

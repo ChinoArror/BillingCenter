@@ -33,3 +33,35 @@ const user = await auth.verifyUserToken({ serviceToken: env.AUTH_SERVICE_TOKEN, 
 
 A token without the requested scope is refused with `ApiError` status 403; an inactive, revoked or foreign token with 401.
 Contract-tested against the real AuthCenter V2 Worker handler.
+
+## Multiple accounts (optional)
+
+AuthCenter lets a person stay signed in to up to five accounts in one browser and switch without a password. Supporting
+this in a SubApp is optional; an App that ignores it keeps working with the account it signed in with.
+
+The contract:
+
+- An App session belongs to one subject (`sub`) for its whole life. Refresh never changes the subject. A switch in
+  AuthCenter only affects the next sign-in.
+- `authorizeUrl(origin, { ..., prompt })` with `prompt: 'select_account'` shows the account chooser, `'login'` adds
+  another account, and `'none'` fails with `login_required` instead of showing a page. Omit it for the normal flow.
+- Ordinary Apps never receive the account list. `GET /api/accounts/active?client_id=` returns only
+  `{ signed_in, account_hint }`. The hint is a pairwise value: the first 22 characters of base64url(SHA-256(`clientId:sub`)).
+  It cannot be linked across Apps.
+- When the active account no longer matches, end the App session and start a new sign-in. Never switch subjects inside
+  an existing session, and never trust a client-supplied user ID.
+
+```ts
+import { watchActiveAccount, accountChooserUrl } from '@aryuki-dev/auth-sdk';
+
+const stop = watchActiveAccount({
+  origin: 'https://accounts.aryuki.com', clientId: 'notes', sub: session.sub,
+  onChange: () => location.assign('/auth/account-changed'), // server: delete the App session, then start authorize again
+});
+// "Switch account" button in the App:
+const chooser = accountChooserUrl('https://accounts.aryuki.com', authorizeUrlWithoutPrompt);
+```
+
+`checkActiveAccount` returns `match`, `mismatch`, `signed_out` or `unavailable` (network error or CORS: keep the
+current session). The request is allowed only from an origin registered as one of the App's callbacks.
+

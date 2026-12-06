@@ -149,15 +149,15 @@ onMounted(load);
         <label>Reserved units per request <input v-model.number="alias.reserve_units" class="ui-input" type="number" min="1" required></label>
         <label>Input cost per 1M tokens <input v-model.number="alias.input_cost" class="ui-input" type="number" min="0"></label>
         <label>Output cost per 1M tokens <input v-model.number="alias.output_cost" class="ui-input" type="number" min="0"></label>
-        <label class="check-row"><input v-model="alias.enabled" type="checkbox"> Enabled</label>
+        <label class="check-row"><input v-model="alias.enabled" type="checkbox" role="switch"> Enabled</label>
       </div>
       <p class="muted">Usage weight scales provider tokens into quota units (100% = one unit per token). Reserved units cap a single request and must cover the weighted maximum. Costs are optional and feed the daily cost cap.</p>
       <fieldset>
-        <legend><label class="check-row"><input v-model="alias.restrict_apps" type="checkbox"> Limit to specific Apps</label></legend>
+        <legend><label class="check-row"><input v-model="alias.restrict_apps" type="checkbox" role="switch"> Limit to specific Apps</label></legend>
         <label v-for="app in data.apps" v-show="alias.restrict_apps" :key="app" class="chip"><input v-model="alias.app_ids" type="checkbox" :value="app"> {{ app }}</label>
       </fieldset>
       <fieldset>
-        <legend><label class="check-row"><input v-model="alias.restrict_plans" type="checkbox"> Require a subscription plan</label></legend>
+        <legend><label class="check-row"><input v-model="alias.restrict_plans" type="checkbox" role="switch"> Require a subscription plan</label></legend>
         <p v-if="alias.restrict_plans && !data.plans.length" class="muted">No subscription plans exist yet.</p>
         <label v-for="plan in data.plans" v-show="alias.restrict_plans" :key="plan.plan_id" class="chip"><input v-model="alias.plan_ids" type="checkbox" :value="plan.plan_id"> {{ plan.name }} ({{ plan.app_id }})</label>
       </fieldset>

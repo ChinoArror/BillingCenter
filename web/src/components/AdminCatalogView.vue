@@ -88,7 +88,7 @@ onMounted(load);
       <div class="catalog-editor-grid">
         <fieldset :disabled="busy">
           <legend>Catalog card</legend>
-          <label class="catalog-check"><input v-model="draft.listing.visible" type="checkbox"> Show in catalog</label>
+          <label class="catalog-check"><input v-model="draft.listing.visible" type="checkbox" role="switch"> Show in catalog</label>
           <label>Title<input v-model="draft.listing.title" maxlength="120"></label>
           <label>Summary<textarea v-model="draft.listing.summary" rows="3" maxlength="320"></textarea></label>
           <label>Badge<input v-model="draft.listing.badge" maxlength="40"></label>
@@ -100,7 +100,7 @@ onMounted(load);
         </fieldset>
         <fieldset :disabled="busy">
           <legend>Product detail</legend>
-          <label class="catalog-check"><input v-model="draft.detail.visible" type="checkbox"> Open detail page</label>
+          <label class="catalog-check"><input v-model="draft.detail.visible" type="checkbox" role="switch"> Open detail page</label>
           <label>Title<input v-model="draft.detail.title" maxlength="160"></label>
           <label>Summary<textarea v-model="draft.detail.summary" rows="3" maxlength="640"></textarea></label>
           <label>Description<textarea v-model="draft.detail.body" rows="6" maxlength="12000"></textarea></label>
@@ -132,7 +132,7 @@ legend{font-weight:650;padding:0 5px}
 label{display:grid;gap:5px;font-size:.875rem;font-weight:550}
 input:not([type=checkbox]),select,textarea{width:100%;min-width:0;padding:8px 10px;min-height:42px;background:var(--bg);color:var(--text-primary);border:1px solid var(--border);border-radius:8px;font:inherit}
 textarea{resize:vertical}
-.catalog-check{display:flex;align-items:center;min-height:34px}
+.catalog-check{display:flex;align-items:center;gap:10px;min-height:40px}
 .catalog-file{grid-template-columns:auto 1fr;align-items:center}
 .catalog-file input{grid-column:1/-1}
 .catalog-save{margin-top:16px}

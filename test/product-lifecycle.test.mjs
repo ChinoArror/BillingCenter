@@ -187,3 +187,40 @@ test('per-App lifetime overrides and sale control never rewrite existing prices 
     assert.equal((await user('/v1/admin/catalog/lifetime-overrides', { app_id: 'notes', currency: 'hkd', unit_amount: 1, tax_behavior: 'unspecified', reason: 'hack', expected_version: 2 })).status, 403);
   } finally { stripe.restore(); f.sqlite.close(); }
 });
+
+test('conversion wizard pricing: internal read, override with reason and version, and Stripe provisioning', async () => {
+  const stripe = fakeStripe();
+  const f = fixture();
+  f.env.AUTH_REGISTRY_SYNC_TOKEN = 'isolated-fixture-registry-sync-token-0123456789';
+  const internal = (body, token = f.env.AUTH_REGISTRY_SYNC_TOKEN) => worker.fetch(new Request('https://billing-registry.internal/v1/internal/apps/pricing', {
+    method: 'POST', body: JSON.stringify(body), headers: { authorization: 'Bearer ' + token, 'content-type': 'application/json' } }), f.env);
+  try {
+    assert.equal((await internal({ app_id: 'notes', action: 'read' }, 'wrong-token-wrong-token-wrong-token-00')).status, 404);
+    let view = await (await internal({ app_id: 'notes', action: 'read' })).json();
+    // Values come from the seeded owner default (HKD 200); nothing is invented.
+    assert.deepEqual({ s: view.effective.source, a: view.effective.unit_amount, c: view.effective.currency }, { s: 'default', a: 20000, c: 'hkd' });
+    assert.equal(view.override, null);
+    assert.equal(view.lifetime_product.state, 'draft');
+    assert.equal((await internal({ app_id: 'notes', action: 'set_override', actor: 'admin', unit_amount: 15000, currency: 'hkd', tax_behavior: 'inclusive', expected_version: 0, reason: 'x' })).status, 400);
+    assert.equal((await internal({ app_id: 'notes', action: 'set_override', actor: 'admin', unit_amount: 15000, currency: 'usd', tax_behavior: 'inclusive', expected_version: 0, reason: 'Launch price' })).status, 400);
+    assert.equal((await internal({ app_id: 'notes', action: 'set_override', actor: 'admin', unit_amount: 15000, currency: 'hkd', tax_behavior: 'inclusive', expected_version: 0, reason: 'Launch price' })).status, 200);
+    assert.equal((await internal({ app_id: 'notes', action: 'set_override', actor: 'admin', unit_amount: 15000, currency: 'hkd', tax_behavior: 'inclusive', expected_version: 0, reason: 'Stale' })).status, 409);
+    view = await (await internal({ app_id: 'notes', action: 'read' })).json();
+    assert.deepEqual({ s: view.effective.source, a: view.effective.unit_amount, v: view.override_version }, { s: 'override', a: 15000, v: 1 });
+    assert.equal(f.sqlite.prepare("SELECT actor FROM billing_admin_audit WHERE action='catalog.lifetime_override'").get().actor, 'auth-admin:admin');
+    // An App never registered in Billing gets a paused row so it can be priced before conversion.
+    assert.equal((await internal({ app_id: 'fresh', action: 'set_override', actor: 'admin', unit_amount: 5000, currency: 'hkd', tax_behavior: 'inclusive', expected_version: 0, reason: 'Pre-conversion price' })).status, 200);
+    assert.equal(f.sqlite.prepare("SELECT status FROM registered_apps WHERE app_id='fresh'").get().status, 'paused');
+    assert.equal((await internal({ app_id: 'billing', action: 'read' })).status, 400);
+    // Provisioning publishes the effective (override) price; repeating it creates nothing new.
+    assert.equal((await internal({ app_id: 'notes', action: 'provision', actor: 'admin', reason: '' })).status, 400);
+    const published = await (await internal({ app_id: 'notes', action: 'provision', actor: 'admin', reason: 'Converted to V2' })).json();
+    assert.equal(published.state, 'completed');
+    await internal({ app_id: 'notes', action: 'provision', actor: 'admin', reason: 'Again' });
+    assert.equal(stripe.products.size, 1);
+    assert.equal([...stripe.prices.values()][0].unit_amount, 15000);
+    view = await (await internal({ app_id: 'notes', action: 'read' })).json();
+    assert.equal(view.lifetime_product.state, 'live');
+    assert.equal(view.lifetime_product.active_price.pricing_ref, view.effective.ref);
+  } finally { stripe.restore(); f.sqlite.close(); }
+});

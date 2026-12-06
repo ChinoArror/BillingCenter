@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { askConfirm, askReason } from '../lib/confirm';
 import { computed, onMounted, ref } from 'vue';
 import { adminGet, adminSend, describeError, formatAmount, formatEpoch } from '../lib/admin-api';
 
@@ -78,8 +79,8 @@ async function savePrice() {
   const minor = Math.round((p.amount ?? 0) * 100);
   if (minor <= 0) { message.value = explain('invalid_subscription_price'); return; }
   const live = plan.state === 'active';
-  if (!confirm(`${p.enabled ? 'Set' : 'Disable'} the ${intervalLabel(p.interval).toLowerCase()} price of ${plan.name} at ${formatAmount(minor, currency.value)}?`
-    + (live ? ' The offering is on sale, so new subscribers see this price immediately. Existing subscribers keep their current price.' : ''))) return;
+  if (!await askConfirm(live ? 'The offering is on sale, so new subscribers see this price immediately. Existing subscribers keep their current price.' : 'The plan is not on sale yet; the price applies when it goes on sale.',
+    { title: `${p.enabled ? 'Set' : 'Disable'} the ${intervalLabel(p.interval).toLowerCase()} price of ${plan.name} at ${formatAmount(minor, currency.value)}?`, confirmLabel: p.enabled ? 'Save price' : 'Disable price' })) return;
   busy.value = true;
   const result = await adminSend('/v1/admin/subscription-plans/' + plan.plan_id + '/prices', 'POST', { interval: p.interval, currency: currency.value,
     unit_amount: minor, tax_behavior: p.tax, enabled: p.enabled, reason: p.reason, expected_version: latestFor(plan, p.interval)?.version ?? 0 });
@@ -93,9 +94,9 @@ async function changeState(plan: Plan, state: 'active' | 'disabled' | 'retired')
   const prompts = { active: `Put ${plan.name} on sale? Its Stripe product and prices are created or updated first.`,
     disabled: `Pause sales of ${plan.name}? Existing subscriptions continue.`,
     retired: `Retire ${plan.name} permanently? New sales stop and its Stripe prices are archived. Existing subscriptions continue until they are cancelled.` };
-  if (!confirm(prompts[state])) return;
-  const reason = prompt('Audit reason');
-  if (!reason || reason.trim().length < 3) return;
+  const reason = await askReason(prompts[state], { title: state === 'active' ? 'Put on sale?' : state === 'disabled' ? 'Pause sales?' : 'Retire permanently?',
+    confirmLabel: state === 'active' ? 'Put on sale' : state === 'disabled' ? 'Pause sales' : 'Retire', tone: state === 'retired' ? 'danger' : undefined });
+  if (!reason) return;
   const result = await adminSend<{ missing?: string[] }>('/v1/admin/subscription-plans/' + plan.plan_id + '/state', 'POST', { state, reason });
   message.value = result.ok ? 'Offering updated.' : explain(result.code);
   await load();
@@ -151,7 +152,7 @@ onMounted(load);
       <div class="admin-grid">
         <label>Amount ({{ currency.toUpperCase() }}) <input v-model.number="priceForm.amount" class="ui-input" type="number" min="0.01" step="0.01" required></label>
         <label>Tax behavior <select v-model="priceForm.tax" class="ui-input"><option value="unspecified">Use Stripe account default</option><option value="inclusive">Inclusive</option><option value="exclusive">Exclusive</option></select></label>
-        <label class="inline-form"><input v-model="priceForm.enabled" type="checkbox"> Offer this interval</label>
+        <label class="check-row"><input v-model="priceForm.enabled" type="checkbox" role="switch"> Offer this interval</label>
       </div>
       <label>Audit reason <input v-model="priceForm.reason" class="ui-input" required minlength="3" maxlength="300"></label>
       <div class="inline-form">

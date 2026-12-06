@@ -10,3 +10,7 @@ Billing provides a product catalog and documentation. After logging in, users ca
 After logging in, users can browse, mark, and open notification preferences via the top bell icon. AuthCenter and Billing share personal notification and read status. Avatar and display name originate from AuthCenter, and can also be accessed via the account menu for account and security settings.
 
 After App conversion to V2, Billing validates commercial access rights; verified permanent benefits remain active. Existing permission records are preserved. Available purchasable products depend on product and pricing publication status.
+
+## Switching accounts
+
+If you are signed in to more than one Aryuki account, open the avatar menu to switch. Billing reloads with the selected account and shows only that account's usage, orders and notifications. **Add another account** signs in a further account without signing out. **Sign out** leaves only the active account; **Sign out of all accounts** removes every account from this browser.

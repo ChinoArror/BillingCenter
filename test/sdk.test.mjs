@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { AuthClient } from '@aryuki-dev/auth-sdk';
+import { AuthClient, accountHint, checkActiveAccount, accountChooserUrl } from '@aryuki-dev/auth-sdk';
 import { BillingClient } from '@aryuki-dev/billing-sdk';
 import { AiClient } from '@aryuki-dev/ai-sdk';
 import { HttpTransport, ServiceBindingTransport, ApiError } from '@aryuki-dev/shared-types';
@@ -67,4 +67,23 @@ test('breaking the iteration cancels the upstream body without reissuing the req
   }
   assert.equal(fixture.cancelled(), 1);
   assert.equal(fixture.requests.length, 1);
+});
+
+test('multi-account helpers: prompt, pairwise hint and active-account check', async () => {
+  const auth = new AuthClient(new HttpTransport('https://fixture.invalid', fetch), 'notes');
+  const url = auth.authorizeUrl('https://auth.example.invalid', { redirectUri: 'https://app.example.invalid/cb', state: 's', challenge: 'c', prompt: 'select_account' });
+  assert.equal(url.searchParams.get('prompt'), 'select_account');
+  assert.throws(() => auth.authorizeUrl('https://auth.example.invalid', { redirectUri: 'https://app.example.invalid/cb', state: 's', challenge: 'c', prompt: 'consent' }));
+  const hint = await accountHint('notes', 'user-b');
+  assert.match(hint, /^[A-Za-z0-9_-]{22}$/);
+  const { createHash } = await import('node:crypto');
+  assert.equal(hint, createHash('sha256').update('notes:user-b').digest('base64url').slice(0, 22), 'matches the Auth Center algorithm');
+  const reply = (body, status = 200) => async () => new Response(JSON.stringify(body), { status });
+  const base = { origin: 'https://auth.example.invalid', clientId: 'notes', sub: 'user-b' };
+  assert.equal(await checkActiveAccount({ ...base, fetch: reply({ signed_in: true, account_hint: hint }) }), 'match');
+  assert.equal(await checkActiveAccount({ ...base, fetch: reply({ signed_in: true, account_hint: 'other' }) }), 'mismatch');
+  assert.equal(await checkActiveAccount({ ...base, fetch: reply({ signed_in: false, account_hint: null }) }), 'signed_out');
+  assert.equal(await checkActiveAccount({ ...base, fetch: reply({}, 500) }), 'unavailable');
+  const chooser = accountChooserUrl('https://auth.example.invalid', new URL('/v2/auth/authorize?client_id=notes&prompt=login', 'https://auth.example.invalid'));
+  assert.equal(chooser.searchParams.get('continue'), '/v2/auth/authorize?client_id=notes');
 });
