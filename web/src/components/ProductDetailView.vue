@@ -16,7 +16,6 @@ import type {
 } from '../lib/api-types';
 import {
   ADMIN_CATALOG_PATH,
-  buildProductDetailEndpoint,
   formatMoney,
   splitPlainTextParagraphs,
 } from '../lib/billing-api';
@@ -40,8 +39,6 @@ const emit = defineEmits<{
 
 const activeImageIndex = ref(0);
 const selectedOfferId = ref<string | null>(null);
-
-const endpoint = computed(() => buildProductDetailEndpoint(props.productId));
 
 const isClearlySignedOut = computed(
   () =>
@@ -119,11 +116,10 @@ function formatOfferPrice(offer: CatalogItem): string {
         @click.prevent="emit('backToCatalog')"
       >
         <ArrowLeft :size="16" :stroke-width="1.75" aria-hidden="true" />
-        <span>Back to catalog</span>
+        <span>Back to store</span>
       </a>
 
       <div class="product-topbar-actions">
-        <span class="status-pill mono">{{ productId }}</span>
         <a
           v-if="isCatalogAdmin"
           class="ui-button-secondary"
@@ -139,7 +135,6 @@ function formatOfferPrice(offer: CatalogItem): string {
     <StateCard
       v-if="state.kind !== 'ready'"
       :state="state"
-      :endpoint="endpoint"
       :login-url="loginUrl"
       :retrying="retrying"
       :title="state.kind === 'not_enabled' ? 'Product detail not available' : undefined"
@@ -244,7 +239,7 @@ function formatOfferPrice(offer: CatalogItem): string {
             <div>
               <h2 id="product-offers-heading" class="section-heading">Available Offers</h2>
               <p class="section-sub">
-                Select an active offer to launch Stripe Checkout on <span class="mono">checkout.stripe.com</span>.
+                Choose an option, then pay securely on Stripe.
               </p>
             </div>
             <span class="status-pill tabular">
@@ -283,9 +278,8 @@ function formatOfferPrice(offer: CatalogItem): string {
                   <span v-if="offer.listingBadge" class="status-pill status-pill--primary">
                     {{ offer.listingBadge }}
                   </span>
-                  <span v-if="offer.kind" class="status-pill">{{ offer.kind }}</span>
-                  <span v-if="offer.accessModel" class="status-pill">{{ offer.accessModel }}</span>
-                  <span v-if="offer.priceCode" class="status-pill mono">{{ offer.priceCode }}</span>
+                  <span v-if="offer.interval" class="status-pill">{{ offer.interval === 'year' ? 'Billed yearly' : offer.interval === 'month' ? 'Billed monthly' : offer.interval }}</span>
+                  <span v-else-if="offer.accessModel === 'lifetime' || offer.kind === 'lifetime_access'" class="status-pill">Pay once</span>
                 </div>
               </button>
             </div>
@@ -301,11 +295,8 @@ function formatOfferPrice(offer: CatalogItem): string {
                     </span>
                   </template>
                   <template v-else>
-                    <span class="catalog-interval">Pricing published at checkout</span>
+                    <span class="catalog-interval">Price shown at checkout</span>
                   </template>
-                </p>
-                <p v-if="selectedOffer.priceCode" class="metric-meta mono">
-                  {{ selectedOffer.priceCode }}
                 </p>
               </div>
 

@@ -64,7 +64,7 @@ export class UserQuota {
       const spent = (row?.used ?? 0) + (row?.reserved ?? 0);
       const remaining = Math.max(0, limit - spent);
       const percentage = !limit ? 0 : remaining === limit ? 100 : !remaining ? 0 : Math.max(1, Math.min(99, Math.floor(remaining / limit * 100)));
-      return { remaining_percent: percentage, resets_at: row?.used > 0 ? new Date(row.ends_at * 1000).toISOString() : null };
+      return { remaining_percent: percentage, resets_at: row?.used > 0 ? new Date(row.ends_at * 1000).toISOString() : null, included: Boolean(limit) };
     };
     const available = this.lots(now).reduce((sum, lot) => sum + BigInt(lot.available), 0n);
     return result({ session: windowView('session'), weekly: windowView('weekly'),

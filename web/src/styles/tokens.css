@@ -381,6 +381,40 @@ a {
   cursor: not-allowed;
 }
 
+/* Global top bar: notifications and the account avatar stay in the top-right corner on every page. */
+.app-topbar {
+  position: sticky;
+  top: 0;
+  z-index: 20;
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  min-height: 64px;
+  padding: 10px clamp(16px, 3vw, 34px);
+  background: color-mix(in srgb, var(--bg) 88%, transparent);
+  backdrop-filter: blur(10px);
+  border-bottom: 1px solid var(--divider);
+}
+.app-topbar .topbar-menu,
+.app-topbar .topbar-brand { display: none; }
+.topbar-brand {
+  align-items: center;
+  gap: 10px;
+  color: var(--text-primary);
+  font-weight: 700;
+  text-decoration: none;
+  min-width: 0;
+}
+.topbar-logo { width: 36px; height: 36px; }
+.topbar-actions {
+  margin-inline-start: auto;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+.nav-backdrop { display: none; }
+.brand-header .drawer-close { display: none; }
+
 /* Main workspace column */
 .billing-main {
   min-width: 0;
@@ -1581,38 +1615,39 @@ dialog.ac-dialog::backdrop {
     grid-template-columns: minmax(0, 1fr);
   }
 
+  /* On phones the sidebar becomes a drawer opened from the top bar, so every item stays fully visible. */
   .ui-shell-sidebar {
-    position: static;
-    height: auto;
-    border-right: 0;
-    border-bottom: 1px solid var(--border);
-    padding: 12px 14px;
-    gap: 10px;
-    overflow: visible;
+    position: fixed;
+    inset: 0 auto 0 0;
+    width: min(320px, 86vw);
+    height: 100dvh;
+    padding: 16px 14px;
+    z-index: 40;
+    background: var(--surface);
+    transform: translateX(-105%);
+    visibility: hidden;
+    transition: transform var(--motion-normal) var(--motion-ease), visibility 0s linear var(--motion-normal);
   }
 
-  .nav-section-label,
-  .sidebar-footer {
-    display: none;
+  .ui-shell-sidebar.is-open {
+    transform: none;
+    visibility: visible;
+    transition: transform var(--motion-normal) var(--motion-ease);
   }
 
-  .nav-list {
-    flex-direction: row;
-    overflow-x: auto;
-    padding-bottom: 2px;
-    gap: 6px;
-    scrollbar-width: none;
+  .nav-backdrop {
+    display: block;
+    position: fixed;
+    inset: 0;
+    z-index: 30;
+    border: 0;
+    background: rgb(0 0 0 / 0.36);
   }
 
-  .nav-list::-webkit-scrollbar {
-    display: none;
-  }
-
-  .ui-nav-pill {
-    width: auto;
-    flex: none;
-    white-space: nowrap;
-  }
+  .app-topbar .topbar-menu,
+  .app-topbar .topbar-brand,
+  .brand-header .drawer-close { display: inline-flex; }
+  .topbar-brand > span:last-child { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 
   .quota-grid,
   .catalog-grid,

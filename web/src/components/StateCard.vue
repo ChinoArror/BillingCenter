@@ -17,7 +17,7 @@ import { BILLING_LOGIN_URL } from '../lib/billing-api';
 const props = defineProps<{
   state?: ResourceState<unknown>;
   mode?: 'empty';
-  endpoint: string;
+  endpoint?: string;
   loginUrl?: string;
   title?: string;
   description?: string;
@@ -41,13 +41,13 @@ const heading = computed(() => {
   if (props.title) return props.title;
   switch (resolvedKind.value) {
     case 'loading':
-      return 'Loading live billing data…';
+      return 'Loading…';
     case 'unauthenticated':
       return 'Sign in to view your account data';
     case 'forbidden':
       return 'Access restricted';
     case 'not_enabled':
-      return 'Endpoint not yet enabled';
+      return 'Not available yet';
     case 'unavailable':
       return 'Service temporarily unavailable';
     case 'error':
@@ -60,18 +60,10 @@ const heading = computed(() => {
 const body = computed(() => {
   if (props.description) return props.description;
   if (props.state && 'message' in props.state) return props.state.message;
-  return 'No live records were returned by the billing service.';
+  return 'There is nothing here yet.';
 });
 
-const statusCode = computed(() => {
-  if (!props.state || !('status' in props.state) || !props.state.status) return null;
-  return props.state.status;
-});
 
-const errorCode = computed(() => {
-  if (!props.state || !('code' in props.state) || !props.state.code) return null;
-  return props.state.code;
-});
 
 const requestId = computed(() => {
   if (!props.state || !('requestId' in props.state) || !props.state.requestId) return null;
@@ -97,7 +89,7 @@ const retryAfter = computed(() => {
         </div>
         <div>
           <h3 class="state-title">{{ heading }}</h3>
-          <p class="state-body">Requesting <span class="mono">GET {{ endpoint }}</span>…</p>
+          <p class="state-body">This usually takes a moment.</p>
         </div>
       </div>
       <div class="skeleton-bar skeleton-bar--wide" aria-hidden="true" />
@@ -130,12 +122,9 @@ const retryAfter = computed(() => {
         </div>
       </div>
 
-      <div class="state-meta-row">
-        <span class="status-pill mono">GET {{ endpoint }}</span>
-        <span v-if="statusCode" class="status-pill mono">HTTP {{ statusCode }}</span>
-        <span v-if="errorCode" class="status-pill mono">{{ errorCode }}</span>
-        <span v-if="retryAfter" class="status-pill mono">Retry-After: {{ retryAfter }}</span>
-        <span v-if="requestId" class="status-pill mono">Request: {{ requestId }}</span>
+      <div v-if="retryAfter || requestId" class="state-meta-row">
+        <span v-if="retryAfter" class="status-pill">Try again in {{ retryAfter }} seconds</span>
+        <span v-if="requestId" class="status-pill mono">Reference {{ requestId }}</span>
       </div>
 
       <div class="state-actions">

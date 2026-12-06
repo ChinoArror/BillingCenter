@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed, ref } from 'vue';
 import type { EntitlementsResponse, ResourceState } from '../lib/api-types';
-import { BILLING_ENDPOINTS, formatDateTime } from '../lib/billing-api';
+import { formatDateTime } from '../lib/billing-api';
 import StateCard from './StateCard.vue';
 
 const props = defineProps<{
@@ -64,7 +64,6 @@ function handleTabKeydown(event: KeyboardEvent, index: number) {
     <StateCard
       v-if="state.kind !== 'ready'"
       :state="state"
-      :endpoint="BILLING_ENDPOINTS.entitlements"
       :login-url="loginUrl"
       :retrying="retrying"
       doc-href="/user/docs/payments.html"
@@ -75,9 +74,8 @@ function handleTabKeydown(event: KeyboardEvent, index: number) {
     <StateCard
       v-else-if="state.data.items.length === 0"
       mode="empty"
-      :endpoint="BILLING_ENDPOINTS.entitlements"
-      title="No app entitlements on this account"
-      description="Your account currently has no active or historical app entitlements returned by /v1/me/entitlements."
+      title="No Apps yet"
+      description="Apps you buy, subscribe to or receive as a gift will appear here."
       doc-href="/user/docs/payments.html"
       doc-label="Learn how app access works"
     />
@@ -85,13 +83,13 @@ function handleTabKeydown(event: KeyboardEvent, index: number) {
     <template v-else>
       <div class="toolbar">
         <div class="field">
-          <label for="entitlements-search">Filter apps or grants</label>
+          <label for="entitlements-search">Filter Apps</label>
           <input
             id="entitlements-search"
             v-model="query"
             type="search"
             class="ui-input"
-            placeholder="Search by app ID, name, or source…"
+            placeholder="Search by App name or how you got it…"
           />
         </div>
 

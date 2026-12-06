@@ -46,13 +46,13 @@ onUnmounted(()=>{cancelled=true;window.removeEventListener('focus',load);});
       <p>{{ owner?'Owner':admin?'Administrator':'Personal account' }}<template v-if="profile?.username && profile.username!==label"> · {{ profile.username }}</template></p>
     </div>
     <nav aria-label="Account actions">
-      <a :href="authRoot+(uuid==='admin'?'/dash':'/user/'+encodeURIComponent(uuid))">Manage Account</a>
-      <a :href="authRoot+(uuid==='admin'?'/admin/security':'/account/security')">Account Security</a>
-      <a href="/user">Billing workspace</a>
+      <a :href="authRoot+(uuid==='admin'?'/dash':'/user/'+encodeURIComponent(uuid))">Manage account</a>
+      <a :href="authRoot+(uuid==='admin'?'/admin/security':'/account/security')">Account security</a>
+      <a :href="admin?'/dash':'/user'">{{ admin?'Billing administration':'Billing workspace' }}</a>
       <a :href="admin?'/dash/notifications':'/user?view=settings'">Notification settings</a>
     </nav>
     <ThemeToggle :theme="theme" @change="emit('setTheme',$event)" />
-    <button type="button" class="ui-button-secondary" :disabled="signingOut" @click="emit('signOut')"><LogOut :size="16" aria-hidden="true"/> Sign Out</button>
+    <button type="button" class="ui-button-secondary" :disabled="signingOut" @click="emit('signOut')"><LogOut :size="16" aria-hidden="true"/> Sign out</button>
   </section>
 </template>
 
@@ -60,5 +60,6 @@ onUnmounted(()=>{cancelled=true;window.removeEventListener('focus',load);});
 .account-avatar { border-radius:50%; overflow:hidden; color:var(--text-primary); background:var(--surface-alt); font-weight:750; }
 .account-avatar img { width:100%; height:100%; object-fit:cover; }
 nav { display:grid; }
-nav a { display:flex; align-items:center; min-height:44px; font-weight:550; }
+nav a { display:flex; align-items:center; min-height:44px; padding:0 .5rem; margin:0 -.5rem; border-radius:10px; color:var(--text-primary); font-weight:600; text-decoration:none; }
+nav a:hover,nav a:focus-visible { background:var(--surface-alt); }
 </style>

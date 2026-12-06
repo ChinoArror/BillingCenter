@@ -12,7 +12,7 @@ import {
   ShieldAlert,
 } from '@lucide/vue';
 import type { CatalogItem, CheckoutSessionResult } from '../lib/api-types';
-import { BILLING_ENDPOINTS, formatMoney } from '../lib/billing-api';
+import { formatMoney } from '../lib/billing-api';
 import AppDialog from './AppDialog.vue';
 
 const props = defineProps<{
@@ -59,31 +59,21 @@ const failureHeading = computed(() => {
     case 'unauthenticated':
       return 'Sign in required to start checkout';
     case 'forbidden':
-      return 'Checkout blocked or disabled (HTTP 403)';
+      return 'Checkout is not available';
     case 'conflict':
-      return 'Checkout request conflict (HTTP 409)';
+      return 'Checkout already in progress';
     case 'not_enabled':
-      return 'Checkout endpoint not enabled yet';
+      return 'Checkout is not available yet';
     case 'unavailable':
-      return `Checkout temporarily unavailable (HTTP ${res.status})`;
+      return 'Checkout is temporarily unavailable';
     case 'untrusted_redirect':
       return 'Checkout redirect blocked';
     case 'error':
-      return res.status ? `Checkout failed (HTTP ${res.status})` : 'Checkout request failed';
+      return 'Checkout could not be started';
   }
 });
 
-const failureStatus = computed(() => {
-  const res = props.result;
-  if (!res || res.kind === 'ready' || !('status' in res) || !res.status) return null;
-  return res.status;
-});
 
-const failureCode = computed(() => {
-  const res = props.result;
-  if (!res || res.kind === 'ready' || !('code' in res) || !res.code) return null;
-  return res.code;
-});
 
 const failureRequestId = computed(() => {
   const res = props.result;
@@ -97,12 +87,6 @@ const failureRetryAfter = computed(() => {
   return res.retryAfter;
 });
 
-const displayOperationId = computed(() => {
-  if (props.result && 'operationId' in props.result && props.result.operationId) {
-    return props.result.operationId;
-  }
-  return props.operationId;
-});
 
 function setQuantity(next: number) {
   if (props.submitting || isRedirecting.value) return;
@@ -138,10 +122,6 @@ function handleClose() {
         <div class="checkout-summary-row">
           <span class="checkout-summary-label">Offer</span>
           <span class="checkout-summary-value">{{ item.name }}</span>
-        </div>
-        <div v-if="item.priceCode" class="checkout-summary-row">
-          <span class="checkout-summary-label">Price code</span>
-          <span class="checkout-summary-value mono">{{ item.priceCode }}</span>
         </div>
         <div v-if="item.accessModel || item.interval" class="checkout-summary-row">
           <span class="checkout-summary-label">Billing terms</span>
@@ -207,7 +187,7 @@ function handleClose() {
       </div>
 
       <p class="checkout-footnote">
-        Payment happens exclusively on <span class="mono">checkout.stripe.com</span>. Orders and entitlements update only after the Billing service confirms Stripe payment completion.
+        You pay on Stripe's secure checkout page. Your order and access update as soon as the payment is confirmed.
       </p>
 
       <div
@@ -221,14 +201,14 @@ function handleClose() {
           <strong>Redirecting to Stripe Checkout…</strong>
         </div>
         <p class="inline-notice-body">
-          Checkout session created for order <span class="mono">{{ result.data.order_id }}</span>. If your browser does not redirect automatically, open Stripe Checkout directly below.
+          If your browser does not open the payment page automatically, use the button below.
         </p>
         <div class="state-actions">
           <a
             class="ui-button-primary"
             :href="result.data.url"
           >
-            <span>Open checkout.stripe.com</span>
+            <span>Continue to payment</span>
             <ExternalLink :size="15" :stroke-width="1.75" aria-hidden="true" />
           </a>
         </div>
@@ -253,17 +233,10 @@ function handleClose() {
         </div>
         <p class="inline-notice-body">{{ result.message }}</p>
 
-        <div class="state-meta-row">
-          <span class="status-pill mono">POST {{ BILLING_ENDPOINTS.checkoutSession }}</span>
-          <span v-if="failureStatus" class="status-pill mono">HTTP {{ failureStatus }}</span>
-          <span v-if="failureCode" class="status-pill mono">{{ failureCode }}</span>
-          <span v-if="failureRetryAfter" class="status-pill mono">Retry-After: {{ failureRetryAfter }}</span>
-          <span v-if="failureRequestId" class="status-pill mono">Request: {{ failureRequestId }}</span>
+        <div v-if="failureRetryAfter || failureRequestId" class="state-meta-row">
+          <span v-if="failureRetryAfter" class="status-pill">Try again in {{ failureRetryAfter }} seconds</span>
+          <span v-if="failureRequestId" class="status-pill mono">Reference {{ failureRequestId }}</span>
         </div>
-
-        <p v-if="displayOperationId" class="inline-notice-meta">
-          Idempotent retry keeps operation ID <span class="mono">{{ displayOperationId }}</span>.
-        </p>
       </div>
     </template>
 

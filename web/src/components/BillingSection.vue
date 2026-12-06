@@ -3,7 +3,6 @@ import { computed } from 'vue';
 import {
   BookOpen,
   ChevronRight,
-  Code2,
   CreditCard,
   ExternalLink,
   Gauge,
@@ -28,7 +27,6 @@ import type {
 } from '../lib/api-types';
 import {
   ACCOUNT_LOGIN_URL,
-  BILLING_ENDPOINTS,
   buildProductPath,
   formatMoney,
 } from '../lib/billing-api';
@@ -73,20 +71,28 @@ const isClearlySignedOut = computed(
 function summarizeNonReady(state: ResourceState<unknown>): { value: string; meta: string } {
   switch (state.kind) {
     case 'loading':
-      return { value: 'Checking…', meta: 'Waiting for live API response' };
+      return { value: 'Loading…', meta: '' };
     case 'unauthenticated':
-      return { value: 'Sign in required', meta: `HTTP ${state.status} · Billing session needed` };
+      return { value: 'Sign in', meta: 'Sign in to see your account' };
     case 'forbidden':
-      return { value: 'Restricted', meta: `HTTP ${state.status} · Access denied or disabled` };
+      return { value: 'Not available', meta: 'Not available for this account' };
     case 'not_enabled':
-      return { value: 'Pending rollout', meta: `HTTP ${state.status} · Route not enabled yet` };
+      return { value: 'Coming soon', meta: 'Not available yet' };
     case 'unavailable':
-      return { value: 'Unavailable', meta: `HTTP ${state.status} · Try again shortly` };
     case 'error':
-      return { value: 'Unavailable', meta: state.code ?? 'Request failed' };
+      return { value: 'Unavailable', meta: 'Please try again shortly' };
     default:
       return { value: 'Ready', meta: '' };
   }
+}
+
+function offerLabel(value: string | null | undefined): string {
+  const labels: Record<string, string> = {
+    lifetime_access: 'Lifetime access', lifetime: 'Lifetime', subscription: 'Subscription', free: 'Free',
+    restricted: 'Invitation only', credits: 'AI credits', extra_credits: 'AI credits', storage: 'Storage',
+    subscription_plan: 'Subscription', credit_pack: 'AI credits',
+  };
+  return value ? labels[value] ?? value.replaceAll('_', ' ') : '';
 }
 
 const catalogSummary = computed(() => {
@@ -94,7 +100,7 @@ const catalogSummary = computed(() => {
     const count = props.catalogState.data.items.length;
     return {
       value: `${count} ${count === 1 ? 'item' : 'items'}`,
-      meta: count === 0 ? 'No products published yet' : 'Live entries from /v1/catalog',
+      meta: count === 0 ? 'Nothing on sale yet' : 'Available to buy',
     };
   }
   return summarizeNonReady(props.catalogState);
@@ -105,7 +111,7 @@ const ordersSummary = computed(() => {
     const count = props.ordersState.data.items.length;
     return {
       value: `${count} ${count === 1 ? 'order' : 'orders'}`,
-      meta: count === 0 ? 'No transactions recorded yet' : 'Live records from /v1/me/orders',
+      meta: count === 0 ? 'No purchases yet' : 'Your purchases',
     };
   }
   return summarizeNonReady(props.ordersState);
@@ -114,9 +120,12 @@ const ordersSummary = computed(() => {
 const usageSummary = computed(() => {
   if (props.usageState.kind === 'ready') {
     const data = props.usageState.data;
+    if (data.session.included === false && data.weekly.included === false) {
+      return { value: 'No AI allowance', meta: 'Not included in your plan' };
+    }
     return {
       value: `${data.session.remaining_percent}% / ${data.weekly.remaining_percent}%`,
-      meta: '5h session & 7d weekly remaining',
+      meta: 'Left in your 5-hour and weekly windows',
     };
   }
   return summarizeNonReady(props.usageState);
@@ -127,7 +136,7 @@ const entitlementsSummary = computed(() => {
     const activeCount = props.entitlementsState.data.items.filter((item) => item.access).length;
     return {
       value: `${activeCount} active`,
-      meta: `${props.entitlementsState.data.items.length} total app records`,
+      meta: activeCount === 1 ? 'App you can use' : 'Apps you can use',
     };
   }
   return summarizeNonReady(props.entitlementsState);
@@ -184,11 +193,11 @@ const entitlementsSummary = computed(() => {
       </div>
     </section>
 
-    <section aria-label="Live billing status summary">
+    <section aria-label="Account summary">
       <div class="summary-grid">
         <button type="button" class="summary-card" @click="emit('navigate', 'billing')">
           <div class="summary-card-top">
-            <span>Public Catalog</span>
+            <span>Store</span>
             <CreditCard :size="16" :stroke-width="1.75" aria-hidden="true" />
           </div>
           <p class="summary-card-value tabular">{{ catalogSummary.value }}</p>
@@ -206,7 +215,7 @@ const entitlementsSummary = computed(() => {
 
         <button type="button" class="summary-card" @click="emit('navigate', 'usage')">
           <div class="summary-card-top">
-            <span>Plan &amp; Usage</span>
+            <span>Plan usage</span>
             <Gauge :size="16" :stroke-width="1.75" aria-hidden="true" />
           </div>
           <p class="summary-card-value tabular">{{ usageSummary.value }}</p>
@@ -215,7 +224,7 @@ const entitlementsSummary = computed(() => {
 
         <button type="button" class="summary-card" @click="emit('navigate', 'entitlements')">
           <div class="summary-card-top">
-            <span>App Entitlements</span>
+            <span>My Apps</span>
             <LayoutGrid :size="16" :stroke-width="1.75" aria-hidden="true" />
           </div>
           <p class="summary-card-value tabular">{{ entitlementsSummary.value }}</p>
@@ -227,18 +236,14 @@ const entitlementsSummary = computed(() => {
     <section aria-labelledby="catalog-heading">
       <div class="section-head">
         <div>
-          <h2 id="catalog-heading" class="section-heading">Public Billing Catalog</h2>
-          <p class="section-sub">
-            Live offers from <span class="mono">GET /v1/catalog</span>. Checkout opens on <span class="mono">checkout.stripe.com</span>.
-          </p>
+          <h2 id="catalog-heading" class="section-heading">Store</h2>
+          <p class="section-sub">Apps and plans you can buy. Payment is handled securely by Stripe.</p>
         </div>
-        <span class="status-pill mono">{{ BILLING_ENDPOINTS.catalog }}</span>
       </div>
 
       <StateCard
         v-if="catalogState.kind !== 'ready'"
         :state="catalogState"
-        :endpoint="BILLING_ENDPOINTS.catalog"
         :login-url="loginUrl"
         :retrying="retrying"
         doc-href="/user/docs/payments.html"
@@ -249,10 +254,9 @@ const entitlementsSummary = computed(() => {
       <StateCard
         v-else-if="catalogState.data.items.length === 0"
         mode="empty"
-        :endpoint="BILLING_ENDPOINTS.catalog"
         :login-url="loginUrl"
-        title="No products published yet"
-        description="The live catalog returned an empty item list. Plans, one-time apps, and extra AI credit packs will appear here once operations publishes them."
+        title="Nothing on sale yet"
+        description="Apps, plans and AI credit packs will appear here when they go on sale."
         doc-href="/user/docs/payments.html"
         doc-label="Read purchasing guide"
       />
@@ -314,10 +318,7 @@ const entitlementsSummary = computed(() => {
             <p v-if="item.description" class="catalog-card-summary">{{ item.description }}</p>
 
             <div class="state-meta-row">
-              <span v-if="item.kind" class="status-pill status-pill--primary">{{ item.kind }}</span>
-              <span v-if="item.accessModel" class="status-pill">{{ item.accessModel }}</span>
-              <span v-if="item.appId" class="status-pill mono">{{ item.appId }}</span>
-              <span v-if="item.priceCode" class="status-pill mono">{{ item.priceCode }}</span>
+              <span v-if="item.kind || item.accessModel" class="status-pill status-pill--primary">{{ offerLabel(item.kind || item.accessModel) }}</span>
             </div>
           </div>
 
@@ -328,7 +329,7 @@ const entitlementsSummary = computed(() => {
                 <span v-if="item.interval" class="catalog-interval">/ {{ item.interval }}</span>
               </template>
               <template v-else>
-                <span class="catalog-interval">Pricing published at checkout</span>
+                <span class="catalog-interval">Price shown at checkout</span>
               </template>
             </p>
 
@@ -387,84 +388,42 @@ const entitlementsSummary = computed(() => {
     <section aria-labelledby="resources-heading">
       <div class="section-head">
         <div>
-          <h2 id="resources-heading" class="section-heading">Account &amp; Documentation</h2>
-          <p class="section-sub">
-            Static zero-JS guides and Aryuki Account authentication remain directly reachable.
-          </p>
+          <h2 id="resources-heading" class="section-heading">Account and help</h2>
+          <p class="section-sub">Manage your Aryuki account or read the guides.</p>
         </div>
       </div>
 
       <div class="resource-grid">
-        <a
-          v-if="!isAuthenticated"
-          class="resource-card"
-          :href="loginUrl"
-        >
+        <a v-if="!isAuthenticated" class="resource-card" :href="loginUrl">
           <div class="resource-card-head">
-            <span class="status-pill status-pill--primary">
-              <ShieldCheck :size="14" :stroke-width="1.75" aria-hidden="true" />
-              Billing Sign In
-            </span>
+            <ShieldCheck :size="18" :stroke-width="1.75" aria-hidden="true" />
             <ChevronRight :size="16" :stroke-width="1.75" aria-hidden="true" />
           </div>
           <div>
-            <h3 class="resource-card-title">Sign in with Aryuki Account</h3>
-            <p class="resource-card-desc">
-              Start an authenticated Billing session via AuthCenter to view orders, usage, entitlements, and Stripe Checkout.
-            </p>
+            <h3 class="resource-card-title">Sign in with your Aryuki account</h3>
+            <p class="resource-card-desc">See your orders, usage and Apps, and buy securely.</p>
           </div>
         </a>
 
-        <a
-          v-else
-          class="resource-card"
-          :href="ACCOUNT_LOGIN_URL"
-          rel="noopener noreferrer"
-        >
+        <a v-else class="resource-card" :href="ACCOUNT_LOGIN_URL" rel="noopener noreferrer">
           <div class="resource-card-head">
-            <span class="status-pill">
-              <ShieldCheck :size="14" :stroke-width="1.75" aria-hidden="true" />
-              accounts.aryuki.com
-            </span>
+            <ShieldCheck :size="18" :stroke-width="1.75" aria-hidden="true" />
             <ExternalLink :size="16" :stroke-width="1.75" aria-hidden="true" />
           </div>
           <div>
-            <h3 class="resource-card-title">Manage Aryuki Account</h3>
-            <p class="resource-card-desc">
-              Open AuthCenter to review your profile, active sign-in sessions, and security settings.
-            </p>
+            <h3 class="resource-card-title">Manage your Aryuki account</h3>
+            <p class="resource-card-desc">Profile, sign-in devices and security settings.</p>
           </div>
         </a>
 
         <a class="resource-card" href="/user/docs">
           <div class="resource-card-head">
-            <span class="status-pill">
-              <BookOpen :size="14" :stroke-width="1.75" aria-hidden="true" />
-              /user/docs
-            </span>
+            <BookOpen :size="18" :stroke-width="1.75" aria-hidden="true" />
             <ChevronRight :size="16" :stroke-width="1.75" aria-hidden="true" />
           </div>
           <div>
-            <h3 class="resource-card-title">User Documentation</h3>
-            <p class="resource-card-desc">
-              Quota windows, extra AI credits, storage limits, purchases, and gifting rules.
-            </p>
-          </div>
-        </a>
-
-        <a class="resource-card" href="/dev/docs">
-          <div class="resource-card-head">
-            <span class="status-pill">
-              <Code2 :size="14" :stroke-width="1.75" aria-hidden="true" />
-              /dev/docs
-            </span>
-            <ChevronRight :size="16" :stroke-width="1.75" aria-hidden="true" />
-          </div>
-          <div>
-            <h3 class="resource-card-title">Developer Documentation</h3>
-            <p class="resource-card-desc">
-              SDK installation, Worker Service Bindings, metering, idempotency, and API contracts.
-            </p>
+            <h3 class="resource-card-title">User guide</h3>
+            <p class="resource-card-desc">Usage windows, AI credits, storage, purchases and gifts.</p>
           </div>
         </a>
       </div>

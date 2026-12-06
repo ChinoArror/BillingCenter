@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, onMounted, onUnmounted, ref } from 'vue';
+import { computed, nextTick, onMounted, onUnmounted, ref, watch } from 'vue';
 import {
   AlertCircle,
   Bell,
@@ -9,17 +9,15 @@ import {
   Gauge,
   LayoutGrid,
   LogIn,
-  LogOut,
+  Menu,
   Receipt,
   RefreshCw,
-  UserCheck,
   X,
 } from '@lucide/vue';
 import type {
   CatalogItem,
   CatalogResponse,
   CheckoutSessionResult,
-  EndpointDiagnostic,
   EntitlementsResponse,
   NavSection,
   NotificationPreferencesResponse,
@@ -55,7 +53,6 @@ import {
   validateStripeCheckoutUrl,
 } from './lib/billing-api';
 import { useThemeMode } from './lib/theme';
-import AppDialog from './components/AppDialog.vue';
 import BillingSection from './components/BillingSection.vue';
 import CheckoutDialog from './components/CheckoutDialog.vue';
 import EntitlementsSection from './components/EntitlementsSection.vue';
@@ -94,31 +91,31 @@ const SECTION_META: Record<
     label: 'Billing',
     title: 'Plans, catalog, and checkout',
     description:
-      'Review live offers from the billing catalog, launch Stripe Checkout, and inspect your live order status.',
+      'Browse the store, check your plan usage and follow your orders.',
   },
   orders: {
     label: 'Orders',
     title: 'Orders and transactions',
     description:
-      'Review live checkout orders, pricing, quantities, and server-confirmed payment statuses from your account.',
+      'Your purchases, what you paid and their payment status.',
   },
   usage: {
     label: 'Usage',
     title: 'Usage windows and AI credits',
     description:
-      'Track your 5-hour session and 7-day weekly remaining percentages separately from purchased Extra AI Credits and storage.',
+      'How much of your 5-hour and weekly AI allowance is left, plus extra AI credits and storage.',
   },
   entitlements: {
     label: 'Entitlements',
     title: 'Application entitlements',
     description:
-      'Inspect active subscriptions, permanent one-time app grants, and access sources attached to your Aryuki account.',
+      'Apps you can use and how you got access to them.',
   },
   notifications: {
     label: 'Notifications',
     title: 'Billing notifications and preferences',
     description:
-      'Read billing, quota, storage, and app release messages alongside your active notification delivery preferences.',
+      'Messages about payments, usage, storage and App updates.',
   },
 };
 
@@ -181,7 +178,7 @@ const refreshing = ref(false);
 const signingOut = ref(false);
 const logoutError = ref<string | null>(null);
 const statusAnnouncement = ref('');
-const showDiagnostics = ref(false);
+const navOpen = ref(false);
 const checkoutReturnNotice = ref<'returned' | 'canceled' | null>(detectCheckoutReturn());
 
 const sessionState = ref<ResourceState<SessionResponse>>({ kind: 'loading' });
@@ -212,6 +209,17 @@ const workspace = computed(() => sessionState.value.kind === 'ready' ? sessionSt
 const workspaceDenied = computed(() => sessionState.value.kind === 'ready' && (adminWorkspace
   ? sessionState.value.data.principal_kind!=='admin'
   : Boolean(userWorkspace && (userWorkspace[1]!==sessionState.value.data.user_uuid || userWorkspace[1]==='admin'))));
+const userDescriptions: Record<string,string> = {
+  '': 'Browse the store, check your plan usage and follow your orders.',
+  usage: 'How much of your 5-hour and weekly AI allowance is left, plus extra AI credits.',
+  subscriptions: 'Your App subscriptions, renewal dates and payment management.',
+  transactions: 'Your purchases, what you paid and their payment status.',
+  apps: 'Apps you can use and how you got access to them.',
+  storage: 'Space used by files you keep in Aryuki Apps.',
+  'reset-cards': 'Reset cards refresh a usage window early. They never change your extra AI credits.',
+  notifications: 'Messages about payments, usage, storage and App updates.',
+  settings: 'Choose which optional emails you receive.',
+};
 const userNavigation = [
   ['', 'Overview'],['usage','Usage'],['subscriptions','Subscriptions'],['transactions','Transactions'],['apps','My Apps'],
   ['storage','Storage'],['reset-cards','Reset Cards'],['notifications','Notifications'],['settings','Settings'],
@@ -261,91 +269,10 @@ const isAuthenticated = computed(
   () => sessionState.value.kind === 'ready' && sessionState.value.data.authenticated,
 );
 
-const sessionDisplayLabel = computed(() => {
-  if (sessionState.value.kind !== 'ready' || !sessionState.value.data.authenticated) {
-    return null;
-  }
-  return (
-    sessionState.value.data.display_name ||
-    sessionState.value.data.email ||
-    'Signed in'
-  );
-});
 
 const unreadCount = computed(() =>
   notificationsState.value.kind === 'ready' ? notificationsState.value.data.unread_count : 0,
 );
-
-const diagnostics = computed<EndpointDiagnostic[]>(() => [
-  {
-    id: 'session',
-    label: 'Billing Session',
-    endpoint: BILLING_ENDPOINTS.session,
-    requiresAuth: true,
-    state: sessionState.value,
-  },
-  {
-    id: 'catalog',
-    label: 'Public Catalog',
-    endpoint: BILLING_ENDPOINTS.catalog,
-    requiresAuth: false,
-    state: catalogState.value,
-  },
-  {
-    id: 'orders',
-    label: 'Orders & Transactions',
-    endpoint: BILLING_ENDPOINTS.orders,
-    requiresAuth: true,
-    state: ordersState.value,
-  },
-  {
-    id: 'usage',
-    label: 'Usage Summary',
-    endpoint: BILLING_ENDPOINTS.usage,
-    requiresAuth: true,
-    state: usageState.value,
-  },
-  {
-    id: 'entitlements',
-    label: 'App Entitlements',
-    endpoint: BILLING_ENDPOINTS.entitlements,
-    requiresAuth: true,
-    state: entitlementsState.value,
-  },
-  {
-    id: 'notifications',
-    label: 'Notifications Inbox',
-    endpoint: BILLING_ENDPOINTS.notifications,
-    requiresAuth: true,
-    state: notificationsState.value,
-  },
-  {
-    id: 'preferences',
-    label: 'Notification Preferences',
-    endpoint: BILLING_ENDPOINTS.notificationPreferences,
-    requiresAuth: true,
-    state: preferencesState.value,
-  },
-]);
-
-function diagnosticLabel(state: ResourceState<unknown>): string {
-  switch (state.kind) {
-    case 'loading':
-      return 'Loading';
-    case 'ready':
-      return 'HTTP 200 · Ready';
-    case 'unauthenticated':
-      return `HTTP ${state.status} · Sign in required`;
-    case 'forbidden':
-      return `HTTP ${state.status} · Forbidden`;
-    case 'not_enabled':
-      return `HTTP ${state.status} · Not enabled`;
-    case 'unavailable':
-      return `HTTP ${state.status} · Unavailable`;
-    case 'error':
-      return state.status ? `HTTP ${state.status} · Error` : state.code ?? 'Network error';
-  }
-}
 
 async function loadSession() {
   sessionState.value = { kind: 'loading' };
@@ -393,6 +320,13 @@ async function loadPreferences() {
 
 async function refreshAll(announce = false) {
   refreshing.value = true;
+  // The admin workspace has no personal Billing data; it only needs the session.
+  if (adminWorkspace) {
+    await loadSession();
+    refreshing.value = false;
+    if (announce) statusAnnouncement.value = 'Refreshed.';
+    return;
+  }
   await Promise.all([
     loadSession(),
     loadCatalog(),
@@ -404,7 +338,7 @@ async function refreshAll(announce = false) {
   ]);
   refreshing.value = false;
   if (announce) {
-    statusAnnouncement.value = 'Refreshed live billing endpoints.';
+    statusAnnouncement.value = 'Refreshed.';
   }
 }
 
@@ -482,7 +416,7 @@ async function submitCheckout() {
         orderId: result.data.order_id,
         operationId,
         message:
-          'Redirect blocked: the server returned a checkout URL outside https://checkout.stripe.com/.',
+          'For your safety, checkout was stopped because the payment page address could not be verified.',
       };
       return;
     }
@@ -518,8 +452,33 @@ function handleHashChange() {
   activeSection.value = parseHashSection();
 }
 
+function handleKeydown(event: KeyboardEvent) {
+  if (event.key === 'Escape' && navOpen.value) navOpen.value = false;
+}
+
+// Move focus into the phone navigation drawer when it opens.
+watch(navOpen, async open => {
+  if (!open) return;
+  await nextTick();
+  document.querySelector<HTMLElement>('#workspace-sidebar .ui-nav-pill')?.focus();
+});
+
+const pageTitle = computed(() => {
+  if (adminWorkspace) return adminArea ? adminTitles[adminArea] ?? 'Billing administration' : 'Billing administration';
+  if (userWorkspace) return userNavigation.find(item => item[0] === (userArea || ''))?.[1] || 'Your Billing';
+  if (page.kind === 'admin_catalog') return 'Catalog administration';
+  if (page.kind === 'admin_storage') return 'Storage integration check';
+  return currentMeta.value.title;
+});
+const pageDescription = computed(() => {
+  if (workspaceDenied.value || adminWorkspace) return '';
+  if (userWorkspace) return userDescriptions[userArea || ''] ?? '';
+  return page.kind === 'section' ? currentMeta.value.description : '';
+});
+
 onMounted(() => {
   window.addEventListener('hashchange', handleHashChange);
+  window.addEventListener('keydown', handleKeydown);
   if (landing) void loadSession();
   else {
     void refreshAll(false);
@@ -529,6 +488,7 @@ onMounted(() => {
 
 onUnmounted(() => {
   window.removeEventListener('hashchange', handleHashChange);
+  window.removeEventListener('keydown', handleKeydown);
 });
 </script>
 
@@ -545,7 +505,8 @@ onUnmounted(() => {
     </template>
   </BillingLanding>
   <div v-else class="billing-shell">
-    <aside class="ui-shell-sidebar" aria-label="Workspace sidebar">
+    <button v-if="navOpen" type="button" class="nav-backdrop" aria-label="Close navigation" @click="navOpen = false" />
+    <aside id="workspace-sidebar" class="ui-shell-sidebar" :class="{ 'is-open': navOpen }" aria-label="Workspace sidebar">
       <div class="brand-header">
         <a
           class="brand-link"
@@ -559,11 +520,14 @@ onUnmounted(() => {
             <p class="brand-sub">Unified billing workspace</p>
           </div>
         </a>
+        <button type="button" class="ui-icon-button drawer-close" aria-label="Close navigation" @click="navOpen = false">
+          <X :size="20" aria-hidden="true" />
+        </button>
       </div>
 
       <div>
         <p class="nav-section-label">Workspace</p>
-        <nav v-if="adminWorkspace" class="nav-list" aria-label="Billing administration">
+        <nav v-if="adminWorkspace && !workspaceDenied" class="nav-list" aria-label="Billing administration">
           <a class="ui-nav-pill" href="/dash" :aria-current="!adminArea?'page':undefined">Overview</a>
           <a v-if="hasScope('operations:read')" class="ui-nav-pill" href="/dash/users" :aria-current="adminArea==='users' || adminArea==='reset-cards'?'page':undefined">Users</a>
           <a v-if="hasScope('operations:read')" class="ui-nav-pill" href="/dash/gifts" :aria-current="adminArea==='gifts'?'page':undefined">Gifts</a>
@@ -590,7 +554,7 @@ onUnmounted(() => {
             :href="'/user/'+encodeURIComponent(userWorkspace[1])+(part?'/'+part:'')"
             :aria-current="(userArea || '')===part?'page':undefined">{{ label }}</a>
         </nav>
-        <nav v-else class="nav-list" aria-label="Primary billing navigation">
+        <nav v-else-if="!userWorkspace && !adminWorkspace" class="nav-list" aria-label="Primary billing navigation">
           <a
             v-for="item in NAV_ITEMS"
             :key="item.id"
@@ -622,65 +586,61 @@ onUnmounted(() => {
 
       <div class="sidebar-footer">
         <a v-if="workspace && !userWorkspace && !adminWorkspace" class="sidebar-link" :href="workspace">Open workspace</a>
-        <p class="nav-section-label">Documentation &amp; Session</p>
+        <p class="nav-section-label">Help</p>
         <a class="sidebar-link" href="/user/docs">
           <span class="sidebar-link-lead">
             <BookOpen :size="16" :stroke-width="1.75" aria-hidden="true" />
-            <span>User Docs</span>
+            <span>User guide</span>
           </span>
         </a>
         <a class="sidebar-link" href="/dev/docs">
           <span class="sidebar-link-lead">
             <Code2 :size="16" :stroke-width="1.75" aria-hidden="true" />
-            <span>Developer Docs</span>
-          </span>
-        </a>
-        <button
-          v-if="isAuthenticated"
-          type="button"
-          class="sidebar-link sidebar-action-btn"
-          :disabled="signingOut"
-          @click="handleSignOut"
-        >
-          <span class="sidebar-link-lead">
-            <LogOut :size="16" :stroke-width="1.75" aria-hidden="true" />
-            <span>{{ signingOut ? 'Signing out…' : 'Sign Out' }}</span>
-          </span>
-        </button>
-        <a
-          v-else
-          class="sidebar-link"
-          :href="BILLING_LOGIN_URL"
-        >
-          <span class="sidebar-link-lead">
-            <LogIn :size="16" :stroke-width="1.75" aria-hidden="true" />
-            <span>Sign In</span>
+            <span>Developer docs</span>
           </span>
         </a>
       </div>
     </aside>
 
     <div class="billing-main">
+      <header class="app-topbar">
+        <button type="button" class="ui-icon-button topbar-menu" aria-controls="workspace-sidebar"
+          :aria-expanded="navOpen" :aria-label="navOpen ? 'Close navigation' : 'Open navigation'" @click="navOpen = !navOpen">
+          <X v-if="navOpen" :size="20" aria-hidden="true" />
+          <Menu v-else :size="20" aria-hidden="true" />
+        </button>
+        <a class="topbar-brand" href="/">
+          <span class="ui-logo-badge topbar-logo" aria-hidden="true"><CreditCard :size="18" :stroke-width="1.75" /></span>
+          <span>Aryuki Billing</span>
+        </a>
+        <div class="topbar-actions">
+          <template v-if="sessionIdentity?.user_uuid">
+            <BillingNotices :admin="sessionIdentity.principal_kind==='admin'" />
+            <AccountMenu :key="sessionIdentity.user_uuid" :uuid="sessionIdentity.user_uuid" :admin="sessionIdentity.principal_kind==='admin'"
+              :owner="isOwner" :theme="theme" :signing-out="signingOut" @set-theme="setTheme" @sign-out="handleSignOut"/>
+          </template>
+          <template v-else>
+            <ThemeToggle :theme="theme" @change="setTheme" />
+            <a v-if="sessionState.kind !== 'loading'" class="ui-button-primary" :href="loginUrl">
+              <LogIn :size="16" :stroke-width="1.75" aria-hidden="true" />
+              <span>Sign in</span>
+            </a>
+          </template>
+        </div>
+      </header>
       <main id="main-content" tabindex="-1" class="billing-container">
         <header class="ui-page-header">
           <div class="header-copy">
-            <h1 v-if="page.kind !== 'product'" class="page-title">{{ adminWorkspace ? (adminArea ? adminTitles[adminArea] ?? 'Billing administration' : 'Billing administration') : userWorkspace ? (userNavigation.find(item=>item[0]===(userArea || ''))?.[1] || 'Your Billing') : page.kind === 'admin_catalog' ? 'Catalog administration' : page.kind === 'admin_storage' ? 'Storage integration check' : currentMeta.title }}</h1>
-            <p v-if="page.kind === 'section' && !adminWorkspace" class="page-description">{{ currentMeta.description }}</p>
+            <h1 v-if="page.kind !== 'product'" class="page-title">{{ pageTitle }}</h1>
+            <p v-if="pageDescription && page.kind !== 'product'" class="page-description">{{ pageDescription }}</p>
           </div>
 
-          <div class="header-actions">
-            <template v-if="sessionIdentity?.user_uuid">
-              <BillingNotices :admin="sessionIdentity.principal_kind==='admin'" />
-              <AccountMenu :key="sessionIdentity.user_uuid" :uuid="sessionIdentity.user_uuid" :admin="sessionIdentity.principal_kind==='admin'"
-                :owner="isOwner" :theme="theme" :signing-out="signingOut" @set-theme="setTheme" @sign-out="handleSignOut"/>
-            </template>
-            <ThemeToggle :theme="theme" @change="setTheme" />
+          <div v-if="isAuthenticated && !workspaceDenied && adminArea!=='refunds'" class="header-actions">
             <button
-              v-if="adminArea!=='refunds'"
               type="button"
               class="ui-button-secondary"
               :disabled="refreshing"
-              aria-label="Refresh live billing data"
+              aria-label="Refresh this page"
               @click="refreshAll(true); loadProduct()"
             >
               <RefreshCw
@@ -691,39 +651,6 @@ onUnmounted(() => {
               />
               <span>Refresh</span>
             </button>
-
-            <template v-if="sessionState.kind === 'loading'">
-              <span class="status-pill session-pill" aria-live="polite">
-                <RefreshCw :size="14" :stroke-width="1.75" class="spin-icon" aria-hidden="true" />
-                <span>Checking session…</span>
-              </span>
-            </template>
-
-            <template v-else-if="isAuthenticated">
-              <span class="status-pill status-pill--success session-pill">
-                <UserCheck :size="14" :stroke-width="1.75" aria-hidden="true" />
-                <span class="session-pill-label">{{ sessionDisplayLabel }}</span>
-              </span>
-              <button
-                type="button"
-                class="ui-button-secondary"
-                :disabled="signingOut"
-                :aria-busy="signingOut"
-                @click="handleSignOut"
-              >
-                <LogOut :size="16" :stroke-width="1.75" aria-hidden="true" />
-                <span>{{ signingOut ? 'Signing out…' : 'Sign Out' }}</span>
-              </button>
-            </template>
-
-            <a
-              v-else
-              class="ui-button-primary"
-              :href="loginUrl"
-            >
-              <LogIn :size="16" :stroke-width="1.75" aria-hidden="true" />
-              <span>Sign In</span>
-            </a>
           </div>
         </header>
 
@@ -814,6 +741,7 @@ onUnmounted(() => {
 
           <UsageSection
             v-else-if="activeSection === 'usage'"
+            :focus="userArea === 'storage' ? 'storage' : 'all'"
             :state="usageState"
             :retrying="refreshing"
             :login-url="buildLoginUrl('usage')"
@@ -830,6 +758,7 @@ onUnmounted(() => {
 
           <NotificationsSection
             v-else
+            :mode="userArea === 'settings' ? 'settings' : userArea === 'notifications' ? 'inbox' : 'all'"
             :notifications-state="notificationsState"
             :preferences-state="preferencesState"
             :retrying="refreshing"
@@ -841,18 +770,11 @@ onUnmounted(() => {
       </main>
 
       <footer class="billing-footer">
-        <span>Aryuki Billing · Live API data only</span>
+        <span>© 2026 Aryuki</span>
         <div class="footer-links">
-          <a href="/user/docs">User Docs</a>
-          <a href="/dev/docs">Developer Docs</a>
-          <a :href="ACCOUNT_LOGIN_URL" rel="noopener noreferrer">accounts.aryuki.com</a>
-          <button
-            type="button"
-            class="footer-link-btn"
-            @click="showDiagnostics = true"
-          >
-            API Status
-          </button>
+          <a href="/user/docs">User guide</a>
+          <a href="/dev/docs">Developer docs</a>
+          <a :href="ACCOUNT_LOGIN_URL" rel="noopener noreferrer">Aryuki account</a>
         </div>
       </footer>
     </div>
@@ -871,57 +793,4 @@ onUnmounted(() => {
     @submit="submitCheckout"
   />
 
-  <AppDialog
-    :open="showDiagnostics"
-    title="Billing API Endpoint Status"
-    title-id="api-diagnostics-title"
-    @close="showDiagnostics = false"
-  >
-    <p>
-      This shell reads exclusively from live Billing API routes and never displays placeholder balances, fabricated orders, or simulated checkout states.
-    </p>
-    <div class="grouped-list">
-      <div v-for="entry in diagnostics" :key="entry.id" class="list-row">
-        <div class="list-row-main">
-          <p class="list-row-title">{{ entry.label }}</p>
-          <p class="list-row-sub mono">GET {{ entry.endpoint }}</p>
-        </div>
-        <div class="list-row-meta">
-          <span
-            class="status-pill mono"
-            :class="{
-              'status-pill--success': entry.state.kind === 'ready',
-              'status-pill--warning':
-                entry.state.kind === 'not_enabled' ||
-                entry.state.kind === 'unavailable' ||
-                entry.state.kind === 'forbidden',
-              'status-pill--danger': entry.state.kind === 'error',
-            }"
-          >
-            {{ diagnosticLabel(entry.state) }}
-          </span>
-        </div>
-      </div>
-    </div>
-
-    <template #actions>
-      <button
-        type="button"
-        class="ui-button-secondary"
-        :disabled="refreshing"
-        @click="refreshAll(true)"
-      >
-        <RefreshCw :size="15" :stroke-width="1.75" :class="{ 'spin-icon': refreshing }" aria-hidden="true" />
-        <span>Re-check all</span>
-      </button>
-      <button
-        type="button"
-        class="ui-button-primary"
-        autofocus
-        @click="showDiagnostics = false"
-      >
-        Close
-      </button>
-    </template>
-  </AppDialog>
 </template>

@@ -17,6 +17,8 @@ const props = defineProps<{
   preferencesState: ResourceState<NotificationPreferencesResponse>;
   retrying: boolean;
   loginUrl?: string;
+  /** 'inbox' shows only notifications; 'settings' shows only delivery preferences. */
+  mode?: 'all' | 'inbox' | 'settings';
 }>();
 
 const emit = defineEmits<{
@@ -126,10 +128,10 @@ function handleTabKeydown(event: KeyboardEvent, index: number) {
 
 <template>
   <div class="section-stack">
-    <section aria-labelledby="inbox-heading">
+    <section v-if="mode !== 'settings'" aria-labelledby="inbox-heading">
       <div class="section-head">
         <div>
-          <h2 id="inbox-heading" class="section-heading">Billing &amp; Account Inbox</h2>
+          <h2 id="inbox-heading" class="section-heading">Inbox</h2>
         </div>
         <span
           v-if="notificationsState.kind === 'ready'"
@@ -148,7 +150,6 @@ function handleTabKeydown(event: KeyboardEvent, index: number) {
       <StateCard
         v-if="notificationsState.kind !== 'ready'"
         :state="notificationsState"
-        :endpoint="BILLING_ENDPOINTS.notifications"
         :login-url="loginUrl"
         :retrying="retrying"
         doc-href="/user/docs"
@@ -159,9 +160,8 @@ function handleTabKeydown(event: KeyboardEvent, index: number) {
       <StateCard
         v-else-if="notificationsState.data.items.length === 0"
         mode="empty"
-        :endpoint="BILLING_ENDPOINTS.notifications"
         title="No notifications yet"
-        description="Billing receipts, quota alerts, storage notices, and subscribed app announcements will appear here when issued."
+        description="Receipts, usage alerts, storage notices and App announcements will appear here."
       />
 
       <div v-else class="section-stack">
@@ -217,17 +217,16 @@ function handleTabKeydown(event: KeyboardEvent, index: number) {
       </div>
     </section>
 
-    <section aria-labelledby="preferences-heading">
+    <section v-if="mode !== 'inbox'" aria-labelledby="preferences-heading">
       <div class="section-head">
         <div>
-          <h2 id="preferences-heading" class="section-heading">Notification Preferences</h2>
+          <h2 id="preferences-heading" class="section-heading">Email notifications</h2>
         </div>
       </div>
 
       <StateCard
         v-if="preferencesState.kind !== 'ready'"
         :state="preferencesState"
-        :endpoint="BILLING_ENDPOINTS.notificationPreferences"
         :login-url="loginUrl"
         :retrying="retrying"
         @retry="emit('retryPreferences')"
@@ -236,9 +235,8 @@ function handleTabKeydown(event: KeyboardEvent, index: number) {
       <StateCard
         v-else-if="preferencesState.data.rows.length === 0"
         mode="empty"
-        :endpoint="BILLING_ENDPOINTS.notificationPreferences"
-        title="No preference keys configured yet"
-        description="The server returned an empty preferences record. Notification channel and threshold settings will display here once initialized."
+        title="No settings to change yet"
+        description="Notification settings will appear here when they become available for your account."
       />
 
       <form v-else-if="canUpdate" class="section-stack" @submit.prevent="savePreferences">
@@ -264,7 +262,7 @@ function handleTabKeydown(event: KeyboardEvent, index: number) {
         <div class="state-meta-row">
           <Info :size="15" :stroke-width="1.75" aria-hidden="true" />
           <span class="section-sub">
-            Mandatory security and core billing transaction notices remain active regardless of optional alert or announcement preferences.
+            Security notices and payment receipts are always sent, whatever you choose here.
           </span>
         </div>
       </div>

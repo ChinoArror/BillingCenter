@@ -297,6 +297,8 @@ export type LogoutResult =
 export interface QuotaWindow {
   remaining_percent: number;
   resets_at: string | null;
+  /** False when the account's plan has no allowance for this window. */
+  included?: boolean;
 }
 
 export interface UsageSummary {

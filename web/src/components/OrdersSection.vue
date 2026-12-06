@@ -3,7 +3,6 @@ import { computed, ref } from 'vue';
 import { ChevronRight } from '@lucide/vue';
 import type { OrdersResponse, ResourceState } from '../lib/api-types';
 import {
-  BILLING_ENDPOINTS,
   BILLING_LOGIN_URL,
   classifyOrderStatusTone,
   formatDateTime,
@@ -98,13 +97,10 @@ function handleTabKeydown(event: KeyboardEvent, index: number) {
   <section class="section-stack" :aria-labelledby="compact ? 'recent-orders-heading' : undefined">
     <div v-if="compact" class="section-head">
       <div>
-        <h2 id="recent-orders-heading" class="section-heading">Orders &amp; Transactions</h2>
-        <p class="section-sub">
-          Live checkout orders reported by <span class="mono">GET /v1/me/orders</span>.
-        </p>
+        <h2 id="recent-orders-heading" class="section-heading">Recent orders</h2>
+        <p class="section-sub">Your latest purchases and their payment status.</p>
       </div>
       <div class="section-head-actions">
-        <span class="status-pill mono">{{ BILLING_ENDPOINTS.orders }}</span>
         <button
           v-if="hasOverflow"
           type="button"
@@ -120,7 +116,6 @@ function handleTabKeydown(event: KeyboardEvent, index: number) {
     <StateCard
       v-if="state.kind !== 'ready'"
       :state="state"
-      :endpoint="BILLING_ENDPOINTS.orders"
       :login-url="loginUrl"
       :retrying="retrying"
       doc-href="/user/docs/payments.html"
@@ -131,10 +126,9 @@ function handleTabKeydown(event: KeyboardEvent, index: number) {
     <StateCard
       v-else-if="state.data.items.length === 0"
       mode="empty"
-      :endpoint="BILLING_ENDPOINTS.orders"
       :login-url="loginUrl"
-      title="No orders on this account yet"
-      description="Live checkout sessions and completed billing transactions returned by /v1/me/orders will appear here once you initiate a purchase."
+      title="No orders yet"
+      description="Your purchases and their payment status will appear here."
       doc-href="/user/docs/payments.html"
       doc-label="Purchases & billing docs"
     />
@@ -148,7 +142,7 @@ function handleTabKeydown(event: KeyboardEvent, index: number) {
             v-model="query"
             type="search"
             class="ui-input"
-            placeholder="Search by order ID, price code, or status…"
+            placeholder="Search by order number, item or status…"
           />
         </div>
 
@@ -173,8 +167,8 @@ function handleTabKeydown(event: KeyboardEvent, index: number) {
         <table class="data-table">
           <thead>
             <tr>
-              <th scope="col">Order ID</th>
-              <th scope="col">Price Code</th>
+              <th scope="col">Order</th>
+              <th scope="col">Item</th>
               <th scope="col">Qty</th>
               <th scope="col">Unit Price</th>
               <th scope="col">Total</th>
@@ -201,7 +195,7 @@ function handleTabKeydown(event: KeyboardEvent, index: number) {
               </td>
             </tr>
             <tr v-if="filteredItems.length === 0">
-              <td colspan="7">No orders match the current filter.</td>
+              <td colspan="7">No orders match this filter.</td>
             </tr>
           </tbody>
         </table>

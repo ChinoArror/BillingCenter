@@ -624,6 +624,8 @@ function parseQuotaWindow(value: unknown): QuotaWindow | null {
   return {
     remaining_percent: pct,
     resets_at: typeof resets === 'string' ? resets : null,
+    // Older responses omit the flag; treat their windows as part of the plan.
+    included: typeof value.included === 'boolean' ? value.included : true,
   };
 }
 
@@ -824,7 +826,8 @@ export function classifyHttpFailure<T>(
   status: number,
   body: unknown,
   headers: Headers,
-  endpoint: string,
+  // Kept for callers; endpoint paths are no longer shown to users.
+  _endpoint: string,
 ): ResourceState<T> {
   const { code, detail, requestId, retryAfter } = extractErrorMeta(body, headers);
 
@@ -846,7 +849,7 @@ export function classifyHttpFailure<T>(
       requestId,
       message:
         detail ??
-        'Access was denied by the billing service. Commercial features may be disabled or unavailable for this session.',
+        'You do not have access to this information.',
     };
   }
 
@@ -856,7 +859,7 @@ export function classifyHttpFailure<T>(
       status,
       code,
       requestId,
-      message: detail ?? `The ${endpoint} route is not enabled on this deployment yet.`,
+      message: detail ?? 'This feature is not available yet.',
     };
   }
 
@@ -869,7 +872,7 @@ export function classifyHttpFailure<T>(
       retryAfter,
       message:
         detail ??
-        'This billing service endpoint is temporarily unavailable or disabled. Try again shortly.',
+        'This information is temporarily unavailable. Please try again shortly.',
     };
   }
 
@@ -878,7 +881,7 @@ export function classifyHttpFailure<T>(
     status,
     code,
     requestId,
-    message: detail ?? `Unexpected response (HTTP ${status}) from ${endpoint}.`,
+    message: detail ?? 'Something went wrong while loading this information. Please try again.',
   };
 }
 
@@ -905,7 +908,7 @@ export async function fetchResource<T>(
         kind: 'unauthenticated',
         status: 401,
         code: 'redirect_required',
-        message: 'Authentication is required before this endpoint can return account data.',
+        message: 'Sign in with your Aryuki account to continue.',
       };
     }
 
@@ -922,7 +925,7 @@ export async function fetchResource<T>(
         kind: 'error',
         status: response.status,
         code: 'invalid_content_type',
-        message: `${endpoint} returned a non-JSON response.`,
+        message: 'Something went wrong while loading this information. Please try again.',
       };
     }
 
@@ -932,7 +935,7 @@ export async function fetchResource<T>(
         kind: 'error',
         status: response.status,
         code: 'invalid_response_schema',
-        message: `${endpoint} returned JSON that does not match the expected Billing API contract.`,
+        message: 'Something went wrong while loading this information. Please try again.',
       };
     }
 
@@ -947,13 +950,13 @@ export async function fetchResource<T>(
         kind: 'unavailable',
         status: 504,
         code: 'request_timeout',
-        message: `Request to ${endpoint} timed out before the server responded.`,
+        message: 'The request took too long. Please try again.',
       };
     }
     return {
       kind: 'error',
       code: 'network_error',
-      message: `Could not reach ${endpoint}. Check your connection or local Worker status.`,
+      message: 'Could not connect to Aryuki Billing. Check your connection and try again.',
     };
   } finally {
     globalThis.clearTimeout(timer);
@@ -991,7 +994,7 @@ export async function logoutSession(
         status: 403,
         code,
         requestId,
-        message: detail ?? 'Sign-out was rejected by the origin security check (HTTP 403). Reload and try again.',
+        message: detail ?? 'Sign-out could not be completed. Reload the page and try again.',
       };
     }
 
@@ -1001,7 +1004,7 @@ export async function logoutSession(
         status: response.status,
         code,
         requestId,
-        message: detail ?? 'POST /auth/logout is not enabled on this deployment yet.',
+        message: detail ?? 'Sign-out is not available right now. Please try again later.',
       };
     }
 
@@ -1010,7 +1013,7 @@ export async function logoutSession(
       status: response.status,
       code,
       requestId,
-      message: detail ?? `Sign-out did not complete cleanly (HTTP ${response.status}).`,
+      message: detail ?? 'Sign-out could not be completed. Please try again.',
     };
   } catch (error) {
     if (error instanceof DOMException && error.name === 'AbortError') {
@@ -1018,13 +1021,13 @@ export async function logoutSession(
         kind: 'error',
         status: 504,
         code: 'request_timeout',
-        message: 'Sign-out request timed out before the server responded.',
+        message: 'Sign-out took too long. Please try again.',
       };
     }
     return {
       kind: 'error',
       code: 'network_error',
-      message: 'Could not reach /auth/logout. Check your connection and try again.',
+      message: 'Could not connect to Aryuki Billing. Check your connection and try again.',
     };
   } finally {
     globalThis.clearTimeout(timer);
@@ -1107,7 +1110,7 @@ export async function createCheckoutSession(
           operationId,
           message:
             detail ??
-            'Checkout is currently forbidden (HTTP 403). Commercial purchases may be disabled on this Billing Worker or restricted for this session.',
+            'This purchase is not available for your account right now.',
         };
       }
 
@@ -1120,7 +1123,7 @@ export async function createCheckoutSession(
           operationId,
           message:
             detail ??
-            'Checkout conflict (HTTP 409). An operation with this key or order state already exists; retrying will keep the original operation ID.',
+            'A checkout for this item is already in progress. Trying again continues the same checkout.',
         };
       }
 
@@ -1131,7 +1134,7 @@ export async function createCheckoutSession(
           code,
           requestId,
           operationId,
-          message: detail ?? 'POST /v1/checkout/session is not enabled on this deployment yet.',
+          message: detail ?? 'Online checkout is not available right now.',
         };
       }
 
@@ -1146,10 +1149,8 @@ export async function createCheckoutSession(
           message:
             detail ??
             (response.status === 429
-              ? 'Too many checkout requests. Wait briefly and retry with the same operation ID.'
-              : 'Checkout is temporarily unavailable or disabled on the Billing Worker (HTTP ' +
-                response.status +
-                '). Retry shortly with the same operation ID.'),
+              ? 'Too many checkout attempts. Wait a moment and try again.'
+              : 'Checkout is temporarily unavailable. Please try again shortly.'),
         };
       }
 
@@ -1160,7 +1161,7 @@ export async function createCheckoutSession(
         requestId,
         retryAfter,
         operationId,
-        message: detail ?? `Checkout request failed with HTTP ${response.status}.`,
+        message: detail ?? 'Checkout could not be started. Please try again.',
       };
     }
 
@@ -1170,7 +1171,7 @@ export async function createCheckoutSession(
         status: response.status,
         code: 'invalid_content_type',
         operationId,
-        message: 'POST /v1/checkout/session returned a non-JSON response.',
+        message: 'Checkout could not be started. Please try again.',
       };
     }
 
@@ -1182,7 +1183,7 @@ export async function createCheckoutSession(
         status: response.status,
         code: 'invalid_response_schema',
         operationId,
-        message: 'Checkout response did not include both order_id and url.',
+        message: 'Checkout could not be started. Please try again.',
       };
     }
 
@@ -1194,7 +1195,7 @@ export async function createCheckoutSession(
         orderId,
         operationId,
         message:
-          'Redirect blocked: the server returned a checkout URL outside https://checkout.stripe.com/.',
+          'For your safety, checkout was stopped because the payment page address could not be verified.',
       };
     }
 
@@ -1214,7 +1215,7 @@ export async function createCheckoutSession(
         code: 'request_timeout',
         operationId,
         message:
-          'Checkout creation timed out before the server responded. Retry safely using the same operation ID.',
+          'Checkout took too long to start. Trying again is safe and will not charge you twice.',
       };
     }
     return {
@@ -1222,7 +1223,7 @@ export async function createCheckoutSession(
       code: 'network_error',
       operationId,
       message:
-        'Could not reach /v1/checkout/session. Retry safely using the same operation ID once reconnected.',
+        'Could not connect to Aryuki Billing. Trying again is safe and will not charge you twice.',
     };
   } finally {
     globalThis.clearTimeout(timer);
@@ -1327,7 +1328,7 @@ export async function saveAdminCatalogProduct(
           requestId,
           message:
             detail ??
-            'Revision conflict (HTTP 409): another update saved a newer version of this product. Reload the latest version before saving again.',
+            'Someone else saved a newer version of this product. Reload it before saving again.',
         };
       }
       if (response.status === 400) {
@@ -1336,7 +1337,7 @@ export async function saveAdminCatalogProduct(
           status: 400,
           code,
           requestId,
-          message: detail ?? 'The server rejected one or more presentation fields (HTTP 400).',
+          message: detail ?? 'Some fields were not accepted. Check them and try again.',
         };
       }
       if (response.status === 502 || response.status === 503 || response.status === 504) {
@@ -1354,7 +1355,7 @@ export async function saveAdminCatalogProduct(
         status: response.status,
         code,
         requestId,
-        message: detail ?? `Failed to save catalog presentation (HTTP ${response.status}).`,
+        message: detail ?? 'The product presentation could not be saved. Please try again.',
       };
     }
 
@@ -1363,7 +1364,7 @@ export async function saveAdminCatalogProduct(
         kind: 'error',
         status: response.status,
         code: 'invalid_content_type',
-        message: `${endpoint} returned a non-JSON response.`,
+        message: 'The product presentation could not be loaded. Please try again.',
       };
     }
 
@@ -1373,7 +1374,7 @@ export async function saveAdminCatalogProduct(
         kind: 'error',
         status: response.status,
         code: 'invalid_response_schema',
-        message: `${endpoint} returned JSON that does not match the catalog presentation contract.`,
+        message: 'The product presentation could not be loaded. Please try again.',
       };
     }
 
@@ -1393,7 +1394,7 @@ export async function saveAdminCatalogProduct(
     return {
       kind: 'error',
       code: 'network_error',
-      message: `Could not reach ${endpoint}. Check your connection and try again.`,
+      message: 'Could not connect to Aryuki Billing. Check your connection and try again.',
     };
   } finally {
     globalThis.clearTimeout(timer);
@@ -1516,7 +1517,7 @@ export async function uploadCatalogMedia(
         status: response.status,
         code,
         requestId,
-        message: detail ?? `Image upload failed with HTTP ${response.status}.`,
+        message: detail ?? 'The image could not be uploaded. Please try again.',
       };
     }
 
