@@ -109,6 +109,8 @@ App が Lifetime として登録または変換されると、Billing はプラ�
 
 変換後に **Publish to Stripe** を実行すると、有効な金額で Stripe のライブ環境に Product と 1 回払いの Price が作成されます。顧客への請求は発生しません。繰り返し実行しても重複は作成されません。AuthCenter は非公開の Service Binding（`POST /v1/internal/apps/pricing`、アクション `read`、`set_override`、`provision`）で Billing に接続します。すべての変更は AuthCenter 管理者を `auth-admin:<id>` として監査記録に残します。サブスクリプションプランの価格は Billing の **Subscriptions** で管理します。
 
+**AuthCenter のリスクレビュー。** AuthCenter は非公開の Service Binding（`POST /v1/internal/ai/risk-review`、Bearer `AUTH_REGISTRY_SYNC_TOKEN`）で、リスクのあるログインやセキュリティイベントを AI モデルにレビューさせることができます。リクエストにはモデルのエイリアスとイベントのシグナルのみを含みます（認証情報は含みません）。管理者枠を使用し（ユーザーのクォータは消費しません）、プロバイダーのレート制限は適用され、AI 使用量にはアプリ `auth-center`、ユーザー `admin` として記録されます。エイリアス（既定は `risk-review`）を **AI models** でモデルに割り当ててください。割り当てるまで、AuthCenter は内部スコアのみを使用します。
+
 ## AI モデルエイリアス
 
 App はモデルエイリアス（例: `gemini-a`）を呼び出します。管理者は AdminDash の「Models」で、再デプロイなしにエイリアスを Gemini Developer API の上流モデルに割り当てます。各エイリアスには使用量の重み（課金単位 = プロバイダーのトークン数 × 重み ÷ 100、切り上げ）、最大入力・出力、任意の App およびサブスクリプションプランの許可リスト、任意のトークン単価があります。プロバイダーの制限（1 分あたりのリクエスト数とトークン数、1 日あたりのリクエスト数、同時実行数、任意の 1 日あたりのトークン上限とコスト上限）は上流モデルごとに設定され、同じモデルを指すすべてのエイリアスで共有されます。`GET /v1/models` は呼び出し元が利用できるエイリアスのみを返し、利用できないエイリアスは `model_not_available_for_plan`（`403`）を返します。`generate` は `usage.total_tokens` と `usage.billed_units` を返します。

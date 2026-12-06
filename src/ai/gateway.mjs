@@ -267,3 +267,28 @@ export async function aiRoute(path, request, env, ingress) {
     return await runGeneration(deps,model,body,path.endsWith('/stream'),control);
   } catch { return apiError('ai_unavailable',503); }
 }
+
+// AuthCenter risk review over the private registry binding (AUTH_REGISTRY_SYNC_TOKEN). Runs as the platform
+// administrator: no per-user quota (administrator quota is unlimited), but the upstream provider limits still apply.
+// Usage is recorded for App 'auth-center'. Input is pseudonymous (no names, emails or IP addresses).
+export async function internalRiskReview(env, body) {
+  if (env.AI_GATEWAY_ENABLED !== 'true' || !env.PROVIDER_RATE || !env.GEMINI_API_KEY || !env.GEMINI_PROJECT_CODE) return apiError('ai_unavailable', 503);
+  const code = body?.model_code;
+  if (typeof body?.input !== 'string' || !body.input || body.input.length > 8192 || !safeId.test(body?.operation_id ?? '')
+      || typeof code !== 'string' || !safeModel.test(code)) return apiError('invalid_ai_request', 400);
+  try {
+    const model = await env.DB.prepare(`SELECT m.*, p.rate_rpm, p.rate_tpm, p.rate_rpd, p.concurrency, p.daily_token_cap, p.daily_cost_cap FROM ai_models m
+      JOIN ai_provider_limits p USING(project_code,provider_model) WHERE m.enabled = 1 AND m.model_code = ? AND m.project_code = ?`)
+      .bind(code, env.GEMINI_PROJECT_CODE).first();
+    if (!model || !/^gemini-[A-Za-z0-9._-]+$/u.test(model.provider_model)) return apiError('model_unavailable', 404);
+    const admission = crypto.randomUUID();
+    const deps = {
+      quota: async () => Response.json({ ok: true, duplicate: false }),
+      rate: (p, size) => rate(env, p, size, admission),
+      release: (tokens, cost) => releaseAdmission(env, model, admission, tokens, cost),
+      record: (status, usage, billed) => recordAiUsage(env.DB, 'auth-center', 'admin', body.operation_id, model.model_code, status, usage, billed),
+      provider: (p, text, stream, signal) => gemini(env, p, text, false, signal),
+    };
+    return await runGeneration(deps, model, body, false, new AbortController());
+  } catch { return apiError('ai_unavailable', 503); }
+}

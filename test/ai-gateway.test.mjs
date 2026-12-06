@@ -49,3 +49,16 @@ test('stream presents only public text and does not confirm completion when usag
   assert.match(await ended.text(),/"code":"settlement_pending"/);
   assert.ok(missing.calls.every(([route])=>route!=='settle'));
 });
+
+test('AuthCenter risk review runs only when the gateway is enabled, with a valid request and a configured alias', async () => {
+  const { internalRiskReview } = await import('../src/ai/gateway.mjs');
+  const body = { model_code:'risk-review', operation_id:'risk-0123456789abcdef', input:'{"event":"signin"}' };
+  assert.equal((await internalRiskReview({ AI_GATEWAY_ENABLED:'false' }, body)).status, 503);
+  const env = { AI_GATEWAY_ENABLED:'true', PROVIDER_RATE:{}, GEMINI_API_KEY:'fixture', GEMINI_PROJECT_CODE:'fixture',
+    DB:{ prepare:()=>({ bind:()=>({ first:async()=>null }) }) } };
+  assert.equal((await internalRiskReview(env, { ...body, operation_id:'short' })).status, 400);
+  assert.equal((await internalRiskReview(env, { ...body, input:'x'.repeat(9000) })).status, 400);
+  const missing = await internalRiskReview(env, body);
+  assert.equal(missing.status, 404);
+  assert.equal((await missing.json()).code, 'model_unavailable');
+});
