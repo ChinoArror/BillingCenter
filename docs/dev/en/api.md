@@ -86,7 +86,7 @@ Active plans appear in `GET /v1/catalog` with price codes `sub-<plan>-month` and
 
 ## Multiple accounts
 
-AuthCenter keeps up to five signed-in accounts per browser. People switch from the avatar menu in AuthCenter or Billing, or on `/accounts/choose`; no password is needed. Each account keeps its own server session, and the browser holds only an encrypted, HttpOnly list of session references. Account identifiers shown to the browser are opaque, and every switch or sign-out link is signed and expires after about ten minutes.
+AuthCenter keeps up to five signed-in accounts per browser. People switch from the avatar menu in AuthCenter or Billing, or on `/accounts/choose`; no password is needed. Each account keeps its own server session. The list of accounts and their session-scoped indices (`/user/0`, `/user/1`, ...) is stored server-side; the browser holds only a random, HttpOnly cookie that identifies that list. Account identifiers shown to the browser are opaque, and every switch or sign-out link is signed and expires after about ten minutes. Signing out of one account (including `POST /api/logout` from an App) keeps the browser's other accounts and does not activate another one; `POST /api/logout?all=1` or **Sign out of all accounts** ends them all.
 
 SubApp support is optional:
 
