@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { useFieldErrors } from '../../lib/forms';
 import { computed, onMounted, ref, watch } from 'vue';
-import { ClipboardCheck, HardDrive, Info, Pencil } from '@lucide/vue';
+import { ClipboardCheck, HardDrive, Info, Pencil, Plus } from '@lucide/vue';
 import { adminGet, adminSend, describeError } from '../../lib/admin-api';
 import { bytes, dateTime, relative } from '../../lib/format';
 import { loadApps, appName, type AdminApp } from '../../lib/admin-data';
@@ -28,6 +28,7 @@ const check = ref<{ registration: Registration | null; checked_at: number } | nu
 const checking = ref(false);
 const error = ref('');
 const editing = ref<Policy | null>(null);
+const creating = ref(false);   // a new policy (version 1) rather than a new version of an existing one
 const busy = ref(false);
 const errors = useFieldErrors();
 const reason = ref('');
@@ -50,21 +51,37 @@ async function runCheck() {
   checking.value = false;
   if (result.ok) check.value = result.data; else toast(describeError(result.code), 'error');
 }
-function edit(policy: Policy) { editing.value = { ...policy, allowed_transfer_modes: [...policy.allowed_transfer_modes] }; reason.value = ''; errors.value = {}; }
+function edit(policy: Policy) { creating.value = false; editing.value = { ...policy, allowed_transfer_modes: [...policy.allowed_transfer_modes] }; reason.value = ''; errors.value = {}; }
+// Starting values for a new policy: single uploads up to 20 MB, chunked uploads off, both transfer modes. The registration
+// in AuthCenter names this policy ID; the App must already be in the Billing registry (its registration submitted).
+function create() {
+  if (!appId.value) return;
+  creating.value = true; reason.value = ''; errors.value = {};
+  editing.value = { app_id: appId.value, policy_id: check.value?.registration?.storage_policy_id || appId.value + '-files', policy_version: 0, enabled: true, allow_empty: false,
+    max_file_size_bytes: 20 * 1048576, multipart_enabled: false, multipart_threshold_bytes: 64 * 1048576, part_size_bytes: 16 * 1048576,
+    default_concurrency: 2, max_concurrency: 4, max_active_uploads: 10, allowed_transfer_modes: ['direct', 'proxy'],
+    reservation_ttl_seconds: 900, max_session_lifetime_seconds: 86400, quota_scope: 'user_shared' };
+}
 async function save() {
   const p = editing.value; if (!p) return;
   const e: Record<string, string> = {};
   if (!(p.max_file_size_bytes >= 1048576)) e.max = 'Enter at least 1 MB.';
   if (p.default_concurrency > p.max_concurrency) e.concurrency = 'Default parallel parts can’t exceed the maximum.';
   if (!p.allowed_transfer_modes.length) e.modes = 'Allow at least one transfer mode.';
+  if (creating.value && !/^[A-Za-z0-9][A-Za-z0-9_.-]{0,63}$/.test(p.policy_id)) e.policy_id = 'Start with a letter or digit; then up to 63 letters, digits, dots, dashes or underscores.';
   if (reason.value.trim().length < 3) e.reason = 'Enter an audit reason of at least 3 characters.';
   errors.value = e; if (Object.keys(e).length) return;
   busy.value = true;
   const { policy_version, ...policy } = p;
-  const result = await adminSend('/v1/admin/storage/policies/' + encodeURIComponent(p.policy_id), 'PATCH', { expected_version: policy_version, policy, reason: reason.value.trim() });
+  const result = creating.value
+    ? await adminSend('/v1/admin/storage/policies', 'POST', { expected_version: 0, policy, reason: reason.value.trim() })
+    : await adminSend('/v1/admin/storage/policies/' + encodeURIComponent(p.policy_id), 'PATCH', { expected_version: policy_version, policy, reason: reason.value.trim() });
   busy.value = false;
-  if (!result.ok) { errors.value = { reason: describeError(result.code) }; return; }
-  toast('Storage policy saved as a new version.'); editing.value = null; await loadApp();
+  if (!result.ok) {
+    errors.value = result.code === 'policy_version_conflict' && creating.value ? { policy_id: 'A policy with this ID already exists, or this App isn’t in the Billing registry yet.' } : { reason: describeError(result.code) };
+    return;
+  }
+  toast(creating.value ? `Storage policy ${p.policy_id} created.` : 'Storage policy saved as a new version.'); editing.value = null; await loadApp();
 }
 watch(appId, loadApp);
 onMounted(async () => {
@@ -106,7 +123,10 @@ onMounted(async () => {
         </div>
         <h3 style="font-size:var(--text-md)">Upload policy</h3>
         <div v-if="policies === null" class="skeleton" style="height:80px" />
-        <p v-else-if="!policies.length" class="muted">No policy exists for this App yet.</p>
+        <div v-else-if="!policies.length" class="subtle-box row-between">
+          <span class="muted">{{ check?.registration ? 'No policy exists for this App yet. Its registration names the policy ID ' + (check.registration.storage_policy_id ?? '—') + '.' : 'No policy exists for this App yet. Submit its registration in AuthCenter first.' }}</span>
+          <button v-if="check?.registration" type="button" class="btn btn-primary btn-sm" @click="create"><Plus :size="14" aria-hidden="true" />Create policy</button>
+        </div>
         <div v-for="item in policies" v-else :key="item.policy.policy_id" class="subtle-box">
           <div class="row-between"><strong class="mono">{{ item.policy.policy_id }} · v{{ item.policy.policy_version }}</strong><span class="row"><StatusBadge :status="item.policy.enabled ? 'enabled' : 'disabled'" /><button type="button" class="btn btn-secondary btn-sm" @click="edit(item.policy)"><Pencil :size="13" aria-hidden="true" />Edit</button></span></div>
           <div class="kv-row"><span>Largest file</span><span>{{ bytes(item.policy.max_file_size_bytes) }}</span></div>
@@ -119,8 +139,10 @@ onMounted(async () => {
     </div>
   </section>
 
-  <UiDrawer :open="!!editing" :title="'Edit policy ' + (editing?.policy_id ?? '')" description="Saving creates a new policy version. Uploads already in progress keep the rules they started with." :busy="busy" @close="editing = null">
+  <UiDrawer :open="!!editing" :title="creating ? 'Create a storage policy' : 'Edit policy ' + (editing?.policy_id ?? '')"
+    :description="creating ? 'Sets the upload rules for ' + appName(apps, editing?.app_id ?? '') + '. Use the policy ID its AuthCenter registration names.' : 'Saving creates a new policy version. Uploads already in progress keep the rules they started with.'" :busy="busy" @close="editing = null">
     <template v-if="editing">
+      <UiField v-if="creating" label="Policy ID" hint="Must match the policy ID in the App’s AuthCenter registration." required :error="errors.policy_id" v-slot="{ id, describedby, invalid }"><input :id="id" v-model.trim="editing.policy_id" class="input mono" maxlength="64" :aria-describedby="describedby" :aria-invalid="invalid"></UiField>
       <label class="switch-row" style="padding-top:0"><span class="switch-row-copy"><strong>Uploads enabled</strong><span>When off, new uploads are refused; stored files stay available.</span></span><input v-model="editing.enabled" type="checkbox" role="switch" class="switch"></label>
       <UiField label="Largest file (MB)" hint="Up to 3,072 MB." required :error="errors.max" v-slot="{ id, describedby, invalid }"><input :id="id" :value="mib(editing.max_file_size_bytes)" class="input" type="number" min="1" max="3072" :aria-describedby="describedby" :aria-invalid="invalid" @input="editing!.max_file_size_bytes = Number(($event.target as HTMLInputElement).value) * 1048576"></UiField>
       <label class="switch-row"><span class="switch-row-copy"><strong>Chunked uploads</strong><span>Large files upload in parts and can resume.</span></span><input v-model="editing.multipart_enabled" type="checkbox" role="switch" class="switch"></label>
@@ -140,6 +162,6 @@ onMounted(async () => {
       <label class="check"><input v-model="editing.allow_empty" type="checkbox"><span class="check-copy"><span>Allow empty (0-byte) files</span></span></label>
       <UiField label="Audit reason" required :error="errors.reason" v-slot="{ id, describedby, invalid }"><input :id="id" v-model="reason" class="input" maxlength="300" :aria-describedby="describedby" :aria-invalid="invalid"></UiField>
     </template>
-    <template #footer><button type="button" class="btn btn-secondary" :disabled="busy" @click="editing = null">Cancel</button><button type="button" class="btn btn-primary" :disabled="busy" @click="save"><span v-if="busy" class="spinner" aria-hidden="true" />Save new version</button></template>
+    <template #footer><button type="button" class="btn btn-secondary" :disabled="busy" @click="editing = null">Cancel</button><button type="button" class="btn btn-primary" :disabled="busy" @click="save"><span v-if="busy" class="spinner" aria-hidden="true" />{{ creating ? 'Create policy' : 'Save new version' }}</button></template>
   </UiDrawer>
 </template>

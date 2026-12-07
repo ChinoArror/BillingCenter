@@ -55,6 +55,8 @@ export function bytes(value: number | string | null | undefined) {
   const units = ['B', 'KB', 'MB', 'GB', 'TB'];
   let current = num; let unit = 0;
   while (current >= 1024 && unit < units.length - 1) { current /= 1024; unit++; }
+  // 1023.96 MB would print as "1024 MB": show it in the next unit, matching how the total is shown.
+  if (unit > 0 && unit < units.length - 1 && Number(current.toFixed(current >= 100 ? 0 : 1)) >= 1024) { current /= 1024; unit++; }
   return `${unit === 0 ? current : current.toFixed(current >= 100 ? 0 : 1)} ${units[unit]}`;
 }
 
