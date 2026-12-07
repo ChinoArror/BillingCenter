@@ -14,7 +14,8 @@ export function stripeClient(env) {
       headers: { authorization: 'Bearer ' + key, 'Stripe-Version': version,
         ...(idempotency ? { 'Idempotency-Key': idempotency } : {}) },
       body: form ? new URLSearchParams(form) : undefined,
-      redirect: 'error', signal: AbortSignal.timeout(8_000),
+      // 'manual' (not 'error', which workerd rejects without the fetch_redirect_error flag): a redirect is non-OK and throws below.
+      redirect: 'manual', signal: AbortSignal.timeout(8_000),
     });
     if (!response.ok) throw new Error('Stripe provider request failed');
     return response.json();

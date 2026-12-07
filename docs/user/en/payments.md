@@ -1,24 +1,64 @@
-## One-time purchase
+---
+title: Buy, subscribe and get refunds
+summary: Buy an App outright, subscribe to a plan, change or cancel it, and what happens when a refund is approved.
+updated: 2026-12-07
+---
 
-The one-time buyout price is quoted in Hong Kong Dollars (HKD). Log in with your Aryuki account, navigate to the product details page, and proceed to the Stripe-hosted payment page to confirm and complete the payment. Order and payment status can be checked on the transaction page. Orders may show as "processing" until the payment platform confirms the transaction. Each App has its own lifetime price; a later price change does not affect purchases you have already made.
+Payments are handled on pages hosted by Stripe. Billing never sees or stores your full card details.
 
-## Subscriptions
+## Buy an App {#buy}
 
-Some Apps offer monthly or annual subscription plans. Choose a plan in the store and pay on the Stripe-hosted page. Your plans, their price and how long your access lasts are shown under **Subscriptions** in your Billing account. To change your payment method or cancel, select **Manage subscriptions** to open the Stripe billing portal. When you cancel at the end of a period, access continues until the end of the period you have paid for. Access can continue for a short grace period after a renewal payment fails, so you have time to update your payment method.
+A lifetime purchase gives you lasting access to one App. Prices are shown in Hong Kong dollars (HKD).
 
-## Refund
+1. Open the **Store** and select the App.
+2. Check what the purchase includes, then select **Buy**.
+3. Review the order in the dialog and select **Continue to payment**.
+4. Pay on the Stripe page. You return to Billing when payment finishes.
 
-In case of duplicate charges, incorrect charges, inability to deliver entitlements, or if a refund is required under applicable regulations, contact Billing Support with the order number and reason. Upon verification by operations staff of payment and delivery records, the approved amount will be refunded via Stripe to the original payment method. Do not send full bank card details. Refund processing time depends on the original payment method and issuing bank.
+**Expected result:** The App appears under **My Apps**, and the order shows as **Paid** under **Transactions**.
 
-Order status may display "refund in progress," "partial refund," or "full refund." Cumulative successful refunds cannot exceed the actual amount paid for the order. Partial refunds retain the App access rights associated with this order. After successful full refund, the buyout entitlements issued for this order are revoked. Independent orders, existing valid buyouts, gifted entitlements, and historical usage records are processed according to their own rules. This policy preserves users’ legally entitled rights.
+> [!NOTE]
+> An order can show **Processing** for a short time until Stripe confirms the payment. You are not charged for a checkout you leave unfinished; it expires on its own and you can start again from the Store.
 
-Subscription renewal, subscription refunds, and payment disputes are handled independently by Billing Support.
+If you already own an App, the Store shows **You own this App** instead of a buy button. A later price change never affects a purchase you have already made.
 
-## Gifts
+## Subscribe to a plan {#subscribe}
 
-Registration gifts apply only when an eligible account is first created with a registration code. Operator-issued gifts go to the recipient’s account when that feature is enabled.
-## View products and billing
+Some Apps offer monthly or yearly plans.
 
-After opening a product in the mall, users can view details and available pricing. The product detail page and mall card are independently configurable. Some products may be hidden from the list but can still be accessed via existing detail links.
+1. In the **Store**, choose the App and the plan.
+2. Pick **Monthly** or **Yearly** and select **Subscribe**.
+3. Pay on the Stripe page.
 
-If the account holds billing management permissions and the feature is enabled, users can select **Manage payment methods and invoices** on the order page to access the Stripe-hosted billing page. All available actions are governed by this page.
+**Expected result:** The plan appears under **Subscriptions** with its price and renewal date.
+
+## Change your payment method or cancel {#manage-subscription}
+
+1. Open **Subscriptions**.
+2. Select **Manage payment and cancellation**. The Stripe billing portal opens.
+3. Update your payment method, download invoices, or cancel.
+
+When you cancel, you keep access until the end of the period you have already paid for. If a renewal payment fails, access can continue for a short grace period so you have time to update your payment method; the plan shows **Payment overdue** during that time.
+
+## Refunds {#refunds}
+
+For a duplicate or incorrect charge, an App you could not use as described, or where the law gives you a right to a refund, contact Billing Support with your order number and the reason. You can copy the order number from the order's details in **Transactions**.
+
+> [!WARNING]
+> Never send full card numbers or security codes. Support never needs them.
+
+After staff check the payment and delivery records, an approved amount is refunded through Stripe to the original payment method. How long it takes to reach you depends on your bank.
+
+What you see in **Transactions**:
+
+| Status | Meaning |
+| --- | --- |
+| **Refund pending** | The refund has been sent to Stripe and is not yet confirmed |
+| **Partly refunded** | Part of the amount was returned; access from this order stays |
+| **Refunded** | The full amount was returned; access granted by this order ends |
+
+Refunds never exceed what you paid for the order. Other orders, gifts and your usage history are not affected. Subscription renewals, subscription refunds and payment disputes are handled separately by Billing Support. This does not limit any rights you have under applicable law.
+
+## Gifts {#gifts}
+
+Apps or credits can be given to you by Aryuki, for example when you create an account with an eligible registration code. Gifts appear under **My Apps** or **Reset cards** and in your notifications. You do not need to do anything to accept them.

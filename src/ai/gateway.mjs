@@ -211,7 +211,7 @@ function gemini(env, model, input, stream, signal) {
   // Thinking tokens are billed by the provider; they count toward usage and are never returned as text.
   const path = stream ? 'streamGenerateContent?alt=sse' : 'generateContent';
   return fetch(`https://generativelanguage.googleapis.com/v1beta/models/${model.provider_model}:${path}`, {
-    method:'POST', redirect:'error', headers:{ 'content-type':'application/json','x-goog-api-key':env.GEMINI_API_KEY },
+    method:'POST', redirect:'manual', headers:{ 'content-type':'application/json','x-goog-api-key':env.GEMINI_API_KEY },
     body:JSON.stringify({ contents:[{ role:'user', parts:[{text:input}] }], generationConfig:{ maxOutputTokens:model.max_output_tokens } }),
     signal:AbortSignal.any([AbortSignal.timeout(stream ? 90_000 : 30_000), ...(signal ? [signal] : [])]),
   });

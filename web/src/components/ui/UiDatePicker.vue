@@ -5,7 +5,7 @@ import { CalendarDays, ChevronLeft, ChevronRight } from '@lucide/vue';
 // Themed date picker (YYYY-MM-DD). Keyboard: arrows move by day/week, PageUp/PageDown by month,
 // Home/End to week start/end, Enter selects, Escape closes. A hidden native input keeps form validation.
 const model = defineModel<string>({ default: '' });
-const props = withDefaults(defineProps<{ min?: string; max?: string; required?: boolean; placeholder?: string; label?: string }>(),
+const props = withDefaults(defineProps<{ min?: string; max?: string; required?: boolean; placeholder?: string; label?: string; id?: string; invalid?: boolean }>(),
   { placeholder: 'Select a date' });
 const id = useId();
 const panel = ref<HTMLElement | null>(null);
@@ -68,7 +68,7 @@ function onKey(event: KeyboardEvent) {
 
 <template>
   <span class="ui-date">
-    <button ref="trigger" type="button" class="ui-input ui-date-trigger" :data-empty="!model" :popovertarget="id + '-cal'"
+    <button :id="props.id" ref="trigger" type="button" class="ui-date-trigger" :aria-invalid="props.invalid || undefined" :data-empty="!model" :popovertarget="id + '-cal'"
       :aria-label="(label ? label + ', ' : '') + (display || placeholder)" aria-haspopup="dialog">
       <span>{{ display || placeholder }}</span>
       <CalendarDays :size="16" aria-hidden="true" />
@@ -77,9 +77,9 @@ function onKey(event: KeyboardEvent) {
       @invalid="trigger?.focus()" @focus="trigger?.focus()" />
     <div :id="id + '-cal'" ref="panel" popover="auto" class="ui-calendar" role="dialog" :aria-label="'Choose ' + (label || 'date')" @toggle="onToggle">
       <div class="ui-calendar-head">
-        <button type="button" class="ui-icon-button" aria-label="Previous month" @click="shift(0, -1)"><ChevronLeft :size="16" aria-hidden="true" /></button>
+        <button type="button" class="btn btn-icon btn-sm" aria-label="Previous month" @click="shift(0, -1)"><ChevronLeft :size="16" aria-hidden="true" /></button>
         <strong aria-live="polite">{{ monthLabel }}</strong>
-        <button type="button" class="ui-icon-button" aria-label="Next month" @click="shift(0, 1)"><ChevronRight :size="16" aria-hidden="true" /></button>
+        <button type="button" class="btn btn-icon btn-sm" aria-label="Next month" @click="shift(0, 1)"><ChevronRight :size="16" aria-hidden="true" /></button>
       </div>
       <div class="ui-calendar-grid" role="grid" :aria-label="monthLabel" @keydown="onKey">
         <span v-for="w in weekdays" :key="w" role="columnheader">{{ w }}</span>
@@ -89,8 +89,8 @@ function onKey(event: KeyboardEvent) {
           :aria-label="new Intl.DateTimeFormat('en', { dateStyle: 'full' }).format(d)" @click="choose(d)">{{ d.getDate() }}</button>
       </div>
       <div class="ui-calendar-foot">
-        <button type="button" class="ui-button-ghost" @click="choose(new Date())">Today</button>
-        <button v-if="!required && model" type="button" class="ui-button-ghost" @click="model = ''; panel?.hidePopover()">Clear</button>
+        <button type="button" class="btn btn-ghost btn-sm" @click="choose(new Date())">Today</button>
+        <button v-if="!required && model" type="button" class="btn btn-ghost btn-sm" @click="model = ''; panel?.hidePopover()">Clear</button>
       </div>
     </div>
   </span>

@@ -1,4 +1,4 @@
-import { accountPrincipal, apiError, billingAdminScopes, billingProfile, defaultWorkspace, noStore, validWriteOrigin } from './account-session.mjs';
+import { accountOrigin, accountPrincipal, apiError, billingAdminScopes, billingProfile, defaultWorkspace, noStore, validWriteOrigin } from './account-session.mjs';
 import { userQuotaCall } from './quota/user-quota.mjs';
 import { readJsonBody } from './json-body.mjs';
 import { portalAvailable } from './stripe/portal.mjs';
@@ -21,12 +21,12 @@ const epoch = () => Math.floor(Date.now() / 1000);
 
 async function entitlements(env, userUuid) {
   const { results } = await env.DB.prepare(`
-    SELECT e.entitlement_id, a.app_id, 1 AS access, a.access_model, e.source, e.permanent, e.valid_until
+    SELECT e.entitlement_id, a.app_id, 1 AS access, a.access_model, e.source, e.permanent, e.valid_until, COALESCE((SELECT json_extract(c.config_json,'$.app_name') FROM billing_app_version_commands c WHERE c.app_id=a.app_id ORDER BY c.revision DESC LIMIT 1),(SELECT name FROM products p WHERE p.app_id=a.app_id ORDER BY p.generation DESC LIMIT 1)) AS app_name
     FROM app_entitlements e JOIN registered_apps a ON a.app_id = e.app_id AND a.status = 'active'
     WHERE e.user_uuid = ? AND e.revoked_at IS NULL
       AND (e.permanent = 1 OR e.valid_until > ? OR (a.access_model = 'restricted' AND e.valid_until IS NULL))
     UNION ALL
-    SELECT NULL, a.app_id, 1, a.access_model, 'free', 0, NULL
+    SELECT NULL, a.app_id, 1, a.access_model, 'free', 0, NULL, COALESCE((SELECT json_extract(c.config_json,'$.app_name') FROM billing_app_version_commands c WHERE c.app_id=a.app_id ORDER BY c.revision DESC LIMIT 1),(SELECT name FROM products p WHERE p.app_id=a.app_id ORDER BY p.generation DESC LIMIT 1)) AS app_name
     FROM registered_apps a WHERE a.access_model = 'free' AND a.status = 'active'
     ORDER BY app_id, entitlement_id
   `).bind(userUuid, epoch()).all();
@@ -67,7 +67,7 @@ export async function accountData(path, request, env, ingress) {
     if (path === '/v1/me/session') {
       const scopes=principal.bearer ? [] : await billingAdminScopes(env,userUuid);
       return json({ authenticated:true, user_uuid:userUuid, principal_kind:scopes.length?'admin':'user',
-        workspace:defaultWorkspace(principal,scopes),admin_scopes:scopes,
+        workspace:defaultWorkspace(principal,scopes),admin_scopes:scopes,account_origin:accountOrigin(env,ingress),
         ...(scopes.includes('catalog:write')?{catalog_admin:true}:{}),
         ...(scopes.includes('storage:admin')?{storage_admin:true}:{}),
         ...(!principal.bearer && userUuid!=='admin' && await portalAvailable(env,userUuid)?{portal_available:true}:{}) });

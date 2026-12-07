@@ -13,6 +13,9 @@ function fixture() {
   for (const file of ['0001_billing_core.sql', '0003_catalog.sql', '0004_account_service.sql', '0007_catalog_presentation.sql']) {
     sqlite.exec(readFileSync(new URL('../migrations/' + file, import.meta.url), 'utf8'));
   }
+  // Entitlement reads take the App display name from the latest registry command (0012); the subset only needs the table.
+  sqlite.exec(`CREATE TABLE billing_app_version_commands (operation_id TEXT PRIMARY KEY, app_id TEXT NOT NULL, revision INTEGER NOT NULL,
+    config_json TEXT NOT NULL CHECK(json_valid(config_json)), applied_at INTEGER NOT NULL DEFAULT(unixepoch()), UNIQUE(app_id,revision))`);
   // V2.4 0020 adds columns to tables this subset fixture owns; statements for tables outside the subset are skipped.
   for (const statement of readFileSync(new URL('../migrations/0020_subscriptions_pricing_ai_models.sql', import.meta.url), 'utf8').split(/;\s*\n/)) {
     try { sqlite.exec(statement); } catch (error) { if (!/no such table/.test(String(error.message))) throw error; }

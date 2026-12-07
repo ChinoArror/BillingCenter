@@ -4,14 +4,17 @@ import { dismissToast, toasts } from '../../lib/toast';
 </script>
 
 <template>
-  <div class="ui-toaster" role="status" aria-live="polite" aria-atomic="false">
-    <div v-for="item in toasts" :key="item.id" class="ui-toast" :data-tone="item.tone">
+  <section class="toaster" aria-label="Notifications" aria-live="polite" aria-relevant="additions">
+    <div v-for="item in toasts" :key="item.id" class="toast" :data-tone="item.tone" :role="item.tone === 'error' ? 'alert' : 'status'">
       <CheckCircle2 v-if="item.tone === 'success'" :size="18" aria-hidden="true" />
       <TriangleAlert v-else-if="item.tone === 'error'" :size="18" aria-hidden="true" />
       <Info v-else :size="18" aria-hidden="true" />
-      <span>{{ item.message }}</span>
-      <button type="button" class="ui-icon-button" style="inline-size:28px;block-size:28px;color:inherit;background:transparent"
-        aria-label="Dismiss" @click="dismissToast(item.id)"><X :size="15" aria-hidden="true" /></button>
+      <div class="toast-msg">
+        <span>{{ item.message }}</span>
+        <small v-if="item.detail" style="opacity:.85">{{ item.detail }}</small>
+        <button v-if="item.action" type="button" class="toast-action" @click="item.action.run(); dismissToast(item.id)">{{ item.action.label }}</button>
+      </div>
+      <button type="button" class="toast-close" aria-label="Dismiss notification" @click="dismissToast(item.id)"><X :size="15" aria-hidden="true" /></button>
     </div>
-  </div>
+  </section>
 </template>

@@ -1,13 +1,50 @@
-## Five-hour and weekly limits
+---
+title: Usage, reset cards and storage
+summary: Read your 5-hour and weekly allowance, use a reset card, and understand storage limits.
+updated: 2026-12-07
+---
 
-Sign in and open Usage to see each plan’s remaining percentage and reset time. The five-hour and seven-day windows each begin with the first qualifying use. Further use does not extend either window. If either window is exhausted, the plan allowance is unavailable until the applicable reset.
+## Check your allowance {#allowance}
 
-Extra AI Credits have a separate available balance. When extra usage is enabled, credits are charged according to the applicable balance rules. Plan resets do not clear purchased credits.
+Some plans include an AI allowance measured in two windows: 5 hours and 7 days.
 
-## Reset Cards
+1. Open **Usage**.
+2. For each plan, read the remaining percentage and the reset time.
 
-Reset Cards appear under Reset Cards in your workspace when you receive them, for example as a gift. A 5-hour card starts a fresh 5-hour window, a Weekly card starts a fresh 7-day window, and a Full card does both. A Forgiveness card gives back the usage counted in your current windows without changing when they reset. Each card can be used once and may have an expiry date. A card cannot be used if you have not used any of your allowance yet; it stays available. Reset Cards never change your Extra AI Credits.
+**How the windows work**
 
-## File storage
+- Each window starts with your first qualifying use, not at a fixed time of day.
+- Using more does not move the reset time.
+- When either window runs out, the plan allowance pauses until that window resets.
 
-For apps with storage enabled, a new upload reserves capacity and confirms the actual size when it completes. Expiry, a downgrade, or insufficient capacity can restrict uploads and overwrites. The applicable plan and storage policy govern downloads, deletion, and grace periods.
+If your plans do not include an allowance, Usage says so instead of showing empty bars.
+
+## Extra AI credits {#extra-credits}
+
+Extra AI credits are a separate balance. When extra usage is turned on, credits are used after your plan allowance runs out. Resetting a window never removes credits you hold.
+
+## Use a reset card {#reset-cards}
+
+Reset cards appear under **Reset cards** when you receive one, for example as a gift.
+
+| Card | Effect |
+| --- | --- |
+| **5-hour reset** | Starts a fresh 5-hour window on your next use |
+| **Weekly reset** | Starts a fresh 7-day window on your next use |
+| **Full reset** | Starts both windows fresh on your next use |
+| **Usage forgiveness** | Gives back what was used in the current windows without changing when they reset |
+
+1. Open **Reset cards** and choose a card.
+2. Select **Use card** and confirm.
+
+**Expected result:** The card moves to your past cards, marked with the date you used it. The fresh window starts with your next use.
+
+> [!NOTE]
+> Each card works once and may have an expiry date. A card cannot be used before you have used any allowance; it stays available. Reset cards never change your extra AI credits.
+
+## File storage {#storage}
+
+Apps with file storage show your usage under **Storage**.
+
+- Starting an upload reserves space; the real size is confirmed when the upload finishes.
+- If the plan expires, is downgraded or space runs out, new uploads and overwrites can be blocked. Files you already stored are handled according to the App's storage policy, including any grace period.

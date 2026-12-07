@@ -12,7 +12,7 @@ const messages: Record<string, string> = {
   idempotency_conflict: 'This command was already submitted with different details. Start a new command.',
   gift_app_not_lifetime: 'Only active lifetime Apps can be gifted.',
   gift_meter_not_active: 'The selected meter is not active.',
-  invalid_user: 'Enter a valid AuthCenter user ID.',
+  invalid_user: 'Choose a person from the search results, or paste their exact user ID.',
   reset_not_needed: 'There is no usage to reset.',
   reset_card_not_revocable: 'Only unused cards can be revoked.',
   default_price_version_conflict: 'The default price changed in the meantime. Reload and review it again.',
@@ -26,6 +26,20 @@ const messages: Record<string, string> = {
   meter_kind_immutable: 'A meter kind cannot be changed after creation.',
   invalid_meter_definition: 'Check the meter fields.',
   model_not_found: 'The model is no longer registered.',
+  directory_unavailable: 'People search is temporarily unavailable. Try again shortly.',
+  personal_account_required: 'This action needs a personal account, not the platform Owner account.',
+  network_error: 'Could not reach Aryuki Billing. Check your connection and try again.',
+  request_timeout: 'The request took too long. It may still finish; refresh before retrying.',
+  admin_operation_unavailable: 'This information is temporarily unavailable. Try again shortly.',
+  invalid_storage_policy: 'Check the storage policy values.',
+  policy_version_conflict: 'This policy changed in the meantime. Reload and review it again.',
+  storage_policy_unavailable: 'Storage policies are temporarily unavailable.',
+  invalid_storage_app: 'Choose an App first.',
+  gift_not_found: 'This gift no longer exists.',
+  plan_retired: 'Retired plans cannot be changed.',
+  invalid_filter: 'That filter is not supported.',
+  check_rate_limited: 'A check ran moments ago. Try again in 30 seconds.',
+  billing_unavailable: 'Billing is temporarily unavailable.',
 };
 
 export function describeError(code: string): string {
@@ -46,7 +60,7 @@ async function call<T>(path: string, init: RequestInit = {}): Promise<AdminResul
 
 export const adminGet = <T>(path: string) => call<T>(path);
 
-export function adminSend<T>(path: string, method: 'POST' | 'PUT', body: unknown, idempotencyKey?: string) {
+export function adminSend<T>(path: string, method: 'POST' | 'PUT' | 'PATCH', body: unknown, idempotencyKey?: string) {
   return call<T>(path, { method, headers: { 'content-type': 'application/json', ...(idempotencyKey ? { 'idempotency-key': idempotencyKey } : {}) },
     body: JSON.stringify(body) });
 }

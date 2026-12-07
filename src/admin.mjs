@@ -1,4 +1,4 @@
-import { accountPrincipal, apiError, billingAdminScopes, noStore, validWriteOrigin } from './account-session.mjs';
+import { accountPrincipal, apiError, billingAdminScopes, directorySearch, noStore, validWriteOrigin } from './account-session.mjs';
 import { readJsonBody } from './json-body.mjs';
 
 export async function hasAdminScope(env, userUuid, scope) {
@@ -64,4 +64,18 @@ export async function adminOverview(request, env, ingress) {
     }
     return Response.json(stats,{headers:noStore});
   } catch { return apiError('admin_overview_unavailable',503); }
+}
+
+// GET /v1/admin/directory?q=<name, email, username or exact ID> or ?ids=a,b — people picker for administrators.
+export async function adminDirectory(request, env, ingress) {
+  if (request.method !== 'GET') return apiError('method_not_allowed', 405);
+  const principal = await accountPrincipal(request, env, ingress);
+  if (principal instanceof Response) return principal;
+  const scopes = await billingAdminScopes(env, principal.userUuid);
+  if (!scopes.includes('owner') && !scopes.includes('operations:read') && !scopes.includes('grants:write')) return apiError('billing_admin_required', 403);
+  const params = new URL(request.url).searchParams;
+  const query = (params.get('q') ?? '').trim().slice(0, 100);
+  const ids = (params.get('ids') ?? '').split(',').map(id => id.trim()).filter(id => /^[A-Za-z0-9_-]{1,128}$/.test(id)).slice(0, 50);
+  try { return await directorySearch(env, ingress, principal, ids.length ? { ids } : { query }); }
+  catch { return apiError('directory_unavailable', 503); }
 }

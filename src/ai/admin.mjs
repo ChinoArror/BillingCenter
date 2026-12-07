@@ -120,7 +120,7 @@ export async function checkProvider(env, fetcher = fetch) {
     for (let page = 0; page < 5; page++) {
       const query = new URLSearchParams({ pageSize: '1000', ...(token ? { pageToken: token } : {}) });
       const response = await fetcher('https://generativelanguage.googleapis.com/v1beta/models?' + query, {
-        headers: { 'x-goog-api-key': env.GEMINI_API_KEY }, redirect: 'error', signal: AbortSignal.timeout(10_000) });
+        headers: { 'x-goog-api-key': env.GEMINI_API_KEY }, redirect: 'manual', signal: AbortSignal.timeout(10_000) });
       if (!response.ok) { status = 'fail'; detail = 'provider_http_' + response.status; await response.body?.cancel(); break; }
       const body = await response.json();
       for (const item of body.models ?? []) {

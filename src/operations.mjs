@@ -336,14 +336,20 @@ async function orders(env, params) {
   const user = params.get('user_uuid');
   if (user !== null && !uuidPattern.test(user)) return apiError('invalid_user', 400);
   const { results } = await env.DB.prepare(`SELECT order_id,user_uuid,app_id,product_id,price_code,currency,unit_amount,checkout_state,
-    payment_status,fulfillment_status,stripe_mode,created_at,updated_at FROM orders
+    payment_status,fulfillment_status,stripe_mode,created_at,updated_at,order_kind,plan_id,
+    (SELECT COALESCE(SUM(r.amount),0) FROM stripe_refunds r WHERE r.order_id=orders.order_id AND r.status='succeeded') AS refunded_amount,
+    (SELECT count(*) FROM admin_refund_requests q WHERE q.order_id=orders.order_id AND q.status<>'confirmed') AS open_refund_requests,
+    (SELECT count(*) FROM stripe_disputes d WHERE d.order_id=orders.order_id) AS disputes,
+    (SELECT name FROM products p WHERE p.product_id=orders.product_id) AS product_name FROM orders
     WHERE (? IS NULL OR payment_status=?) AND (? IS NULL OR user_uuid=?) ORDER BY created_at DESC LIMIT 100`)
     .bind(state, state, user, user).all();
   return json({ items: results });
 }
 
 async function apps(env) {
-  const { results } = await env.DB.prepare(`SELECT a.app_id,a.access_model,a.status,a.registry_version,
+  const { results } = await env.DB.prepare(`SELECT a.app_id,a.access_model,a.status,a.registry_version,a.storage_enabled,a.storage_policy_id,
+      COALESCE((SELECT json_extract(c.config_json,'$.app_name') FROM billing_app_version_commands c WHERE c.app_id=a.app_id ORDER BY c.revision DESC LIMIT 1),
+        (SELECT name FROM products p WHERE p.app_id=a.app_id ORDER BY p.generation DESC LIMIT 1)) AS display_name,
       (SELECT count(*) FROM app_entitlements e WHERE e.app_id=a.app_id AND e.revoked_at IS NULL) AS active_entitlements,
       (SELECT count(*) FROM products p WHERE p.app_id=a.app_id AND p.state='live') AS live_products,
       (SELECT group_concat(task_type) FROM app_catalog_configuration_tasks t WHERE t.app_id=a.app_id AND t.state='configuration_required') AS pending_tasks

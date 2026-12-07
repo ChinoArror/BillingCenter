@@ -2,7 +2,7 @@ import { drainEmailOutbox } from './email-outbox.mjs';
 import { receiveStripeWebhook } from './stripe/webhook.mjs';
 import { rejectIngress, resolveIngress } from './ingress.mjs';
 import { readCatalog } from './catalog.mjs';
-import { accountPrincipal, accountRoute, billingAdminScopes, noStore, workspacePath } from './account-session.mjs';
+import { accountOrigin, accountPrincipal, accountRoute, billingAdminScopes, noStore, workspacePath } from './account-session.mjs';
 import { accountData } from './account-data.mjs';
 import { commerceRoute,reconcileCheckoutOrders } from './stripe/checkout.mjs';
 import { listRefunds } from './stripe/refunds.mjs';
@@ -19,7 +19,7 @@ import { fulfillSignupGifts, signupBindingHost, signupGiftService } from './sign
 import { privateStorage, storageBindingHost } from './private-storage.mjs';
 import { storageControl, storageControlHost, storageOperationsAdmin, storagePolicyAdmin } from './storage-control.mjs';
 import { registryBindingHost, storageRegistry } from './storage-registry.mjs';
-import { adminOverview, manageBillingAccess } from './admin.mjs';
+import { adminDirectory, adminOverview, manageBillingAccess } from './admin.mjs';
 import { meterRoute, operationsAdmin, personalOperations, resetRoute } from './operations.mjs';
 import { registrationGiftsAdmin } from './registration-gifts.mjs';
 import { retryPendingGifts } from './gifts.mjs';
@@ -43,6 +43,7 @@ export default {
     if (!ingress) return rejectIngress();
     if (url.pathname==='/v1/admin/overview' && request.method==='GET') return adminOverview(request,env,ingress);
     if (url.pathname==='/v1/admin/access') return manageBillingAccess(request,env,ingress);
+    if (url.pathname==='/v1/admin/directory') return adminDirectory(request,env,ingress);
     if (url.pathname==='/v1/admin/refunds') return listRefunds(request,env,ingress);
     if (url.pathname==='/v1/admin/refund-requests') return adminRefundCommand(request,env,ingress);
     if (url.pathname==='/v1/admin/disputes') return listDisputes(request,env,ingress);
@@ -154,7 +155,9 @@ export default {
       headers.set('x-robots-tag','noindex, nofollow');
     }
     // The account menu reads the signed-in account list and avatars from Auth Center (multi-account switching).
-    const accountsOrigin = /^https:\/\/[a-z0-9.-]+$/.test(env.AUTH_BROWSER_ORIGIN ?? '') ? ' ' + env.AUTH_BROWSER_ORIGIN : '';
+    // Same origin the session reports for this ingress (international or China), so the menu works on both.
+    const sessionOrigin = accountOrigin(env, ingress);
+    const accountsOrigin = sessionOrigin && /^https:\/\/[a-z0-9.-]+(?::\d{1,5})?$/.test(sessionOrigin) ? ' ' + sessionOrigin : '';
     headers.set('content-security-policy', appRequest
       ? `default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self'${accountsOrigin}; connect-src 'self'${accountsOrigin}; base-uri 'none'; frame-ancestors 'none'; form-action 'none'`
       : "default-src 'none'; style-src 'self'; script-src 'self'; connect-src 'self'; base-uri 'none'; frame-ancestors 'none'; form-action 'none'");

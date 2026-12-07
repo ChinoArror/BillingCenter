@@ -366,3 +366,20 @@ function authProblem(request) {
       'content-security-policy':"default-src 'none'; style-src 'self'; base-uri 'none'; frame-ancestors 'none'"},
   });
 }
+
+// Browser origin of AuthCenter for this ingress (international or China), so the UI never hard-codes a host.
+export function accountOrigin(env, ingress) {
+  try { return authOrigins(env, ingress).browser; } catch { return null; }
+}
+
+// Authorized people search for Billing administrators. The caller must already hold a Billing admin scope;
+// AuthCenter answers only the Billing system client for the administrator's own signed-in grant.
+export async function directorySearch(env, ingress, principal, payload) {
+  const response = await authRequest(env, ingress, 'billing-directory', payload, principal.accessToken);
+  if (!response.ok) return apiError('directory_unavailable', 503);
+  const data = await response.json();
+  if (!Array.isArray(data?.items)) return apiError('directory_unavailable', 503);
+  return Response.json({ items: data.items.slice(0, 50).map(item => ({ uuid: String(item.uuid), username: String(item.username ?? ''),
+    display_name: String(item.display_name ?? ''), email: typeof item.email === 'string' ? item.email : null,
+    status: String(item.status ?? ''), created_at: item.created_at ?? null })) }, { headers: noStore });
+}

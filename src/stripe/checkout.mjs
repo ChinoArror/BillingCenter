@@ -264,8 +264,9 @@ export async function commerceRoute(path, request, env, ingress) {
         CASE WHEN refunded_amount = unit_amount * quantity THEN 'refunded'
           WHEN refund_pending THEN 'refund_pending' WHEN refunded_amount > 0 THEN 'partially_refunded'
           WHEN fulfillment_status = 'fulfilled' THEN 'fulfilled' WHEN fulfillment_status = 'manual_review' THEN 'review'
-          WHEN payment_status <> 'unpaid' THEN payment_status ELSE checkout_state END AS status, created_at
-        FROM (SELECT o.*,
+          WHEN payment_status <> 'unpaid' THEN payment_status ELSE checkout_state END AS status, created_at,
+          app_id, order_kind, product_name, checkout_state, payment_status
+        FROM (SELECT o.*, (SELECT name FROM products p WHERE p.product_id=o.product_id) AS product_name,
           (SELECT COALESCE(SUM(amount),0) FROM stripe_refunds WHERE order_id=o.order_id AND status='succeeded') AS refunded_amount,
           EXISTS(SELECT 1 FROM stripe_refunds WHERE order_id=o.order_id AND status IN ('requires_action','pending')) AS refund_pending
           FROM orders o WHERE user_uuid = ? AND stripe_account = ? AND stripe_mode = ?

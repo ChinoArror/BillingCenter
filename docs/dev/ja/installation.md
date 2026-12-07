@@ -1,5 +1,10 @@
-## 官方SDKをインストールしてください。
+---
+title: SDK のインストール
+summary: 非公開の @aryuki-dev パッケージをインストールし、ビルド・パッケージ化・検証を行います。
+updated: 2026-12-07
+---
 
+## 公式 SDK のインストール {#install}
 現在のプレリリースでは、App スコープの取り消し、PP 添付ファイルのメソッド、BillingBrowserClient による同一オリジンの Checkout / Portal に加えて、Billing SDK に Meter・Reset Card のメソッドと `subscriptions()`、Auth SDK にスコープとセッション保証の型、AI SDK にトークン `usage` の型を追加しています。
 
 Auth、Billing、Storage は `0.1.0-alpha.3`、AI は `0.1.0-alpha.2`、Shared Types、Transfer Client、Storage Vue は `0.1.0-alpha.1` です。すべて非公開で `alpha` dist-tag で公開されています。バージョンは固定してください。これらはGitHub Packagesから`aryuki-dev`組織を介して読み込まれます。プロジェクト`.npmrc`に以下の内容を追加してください：
@@ -15,10 +20,9 @@ npm.cmd login --scope=@aryuki-dev --auth-type=legacy --registry=https://npm.pkg.
 npm.cmd install --save-exact @aryuki-dev/shared-types@0.1.0-alpha.1 @aryuki-dev/auth-sdk@0.1.0-alpha.3 @aryuki-dev/billing-sdk@0.1.0-alpha.3
 ~~~
 
-プロジェクトは必要に応じて`@aryuki-dev/ai-sdk`、`@aryuki-dev/storage-sdk`、`@aryuki-dev/transfer-client`、および`@aryuki-dev/storage-vue`をインストールできます。パッケージリンク、Cloudflare Workersのビルド設定、および実行可能な例は、[AuthCenter SDK統合ガイド](https://accounts.aryuki.com/dev/docs/en/sdk-packages-and-subapp-integration)で提供されています。
+プロジェクトは必要に応じて`@aryuki-dev/ai-sdk`、`@aryuki-dev/storage-sdk`、`@aryuki-dev/transfer-client`、および`@aryuki-dev/storage-vue`をインストールできます。パッケージリンク、Cloudflare Workersのビルド設定、および実行可能な例は、[AuthCenter SDK統合ガイド](https://accounts.aryuki.com/dev/docs/ja/sdk-packages-and-subapp-integration)で提供されています。
 
-## ビルド、パッケージ化、検証
-
+## ビルド、パッケージ化、検証 {#build-verify}
 BillingCenterのルートディレクトリで以下のコマンドを実行してください。最初の4つはローカルチェックであり、最後の1つはレジストリインストールおよび例実行用の別プロジェクトを作成します。
 
 ~~~powershell
