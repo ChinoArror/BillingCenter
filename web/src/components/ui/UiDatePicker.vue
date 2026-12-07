@@ -37,12 +37,19 @@ function place() {
   panel.value.style.left = left + 'px';
   panel.value.style.top = below ? rect.bottom + 6 + 'px' : Math.max(8, rect.top - 346) + 'px';
 }
+// Disabled days can't take focus: keep the focused day inside min/max, otherwise opening the calendar (today before
+// the minimum) or arrowing onto a disabled day left keyboard focus on the trigger.
+function clamp(d: Date) {
+  if (props.min && iso(d) < props.min) return parse(props.min) ?? d;
+  if (props.max && iso(d) > props.max) return parse(props.max) ?? d;
+  return d;
+}
 async function focusDay() {
   await nextTick();
   panel.value?.querySelector<HTMLButtonElement>(`[data-date="${iso(focus.value)}"]`)?.focus();
 }
 function onToggle(event: Event) {
-  if ((event as ToggleEvent).newState === 'open') { focus.value = parse(model.value) ?? new Date(); place(); void focusDay(); }
+  if ((event as ToggleEvent).newState === 'open') { focus.value = clamp(parse(model.value) ?? new Date()); place(); void focusDay(); }
 }
 function choose(d: Date) {
   if (disabled(d)) return;
@@ -53,7 +60,7 @@ function choose(d: Date) {
 function shift(daysBy: number, months = 0) {
   const d = new Date(focus.value);
   if (months) d.setMonth(d.getMonth() + months); else d.setDate(d.getDate() + daysBy);
-  focus.value = d;
+  focus.value = clamp(d);
   void focusDay();
 }
 function onKey(event: KeyboardEvent) {
