@@ -4,7 +4,7 @@ import { computed } from 'vue';
 const props = defineProps<{ status: string | null | undefined; label?: string }>();
 const map: Record<string, [string, string]> = {
   paid: ['Paid', 'success'], fulfilled: ['Fulfilled', 'success'], succeeded: ['Succeeded', 'success'], active: ['Active', 'success'], live: ['On sale', 'success'],
-  applied: ['Applied', 'success'], confirmed: ['Confirmed', 'success'], enabled: ['Enabled', 'success'], pass: ['Reachable', 'success'], available: ['Available', 'success'],
+  applied: ['Applied', 'success'], confirmed: ['Confirmed', 'success'], enabled: ['Enabled', 'success'], pass: ['Check passed', 'success'], available: ['Available', 'success'],
   synced: ['Synced', 'success'], granted: ['Granted', 'success'],
   pending: ['Pending', 'info'], beta: ['Beta', 'beta'], v2: ['V2', 'accent'], legacy: ['Legacy', 'neutral'], open: ['Checkout open', 'warning'], unpaid: ['Not paid', 'warning'], processing: ['Processing', 'warning'], checking: ['Checking with Stripe', 'warning'],
   dispatching: ['Sending', 'warning'], review: ['Needs review', 'warning'], manual_review: ['Needs review', 'warning'], requires_action: ['Action required', 'warning'],

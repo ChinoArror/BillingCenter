@@ -21,6 +21,7 @@ type Window = { remaining_percent: number; resets_at: string | null; included?: 
 type Summary = {
   user_uuid: string;
   usage: { session: Window; weekly: Window; extra_credits: { available: number | string }; reset_cards?: { available: number }; storage?: { used_bytes: number; limit_bytes: number } } | null;
+  ai_allowance?: { version: number; session_units: number; weekly_units: number; source_plan_id: string | null; valid_until: number | null; state: 'applied' | 'pending' | 'conflict'; detail: { reason?: string; last_error?: string; plans?: Array<{ plan_id: string }> }; applied_at: number | null } | null;
   entitlements: Array<{ entitlement_id: string; app_id: string; source: string; permanent: number; valid_until: number | null; revoked_at: number | null }>;
   orders: Array<{ order_id: string; app_id: string; currency: string; unit_amount: number; payment_status: string; fulfillment_status: string; created_at: number }>;
   gifts: Array<{ gift_id: string; source: string; state: string; reason: string; created_at: number }>;
@@ -163,6 +164,14 @@ onMounted(async () => {
           <div v-if="summary.usage.storage" class="metric"><span class="metric-label">Storage</span><span class="metric-value" style="font-size:var(--text-lg)">{{ bytes(summary.usage.storage.used_bytes) }} / {{ bytes(summary.usage.storage.limit_bytes) }}</span></div>
         </div>
         <p v-else class="callout" data-tone="warning">Usage is temporarily unavailable for this customer.</p>
+        <div v-if="summary.ai_allowance" class="subtle-box stack-sm">
+          <div class="row-between"><strong>AI allowance assignment</strong><StatusBadge :status="summary.ai_allowance.state === 'conflict' ? 'review' : summary.ai_allowance.state" :label="summary.ai_allowance.state === 'conflict' ? 'Needs a decision' : summary.ai_allowance.state === 'pending' ? 'Waiting to apply' : 'Applied'" /></div>
+          <div class="kv-row"><span>Allowance</span><span>{{ summary.ai_allowance.session_units || summary.ai_allowance.weekly_units ? `${count(summary.ai_allowance.session_units)} units per 5 hours · ${count(summary.ai_allowance.weekly_units)} per week` : 'None' }}</span></div>
+          <div v-if="summary.ai_allowance.source_plan_id" class="kv-row"><span>From plan</span><span class="mono">{{ summary.ai_allowance.source_plan_id }}</span></div>
+          <div v-if="summary.ai_allowance.valid_until" class="kv-row"><span>Until</span><span>{{ dateTime(summary.ai_allowance.valid_until) }}</span></div>
+          <p v-if="summary.ai_allowance.state === 'conflict'" class="callout" data-tone="warning">This person has more than one subscription with an AI allowance ({{ (summary.ai_allowance.detail.plans ?? []).map(p => p.plan_id).join(', ') }}). Allowances are not added together; the previous allowance stays until one subscription ends or the plans are changed.</p>
+          <p v-else-if="summary.ai_allowance.state === 'pending'" class="subtle-text">Will be applied by the next scheduled run{{ summary.ai_allowance.detail.last_error ? ` (last attempt: ${summary.ai_allowance.detail.last_error})` : '' }}.</p>
+        </div>
         <h3 style="font-size:var(--text-md)">App access</h3>
         <p v-if="!summary.entitlements.length" class="muted">No paid or gifted access. Free Apps are available to everyone without an entitlement.</p>
         <div v-else class="table-wrap"><table class="table"><thead><tr><th>App</th><th>Source</th><th>Valid</th><th>Status</th></tr></thead>

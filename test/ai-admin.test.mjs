@@ -182,3 +182,35 @@ test('the provider pool enforces concurrency and releases admissions with actual
   const capped = await admit('admission-000004');
   assert.equal((await capped.json()).code, 'provider_token_cap_reached', '85 + 10 + 10 > 100');
 });
+
+test('provider costs carry an explicit currency; units are reported separately from money', async () => {
+  const gemini = fakeGemini();
+  const f = fixture();
+  try {
+    const admin = await f.login('admin');
+    assert.equal((await admin('/v1/admin/ai/limits', limits)).status, 200);
+    // Token prices and cost caps are refused until the owner sets a currency.
+    const priced = await admin('/v1/admin/ai/models', alias('gemini-a', { input_cost_per_mtok: 75000, output_cost_per_mtok: 300000 }));
+    assert.equal(priced.status, 409);
+    assert.equal((await priced.json()).code, 'cost_currency_required');
+    assert.equal((await (await admin('/v1/admin/ai/limits', { ...limits, daily_cost_cap: 50_000_000 })).json()).code, 'cost_currency_required');
+    assert.equal((await admin('/v1/admin/ai/cost-currency', { currency: 'usd', reason: 'Provider invoices' })).status, 400, 'ISO 4217 upper-case code');
+    assert.equal((await admin('/v1/admin/ai/cost-currency', { currency: 'USD' })).status, 400, 'audit reason required');
+    assert.equal((await admin('/v1/admin/ai/cost-currency', { currency: 'USD', reason: 'Provider invoices in USD' })).status, 200);
+    assert.equal((await admin('/v1/admin/ai/models', alias('gemini-a', { input_cost_per_mtok: 75000, output_cost_per_mtok: 300000 }))).status, 201);
+    assert.equal((await admin('/v1/admin/ai/limits', { ...limits, daily_cost_cap: 50_000_000 })).status, 200);
+    // Once costs exist, the currency cannot be switched silently.
+    const switched = await admin('/v1/admin/ai/cost-currency', { currency: 'EUR', reason: 'Switch' });
+    assert.equal(switched.status, 409);
+    assert.equal((await switched.json()).code, 'cost_currency_in_use');
+    const view = await (await admin('/v1/admin/ai/models')).json();
+    assert.deepEqual(view.units, { quota: 'weighted_usage_units', credits: 'weighted_usage_units', cost: 'currency_micros' });
+    assert.equal(view.cost_settings.currency, 'USD');
+    assert.equal(view.provider_limits[0].daily_cost_cap, 50_000_000, 'stored as micro-units of USD');
+    assert.deepEqual(view.recent_24h, { succeeded: 0, failed: 0, unknown: 0, last_bucket: null }, 'no requests: health unknown, not healthy');
+    // Non-owners cannot change the currency.
+    f.sqlite.exec("INSERT INTO billing_admin_roles (user_uuid, scope) VALUES ('ops-1','operations:read')");
+    const ops = await f.login('ops-1');
+    assert.equal((await ops('/v1/admin/ai/cost-currency', { currency: 'USD', reason: 'Try' })).status, 403);
+  } finally { gemini.restore(); f.sqlite.close(); }
+});

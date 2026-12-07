@@ -7,6 +7,7 @@ import { readJsonBody } from './json-body.mjs';
 import { requireRecentLogin, requireScope } from './operations.mjs';
 import { stripeClient } from './stripe/adapter.mjs';
 import { checkoutCurrency } from './stripe/currency.mjs';
+import { markPlanForRecompute, planAllowance, syncAiAllowance, validAllowance } from './ai-allowance.mjs';
 
 const json = (value, status = 200) => Response.json(value, { status, headers: noStore });
 const epoch = () => Math.floor(Date.now() / 1000);
@@ -93,6 +94,12 @@ function validEntitlement(value) {
     if (typeof value.ai_tier !== 'string' || !/^[a-z0-9_-]{1,32}$/.test(value.ai_tier)) return null;
     out.ai_tier = value.ai_tier;
   }
+  if (value.ai_allowance !== undefined) {
+    // 5-hour and weekly allowance in weighted usage units; omitted or 0/0 means the plan includes no AI allowance.
+    const allowance = validAllowance(value.ai_allowance);
+    if (allowance === null) return null;
+    if (allowance) out.ai_allowance = allowance;
+  }
   if (value.features !== undefined) {
     if (!Array.isArray(value.features) || value.features.length > 20 || value.features.some(item => typeof item !== 'string' || item.length > 80)) return null;
     out.features = value.features.map(item => item.trim()).filter(Boolean);
@@ -135,6 +142,10 @@ async function savePlan(env, principal, body) {
     }
   } catch { return apiError('plan_conflict', 409); }
   const saved = await env.DB.prepare('SELECT * FROM subscription_plans WHERE plan_id=?').bind(body.plan_id).first();
+  // A changed allowance reaches subscribers through the scheduled recompute (fixed windows are kept).
+  if (existing && JSON.stringify(planAllowance(existing.entitlement_json)) !== JSON.stringify(planAllowance(saved.entitlement_json))) {
+    await markPlanForRecompute(env, body.plan_id);
+  }
   await audit(env, principal.userUuid, existing ? 'subscription_plan.update' : 'subscription_plan.create', body.plan_id, body.reason.trim(), saved);
   // Name changes reach Stripe on the next sync; prices are unaffected.
   return json({ plan_id: saved.plan_id, version: saved.version, state: saved.state }, existing ? 200 : 201);
@@ -358,6 +369,8 @@ async function mirrorSubscription(env, subscription) {
       AND entitlement_id IN (SELECT entitlement_id FROM subscription_invoice_grants WHERE stripe_subscription_id=?)`)
       .bind(subscription.ended_at, subscription.id).run();
   }
+  // Status, cancellation and period changes can change which allowance applies.
+  await syncAiAllowance(env, order.user_uuid);
   return order;
 }
 
@@ -402,6 +415,8 @@ async function grantInvoice(env, stripe, invoiceId) {
   await env.DB.prepare(`UPDATE orders SET payment_status='paid', fulfillment_status=CASE WHEN EXISTS (
       SELECT 1 FROM subscription_invoice_grants g WHERE g.stripe_subscription_id=?) THEN 'fulfilled' ELSE 'manual_review' END, updated_at=?
     WHERE order_id=?`).bind(subscriptionId, now, order.order_id).run();
+  // A paid period (first payment or renewal) extends or starts the allowance; duplicate events change nothing.
+  await syncAiAllowance(env, order.user_uuid);
 }
 
 export async function settleSubscriptionCheckout(env, stripe, session, order) {

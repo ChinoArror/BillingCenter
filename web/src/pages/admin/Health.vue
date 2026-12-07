@@ -10,7 +10,7 @@ import StatusBadge from '../../components/ui/StatusBadge.vue';
 
 type Health = { release_mode: string; environment: string; bindings: Record<string, boolean>; flags: Record<string, boolean>; stripe: { mode: string | null; configured: boolean } };
 const health = useResource<Health>(() => '/v1/admin/health');
-const ai = ref<{ provider_configured: boolean; last_check: { checked_at: number; status: string; detail: string | null } | null } | null>(null);
+const ai = ref<{ provider_configured: boolean; last_check: { checked_at: number; status: string; detail: string | null } | null; recent_24h?: { succeeded: number; failed: number; unknown: number } | null } | null>(null);
 const bindingLabels: Record<string, string> = { database: 'Database (D1)', user_quota: 'Usage counters (Durable Object)', provider_rate: 'AI rate limiter (Durable Object)', auth_service: 'AuthCenter service binding', assets: 'Catalog media storage (R2)', email: 'Direct email binding (Billing email goes through AuthCenter)' };
 const flagLabels: Record<string, string> = { stripe_checkout_enabled: 'Stripe Checkout', stripe_admin_refunds_enabled: 'Administrator refunds', stripe_portal_enabled: 'Customer billing portal', signup_gifts_enabled: 'Registration gift redemption', private_storage_enabled: 'Private storage pilot', ai_gateway_enabled: 'AI gateway' };
 async function load() { await health.load(); const r = await adminGet<NonNullable<typeof ai.value>>('/v1/admin/ai/models'); ai.value = r.ok ? r.data : null; }
@@ -36,7 +36,8 @@ onMounted(load);
       <section class="panel"><div class="panel-head"><h2>Providers</h2></div><div class="panel-body">
         <div class="kv-row"><span>Stripe</span><span>{{ health.data.value.stripe.configured ? 'Configured · ' + health.data.value.stripe.mode + ' mode · not continuously checked' : 'Not configured' }}</span></div>
         <div class="kv-row"><span>Gemini</span><span v-if="!ai">Unknown</span><span v-else-if="!ai.provider_configured">Not configured</span><span v-else-if="!ai.last_check">Configured · never checked</span>
-          <span v-else><StatusBadge :status="ai.last_check.status" /> {{ relative(ai.last_check.checked_at) }}<template v-if="ai.last_check.status !== 'pass'"> · {{ ai.last_check.detail }}</template></span></div>
+          <span v-else><StatusBadge :status="ai.last_check.status" :label="ai.last_check.status === 'pass' ? 'Last check passed' : 'Last check failed'" /> {{ relative(ai.last_check.checked_at) }}<template v-if="ai.last_check.status !== 'pass'"> · {{ ai.last_check.detail }}</template>
+            <template v-if="ai.recent_24h && (ai.recent_24h.succeeded + ai.recent_24h.failed)"> · last 24 h: {{ ai.recent_24h.succeeded }} succeeded, {{ ai.recent_24h.failed }} failed</template><template v-else> · no requests in the last 24 h</template></span></div>
         <p class="subtle-text" style="margin-top:8px"><a href="/dash/models">Check Gemini now</a>. Stripe connectivity is shown by successful checkouts and webhooks (see <a href="/dash/reconciliation">Reconciliation</a>).</p>
       </div></section>
     </div>

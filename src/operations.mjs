@@ -3,6 +3,7 @@
 import { accountPrincipal, apiError, billingAdminScopes, noStore, validWriteOrigin } from './account-session.mjs';
 import { readJsonBody } from './json-body.mjs';
 import { userQuotaCall } from './quota/user-quota.mjs';
+import { allowanceAssignment } from './ai-allowance.mjs';
 import { trackQuotaSubject, projectQuota } from './quota/project.mjs';
 import { storageLimit } from './storage-control.mjs';
 import { createGift, fulfillGift, normalizeComponents, readGift } from './gifts.mjs';
@@ -193,7 +194,8 @@ async function userSummary(env, userUuid) {
     const response = await userQuotaCall(env, userUuid, 'snapshot', { storage_limit_bytes: await storageLimit(env, userUuid) });
     if (response.ok) usage = await response.json();
   } catch { usage = null; }
-  return { user_uuid: userUuid, usage, entitlements: entitlements.results, orders: orders.results, gifts: gifts.results,
+  const ai_allowance = await allowanceAssignment(env, userUuid);
+  return { user_uuid: userUuid, usage, ai_allowance, entitlements: entitlements.results, orders: orders.results, gifts: gifts.results,
     reset_cards: cards.results, meter_ledger: ledger.results, storage_grants: storage.results, refund_count: refunds?.count ?? 0 };
 }
 
@@ -310,10 +312,15 @@ async function reconciliation(env) {
     quota_projection_lagging: await count(env, 'SELECT count(*) AS count FROM quota_projection_subjects WHERE reconcile_at < ?', now - 3600),
     retirement_jobs_due: await count(env, "SELECT count(*) AS count FROM product_retirement_jobs WHERE state IN ('scheduled','unknown') AND retire_after <= ?", now),
     catalog_configuration_required: await count(env, "SELECT count(*) AS count FROM app_catalog_configuration_tasks WHERE state='configuration_required'"),
+    ai_allowance_pending: await count(env, "SELECT count(*) AS count FROM ai_allowance_assignments WHERE state='pending'"),
+    ai_allowance_conflicts: await count(env, "SELECT count(*) AS count FROM ai_allowance_assignments WHERE state='conflict'"),
   };
+  const { results: allowanceConflicts } = await env.DB.prepare(`SELECT user_uuid,state,detail_json,updated_at FROM ai_allowance_assignments
+    WHERE state IN ('conflict','pending') ORDER BY updated_at LIMIT 20`).bind().all().catch(() => ({ results: [] }));
   const { results: gifts } = await env.DB.prepare(`SELECT gift_id,target_uuid,state,updated_at FROM admin_gifts WHERE state<>'fulfilled'
     ORDER BY updated_at LIMIT 20`).bind().all();
-  return json({ checked_at: new Date(now * 1000).toISOString(), checks, incomplete_gifts: gifts });
+  return json({ checked_at: new Date(now * 1000).toISOString(), checks, incomplete_gifts: gifts,
+    ai_allowance_attention: allowanceConflicts.map(row => { let detail = {}; try { detail = JSON.parse(row.detail_json); } catch {} return { user_uuid: row.user_uuid, state: row.state, detail, updated_at: row.updated_at }; }) });
 }
 
 async function health(env) {

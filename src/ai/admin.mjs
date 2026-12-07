@@ -20,6 +20,31 @@ export function geminiConfigured(env) {
     && /^[a-z0-9][a-z0-9-]{2,62}$/.test(env.GEMINI_PROJECT_CODE);
 }
 
+async function costCurrency(env) {
+  const row = await env.DB.prepare('SELECT currency, updated_by, updated_at FROM ai_cost_settings WHERE singleton=1').bind().first().catch(() => null);
+  return row ? { currency: row.currency, updated_by: row.updated_by, updated_at: row.updated_at } : { currency: null };
+}
+
+// ISO 4217 alphabetic code chosen by the owner (for example the currency the provider invoices in). Not inferred.
+async function saveCostCurrency(env, principal, body) {
+  if (!body || !validReason(body.reason)) return apiError('audit_reason_required', 400);
+  if (typeof body.currency !== 'string' || !/^[A-Z]{3}$/.test(body.currency)) return apiError('invalid_cost_currency', 400);
+  const current = await costCurrency(env);
+  // Existing cost values were entered in the old unit; changing the currency later would silently re-denominate them.
+  const priced = await env.DB.prepare(`SELECT (SELECT COUNT(*) FROM ai_models WHERE input_cost_per_mtok IS NOT NULL OR output_cost_per_mtok IS NOT NULL)
+    + (SELECT COUNT(*) FROM ai_provider_limits WHERE daily_cost_cap IS NOT NULL) AS n`).bind().first();
+  if (current.currency && current.currency !== body.currency && Number(priced?.n || 0) > 0) return apiError('cost_currency_in_use', 409);
+  await env.DB.batch([
+    env.DB.prepare(`INSERT INTO ai_cost_settings (singleton,currency,updated_by,updated_at) VALUES (1,?,?,?)
+      ON CONFLICT(singleton) DO UPDATE SET currency=excluded.currency, updated_by=excluded.updated_by, updated_at=excluded.updated_at`)
+      .bind(body.currency, principal.userUuid, epoch()),
+    env.DB.prepare('INSERT INTO billing_admin_audit (id,actor,action,target,reason,detail_json) VALUES (?,?,?,?,?,?)')
+      .bind(crypto.randomUUID(), principal.userUuid, 'ai_cost_currency.update', body.currency, body.reason.trim(),
+        JSON.stringify({ previous: current.currency, currency: body.currency, existing_cost_values: Number(priced?.n || 0) })),
+  ]);
+  return json({ currency: body.currency });
+}
+
 async function overview(env) {
   const project = env.GEMINI_PROJECT_CODE ?? null;
   const [models, limits, check, usage] = await Promise.all([
@@ -34,16 +59,34 @@ async function overview(env) {
       SUM(total_tokens) AS total_tokens, SUM(billed_units) AS billed_units
       FROM ai_usage_hours WHERE bucket >= ? GROUP BY model_code ORDER BY model_code`).bind(epoch() - 7 * 86400).all(),
   ]);
+  // Health is judged from real requests, not from configuration or a past check.
+  const recent = await env.DB.prepare(`SELECT COALESCE(SUM(succeeded),0) AS succeeded, COALESCE(SUM(failed),0) AS failed, COALESCE(SUM(unknown),0) AS unknown,
+    MAX(bucket) AS last_bucket FROM ai_usage_hours WHERE bucket >= ?`).bind(epoch() - 86400).first().catch(() => null);
   const { results: plans } = await env.DB.prepare(`SELECT plan_id, app_id, name, state FROM subscription_plans WHERE state<>'retired' ORDER BY app_id, plan_id`).bind().all();
   const { results: apps } = await env.DB.prepare(`SELECT app_id FROM registered_apps WHERE status='active' ORDER BY app_id`).bind().all();
   const available = check ? JSON.parse(check.models_json) : [];
+  const costSettings = await costCurrency(env);
+  const prices = new Map(models.results.map(row => [row.model_code, row]));
+  const usage7d = usage.results.map(row => {
+    const model = prices.get(row.model_code);
+    const priced = model && (model.input_cost_per_mtok != null || model.output_cost_per_mtok != null);
+    // Estimated provider cost in micro-units of the cost currency, at the alias prices configured now.
+    const estimated = priced ? Math.ceil(((row.input_tokens ?? 0) * (model.input_cost_per_mtok ?? 0)
+      + ((row.output_tokens ?? 0) + (row.thinking_tokens ?? 0)) * (model.output_cost_per_mtok ?? 0)) / 1_000_000) : null;
+    return { ...row, estimated_cost_micros: estimated };
+  });
   return json({
+    // Units: tokens are provider tokens; billed_units are weighted usage units (tokens x usage_weight / 100), the
+    // unit of the 5-hour and weekly allowances and of Extra AI Credits; *_cost_* values are micro-units of currency.
+    units: { quota: 'weighted_usage_units', credits: 'weighted_usage_units', cost: 'currency_micros' },
+    cost_settings: costSettings,
+    recent_24h: recent ? { succeeded: Number(recent.succeeded), failed: Number(recent.failed), unknown: Number(recent.unknown), last_bucket: recent.last_bucket ?? null } : null,
     gateway_enabled: env.AI_GATEWAY_ENABLED === 'true', provider_configured: geminiConfigured(env), project_code: project,
     items: models.results.map(row => ({ ...row, enabled: row.enabled === 1, app_ids: row.app_ids_json ? JSON.parse(row.app_ids_json) : null,
       plan_ids: row.plan_ids_json ? JSON.parse(row.plan_ids_json) : null, app_ids_json: undefined, plan_ids_json: undefined,
       upstream_listed: check ? available.some(item => item.name === row.provider_model) : null })),
     provider_limits: limits.results, last_check: check ? { ...check, models: available, models_json: undefined } : null,
-    usage_7d: usage.results, plans, apps: apps.map(row => row.app_id),
+    usage_7d: usage7d, plans, apps: apps.map(row => row.app_id),
   });
 }
 
@@ -59,8 +102,14 @@ async function saveModel(env, principal, body) {
       || !Number.isSafeInteger(body.expected_version) || body.expected_version < 0) return apiError('invalid_model', 400);
   const pool = await env.DB.prepare('SELECT 1 FROM ai_provider_limits WHERE project_code=? AND provider_model=?').bind(project, body.provider_model).first();
   if (!pool) return apiError('provider_limits_required', 409);
-  const existing = await env.DB.prepare('SELECT version FROM ai_models WHERE model_code=?').bind(body.model_code).first();
+  const existing = await env.DB.prepare('SELECT version, input_cost_per_mtok, output_cost_per_mtok FROM ai_models WHERE model_code=?').bind(body.model_code).first();
   if ((existing?.version ?? 0) !== body.expected_version) return apiError('model_version_conflict', 409);
+  // New or changed token prices need a confirmed cost currency; unchanged legacy values can be kept while editing.
+  const costChanged = (body.input_cost_per_mtok ?? null) !== (existing?.input_cost_per_mtok ?? null)
+    || (body.output_cost_per_mtok ?? null) !== (existing?.output_cost_per_mtok ?? null);
+  if (costChanged && (body.input_cost_per_mtok != null || body.output_cost_per_mtok != null) && !(await costCurrency(env)).currency) {
+    return apiError('cost_currency_required', 409);
+  }
   const version = body.expected_version + 1;
   const values = [body.label.trim(), project, body.provider_model, body.max_input_bytes, body.max_output_tokens, body.reserve_units,
     Number(body.enabled), body.usage_weight, body.app_ids ? JSON.stringify(body.app_ids) : null, body.plan_ids ? JSON.stringify(body.plan_ids) : null,
@@ -89,6 +138,11 @@ async function saveModel(env, principal, body) {
 
 async function saveLimits(env, principal, body) {
   if (!body || !validReason(body.reason)) return apiError('audit_reason_required', 400);
+  if (body.daily_cost_cap != null && !(await costCurrency(env)).currency) {
+    const previous = typeof body.provider_model === 'string' && env.GEMINI_PROJECT_CODE ? await env.DB.prepare('SELECT daily_cost_cap FROM ai_provider_limits WHERE project_code=? AND provider_model=?')
+      .bind(env.GEMINI_PROJECT_CODE, body.provider_model).first() : null;
+    if ((previous?.daily_cost_cap ?? null) !== body.daily_cost_cap) return apiError('cost_currency_required', 409);
+  }
   const project = env.GEMINI_PROJECT_CODE;
   if (!project) return apiError('provider_not_configured', 409);
   if (typeof body.provider_model !== 'string' || !providerModelPattern.test(body.provider_model) || !intIn(body.rate_rpm, 1, 1_000_000)
@@ -152,7 +206,8 @@ async function usage(env, params) {
 }
 
 export async function aiAdmin(path, request, env, ingress) {
-  const routes = { '/v1/admin/ai/models': ['GET','POST'], '/v1/admin/ai/limits': ['POST'], '/v1/admin/ai/check': ['POST'], '/v1/admin/ai/usage': ['GET'] };
+  const routes = { '/v1/admin/ai/models': ['GET','POST'], '/v1/admin/ai/limits': ['POST'], '/v1/admin/ai/check': ['POST'], '/v1/admin/ai/usage': ['GET'],
+    '/v1/admin/ai/cost-currency': ['POST'] };
   if (!routes[path]) return null;
   if (!routes[path].includes(request.method)) return apiError('method_not_allowed', 405);
   try {
@@ -168,6 +223,7 @@ export async function aiAdmin(path, request, env, ingress) {
     }
     if (request.method === 'GET') return await overview(env);
     const body = await readJsonBody(request, 8192);
+    if (path === '/v1/admin/ai/cost-currency') return await saveCostCurrency(env, principal, body);
     return path === '/v1/admin/ai/limits' ? await saveLimits(env, principal, body) : await saveModel(env, principal, body);
   } catch { return apiError('ai_admin_unavailable', 503); }
 }

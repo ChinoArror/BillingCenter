@@ -17,7 +17,7 @@ import AppPicker from '../../components/ui/AppPicker.vue';
 
 type PlanPrice = { interval: 'month' | 'year'; version: number; currency: string; unit_amount: number; tax_behavior: string; enabled: number; reason: string; created_at: number };
 type Plan = { plan_id: string; app_id: string; plan_code: string; name: string; description: string; version: number; state: string; grace_days: number;
-  entitlement: { ai_tier?: string; features?: string[] }; position: number; sync_state: string; sync_error: string | null; active_subscribers: number;
+  entitlement: { ai_tier?: string; features?: string[]; ai_allowance?: { session_units: number; weekly_units: number } }; position: number; sync_state: string; sync_error: string | null; active_subscribers: number;
   prices: PlanPrice[]; readiness: { ready: boolean; missing: string[] }; updated_at: number };
 const plans = ref<Plan[] | null>(null);
 const subscriptionApps = ref<Array<{ app_id: string; access_model: string; status: string }>>([]);
@@ -47,6 +47,7 @@ const editing = ref<Plan | null>(null);
 const step = ref(1);
 const errors = ref<Record<string, string>>({});
 const blank = () => ({ app_id: null as string | null, name: '', plan_id: '', plan_code: '', description: '', features: '', grace_days: 3, position: 0,
+  allowanceOn: false, session_units: '' as number | '', weekly_units: '' as number | '', ai_tier: undefined as string | undefined,
   month: '', year: '', monthOn: true, yearOn: false, tax: 'unspecified', reason: '' });
 const form = ref(blank());
 const idsTouched = ref(false);
@@ -61,7 +62,9 @@ const stepName = computed(() => steps.value[step.value - 1]);
 function create() { editing.value = null; form.value = blank(); idsTouched.value = false; step.value = 1; errors.value = {}; open.value = true; }
 function edit(plan: Plan) {
   editing.value = plan; errors.value = {}; step.value = 1;
-  form.value = { ...blank(), app_id: plan.app_id, name: plan.name, plan_id: plan.plan_id, plan_code: plan.plan_code, description: plan.description, features: (plan.entitlement.features ?? []).join('\n'), grace_days: plan.grace_days, position: plan.position };
+  form.value = { ...blank(), app_id: plan.app_id, name: plan.name, plan_id: plan.plan_id, plan_code: plan.plan_code, description: plan.description, features: (plan.entitlement.features ?? []).join('\n'), grace_days: plan.grace_days, position: plan.position,
+    allowanceOn: Boolean(plan.entitlement.ai_allowance), session_units: plan.entitlement.ai_allowance?.session_units ?? '', weekly_units: plan.entitlement.ai_allowance?.weekly_units ?? '',
+    ai_tier: plan.entitlement.ai_tier };
   open.value = true;
 }
 function validate() {
@@ -72,6 +75,12 @@ function validate() {
     if (!/^[a-z0-9][a-z0-9_-]{2,63}$/.test(f.plan_id)) e.plan_id = '3–64 lowercase letters, digits, - or _.';
     if (!/^[a-z0-9][a-z0-9_-]{0,31}$/.test(f.plan_code)) e.plan_code = '1–32 lowercase letters, digits, - or _.';
     if (!(Number.isInteger(f.grace_days) && f.grace_days >= 0 && f.grace_days <= 30)) e.grace = 'Enter 0–30 days.';
+    if (f.allowanceOn) {
+      const whole = (v: number | '') => typeof v === 'number' && Number.isInteger(v) && v > 0 && v <= 1e12;
+      if (!whole(f.session_units)) e.session_units = 'Enter a whole number of units greater than 0, for example 500.';
+      if (!whole(f.weekly_units)) e.weekly_units = 'Enter a whole number of units greater than 0, for example 4000.';
+      if (!e.session_units && !e.weekly_units && Number(f.session_units) > Number(f.weekly_units)) e.session_units = 'The 5-hour allowance can’t be larger than the weekly allowance, because every 5-hour window falls inside a week.';
+    }
   }
   if (stepName.value === 'Prices') {
     if (!f.monthOn && !f.yearOn) e.prices = 'Offer at least one billing period.';
@@ -88,8 +97,13 @@ async function save() {
   const f = form.value;
   busy.value = true;
   const features = f.features.split('\n').map(item => item.trim()).filter(Boolean);
+  // Keep entitlement fields this form does not edit (ai_tier) so saving never drops them.
+  const entitlement: Record<string, unknown> = {};
+  if (f.ai_tier) entitlement.ai_tier = f.ai_tier;
+  if (features.length) entitlement.features = features;
+  if (f.allowanceOn) entitlement.ai_allowance = { session_units: Number(f.session_units), weekly_units: Number(f.weekly_units) };
   const plan = await adminSend<{ version: number }>('/v1/admin/subscription-plans', 'POST', { plan_id: f.plan_id, app_id: f.app_id, plan_code: f.plan_code, name: f.name.trim(),
-    description: f.description.trim(), grace_days: f.grace_days, entitlement: features.length ? { features } : {}, position: f.position, reason: f.reason.trim(), expected_version: editing.value?.version ?? 0 });
+    description: f.description.trim(), grace_days: f.grace_days, entitlement, position: f.position, reason: f.reason.trim(), expected_version: editing.value?.version ?? 0 });
   if (!plan.ok) { busy.value = false; errors.value = { reason: explain(plan.code) }; return; }
   if (!editing.value) {
     for (const [interval, on, text] of [['month', f.monthOn, f.month], ['year', f.yearOn, f.year]] as const) {
@@ -202,6 +216,19 @@ onMounted(async () => { await load(); apps.value = await loadApps().catch(() => 
         <UiField label="Grace period (days)" hint="Access continues this long after a paid period ends, for example when a renewal payment fails. 0–30." required :error="errors.grace" v-slot="{ id, describedby, invalid }"><input :id="id" v-model.number="form.grace_days" class="input" type="number" min="0" max="30" :aria-describedby="describedby" :aria-invalid="invalid"></UiField>
         <UiField label="Display order" hint="Lower numbers appear first in the store." optional v-slot="{ id }"><input :id="id" v-model.number="form.position" class="input" type="number"></UiField>
       </div>
+      <fieldset class="allowance-fieldset">
+        <legend>AI allowance</legend>
+        <label class="switch-row" style="padding:0">
+          <span class="switch-row-copy"><strong>Include a 5-hour and weekly AI allowance</strong><span>Subscribers get these limits while the subscription is paid, including the grace period. Usage beyond them can use Extra AI Credits if the person turned that on. <a href="/user/docs/en/admin.html#ai-allowance">How allowances work</a></span></span>
+          <input v-model="form.allowanceOn" type="checkbox" role="switch" class="switch">
+        </label>
+        <div v-if="form.allowanceOn" class="form-grid">
+          <UiField label="5-hour allowance (units)" hint="Weighted usage units per 5-hour window, for example 500." required :error="errors.session_units" v-slot="{ id, describedby, invalid }"><input :id="id" v-model.number="form.session_units" class="input" type="number" min="1" step="1" inputmode="numeric" :aria-describedby="describedby" :aria-invalid="invalid"></UiField>
+          <UiField label="Weekly allowance (units)" hint="Weighted usage units per 7-day window, for example 4000. At least the 5-hour allowance." required :error="errors.weekly_units" v-slot="{ id, describedby, invalid }"><input :id="id" v-model.number="form.weekly_units" class="input" type="number" min="1" step="1" inputmode="numeric" :aria-describedby="describedby" :aria-invalid="invalid"></UiField>
+        </div>
+        <p v-if="editing && editing.active_subscribers" class="subtle-text">A changed allowance reaches the {{ editing.active_subscribers }} current subscribers within a few minutes. Their windows keep their current reset times.</p>
+        <p class="subtle-text">Someone with two subscriptions that each include an allowance is flagged under Reconciliation; allowances are never added together.</p>
+      </fieldset>
     </template>
     <template v-else-if="stepName === 'Prices'">
       <p v-if="errors.prices" class="field-error" role="alert">{{ errors.prices }}</p>
@@ -217,6 +244,7 @@ onMounted(async () => { await load(); apps.value = await loadApps().catch(() => 
         <div class="kv-row"><span>Name</span><strong>{{ form.name }}</strong></div>
         <div class="kv-row"><span>Plan ID / code</span><span class="mono">{{ form.plan_id }} / {{ form.plan_code }}</span></div>
         <div class="kv-row"><span>Grace period</span><span>{{ form.grace_days }} days</span></div>
+        <div class="kv-row"><span>AI allowance</span><span>{{ form.allowanceOn ? `${Number(form.session_units).toLocaleString('en')} units per 5 hours · ${Number(form.weekly_units).toLocaleString('en')} units per week` : 'Not included' }}</span></div>
         <template v-if="!editing"><div v-if="form.monthOn" class="kv-row"><span>Monthly</span><span>{{ moneyExact(parseAmount(form.month) ?? 0, currency) }}</span></div>
           <div v-if="form.yearOn" class="kv-row"><span>Annual</span><span>{{ moneyExact(parseAmount(form.year) ?? 0, currency) }}</span></div></template>
       </div>

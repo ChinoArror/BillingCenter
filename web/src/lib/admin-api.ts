@@ -5,6 +5,9 @@ export type AdminResult<T> = { ok: true; data: T } | { ok: false; status: number
 
 const messages: Record<string, string> = {
   authentication_required: 'Your session has ended. Sign in again to continue.',
+  cost_currency_required: 'Set the provider cost currency in AI models → Usage before entering costs or a daily cost cap.',
+  cost_currency_in_use: 'Costs are already entered in the current currency. Clear them before changing the currency, so no amount is silently re-denominated.',
+  invalid_cost_currency: 'Enter a three-letter ISO 4217 currency code, for example USD.',
   billing_admin_required: 'Your account does not have permission for this action.',
   recent_login_required: 'This change needs a recent sign-in. Sign out, sign in again, then retry within five minutes.',
   invalid_origin: 'This request was blocked for security reasons. Reload the page and try again.',

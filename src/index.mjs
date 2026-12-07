@@ -1,4 +1,5 @@
 import { drainEmailOutbox } from './email-outbox.mjs';
+import { resumeAiAllowances } from './ai-allowance.mjs';
 import { receiveStripeWebhook } from './stripe/webhook.mjs';
 import { rejectIngress, resolveIngress } from './ingress.mjs';
 import { readCatalog } from './catalog.mjs';
@@ -182,6 +183,7 @@ export default {
       await runRetirementJobs(env);
       await resumeProvisioning(env);
       await resumePlanSync(env);
+      await resumeAiAllowances(env);
       await drainEmailOutbox(env);
     }
   },
