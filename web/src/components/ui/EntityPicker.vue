@@ -50,7 +50,15 @@ async function run() {
     results.value = [];
   } finally { if (mine === generation) loading.value = false; }
 }
-function schedule() { window.clearTimeout(timer); timer = window.setTimeout(run, 250); }
+// Results of the previous query are cleared as soon as the text changes: otherwise, during the debounce, a click or
+// Enter could pick an option that doesn't match what was typed (for example the wrong order for a refund).
+function schedule() {
+  window.clearTimeout(timer);
+  ++generation; controller?.abort();
+  results.value = []; active.value = -1; failed.value = '';
+  loading.value = query.value.trim().length >= props.minChars;
+  timer = window.setTimeout(run, 250);
+}
 async function openPanel() {
   if (props.disabled || open.value) return;
   open.value = true;
