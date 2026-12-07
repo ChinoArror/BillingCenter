@@ -114,6 +114,9 @@ export async function storageControl(path,request,env) {
       if (!isResourceId(body.resource_id) || !storageInteger(body.generation,1,Number.MAX_SAFE_INTEGER)
           || body.reason !== 'object_deleted') return apiError('invalid_storage_release',400);
       const input = { resource_type:'allocation',object_id:body.resource_id,generation:body.generation,reason:body.reason };
+      // Every command that changes recorded storage marks the person for projection, not only reserve: otherwise a
+      // release after an idle period waits for the idle reconcile (30 minutes) before Billing's totals change.
+      await trackQuotaSubject(env,userUuid);
       return call(command,{...input,operation_id:op,command:input});
     }
     const reservationId = command === 'release' ? body.resource_id : body.reservation_id;
@@ -133,6 +136,7 @@ export async function storageControl(path,request,env) {
     } else {
       input = {...input,resource_type:'reservation',reason:body.reason};
     }
+    if (command !== 'renew') await trackQuotaSubject(env,userUuid);
     return call(command,{...input,operation_id:op,command:input});
   } catch { return apiError('storage_unavailable',503); }
 }
