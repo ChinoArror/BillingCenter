@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { useFieldErrors } from '../../lib/forms';
 import { onMounted, ref } from 'vue';
 import { History, Info, Pencil, Plus, Tag } from '@lucide/vue';
 import { adminGet, adminSend, describeError } from '../../lib/admin-api';
@@ -33,7 +34,7 @@ const error = ref('');
 const busy = ref(false);
 const drawer = ref<'' | 'default' | 'override' | 'history'>('');
 const form = ref({ app: null as string | null, amount: '', tax: 'unspecified', reason: '' });
-const errors = ref<Record<string, string>>({});
+const errors = useFieldErrors();
 const taxOptions = [{ value: 'unspecified', label: 'Use the Stripe account default' }, { value: 'inclusive', label: 'Tax included in the price' }, { value: 'exclusive', label: 'Tax added at checkout' }];
 const taxLabel = (value: string) => taxOptions.find(option => option.value === value)?.label ?? value;
 const outdated = (product: Product) => Boolean(product.effective_price && product.active_price && (product.active_price.pricing_ref ?? `default:v${product.active_price.version}`) !== product.effective_price.ref);

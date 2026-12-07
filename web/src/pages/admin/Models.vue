@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { useFieldErrors } from '../../lib/forms';
 import { computed, onMounted, ref } from 'vue';
 import { AlertTriangle, BrainCircuit, CheckCircle2, Info, Plus, RefreshCw } from '@lucide/vue';
 import { adminGet, adminSend, describeError } from '../../lib/admin-api';
@@ -52,7 +53,7 @@ async function saveCurrency() {
 }
 const checking = ref(false);
 const busy = ref(false);
-const errors = ref<Record<string, string>>({});
+const errors = useFieldErrors();
 const errorsMap: Record<string, string> = { provider_limits_required: 'Set shared limits for this upstream model first (Limits tab). Aliases of the same model share them.', model_version_conflict: 'This alias changed in the meantime. Reopen it.',
   invalid_model: 'Check the alias fields. Alias codes use lowercase letters, digits, dots, hyphens or underscores; upstream models start with “gemini-”.', invalid_provider_limits: 'Enter positive whole numbers for every limit.',
   provider_not_configured: 'The Gemini provider isn’t configured for this deployment.', check_rate_limited: 'A check ran moments ago. Try again in 30 seconds.' };

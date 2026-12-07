@@ -1,4 +1,4 @@
-import type { Directive } from 'vue';
+import { customRef, inject, provide, ref, type Directive, type InjectionKey, type Ref } from 'vue';
 
 // v-enter-next on a <form>: Enter moves to the next field; on the last field it submits when the form is valid.
 // Textareas keep Enter for new lines, and IME composition (e.g. Japanese input) is never interrupted.
@@ -31,3 +31,19 @@ export function singleFlight<T extends unknown[]>(run: (...args: T) => Promise<v
     try { await run(...args); } finally { busy = false; }
   };
 }
+
+// Field errors that clear as soon as the person corrects the field, and come back on the next validation if the value
+// is still wrong. Pages declare `const errors = useFieldErrors()` instead of a plain ref; every assignment (a new
+// validation) increments an epoch that UiField uses to show its error again.
+const validationEpochKey: InjectionKey<Ref<number>> = Symbol('validation-epoch');
+export function useFieldErrors<T extends Record<string, string> = Record<string, string>>(initial: T = {} as T) {
+  const epoch = ref(0);
+  let value = initial;
+  const errors = customRef<T>((track, trigger) => ({
+    get() { track(); return value; },
+    set(next) { value = next; epoch.value++; trigger(); },
+  }));
+  provide(validationEpochKey, epoch);
+  return errors;
+}
+export function useValidationEpoch() { return inject(validationEpochKey, null); }

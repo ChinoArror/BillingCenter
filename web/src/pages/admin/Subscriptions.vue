@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { useFieldErrors } from '../../lib/forms';
 import { computed, onMounted, ref, watch } from 'vue';
 import { CircleDollarSign, Info, Plus } from '@lucide/vue';
 import { adminGet, adminSend, describeError } from '../../lib/admin-api';
@@ -45,7 +46,7 @@ const eligibleApp = (app: AdminApp) => !subscriptionApps.value.some(item => item
 const open = ref(false);
 const editing = ref<Plan | null>(null);
 const step = ref(1);
-const errors = ref<Record<string, string>>({});
+const errors = useFieldErrors();
 const blank = () => ({ app_id: null as string | null, name: '', plan_id: '', plan_code: '', description: '', features: '', grace_days: 3, position: 0,
   allowanceOn: false, session_units: '' as number | '', weekly_units: '' as number | '', ai_tier: undefined as string | undefined,
   month: '', year: '', monthOn: true, yearOn: false, tax: 'unspecified', reason: '' });

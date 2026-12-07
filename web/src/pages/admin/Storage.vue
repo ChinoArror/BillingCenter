@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { useFieldErrors } from '../../lib/forms';
 import { computed, onMounted, ref, watch } from 'vue';
 import { ClipboardCheck, HardDrive, Info, Pencil } from '@lucide/vue';
 import { adminGet, adminSend, describeError } from '../../lib/admin-api';
@@ -28,7 +29,7 @@ const checking = ref(false);
 const error = ref('');
 const editing = ref<Policy | null>(null);
 const busy = ref(false);
-const errors = ref<Record<string, string>>({});
+const errors = useFieldErrors();
 const reason = ref('');
 const storageApps = computed(() => apps.value.filter(app => app.storage_enabled || app.storage_policy_id));
 const mib = (value: number) => Math.round(value / 1048576);

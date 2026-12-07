@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { useFieldErrors } from '../../lib/forms';
 import { computed, onMounted, ref } from 'vue';
 import { Gift, HardDrive, LayoutGrid, Plus, RefreshCcw, Sparkles, Gauge, Zap } from '@lucide/vue';
 import { adminSend, commandKey, describeError } from '../../lib/admin-api';
@@ -29,7 +30,7 @@ const filter = ref<'all' | 'fulfilled' | 'attention'>('all');
 const open = ref(false);
 const step = ref(1);
 const busy = ref(false);
-const errors = ref<Record<string, string>>({});
+const errors = useFieldErrors();
 const preview = ref<Component[] | null>(null);
 const key = ref('');
 const blank = () => ({ user: null as string | null, parts: { apps: false, credits: false, storage: false, cards: false, reset: false, meter: false },

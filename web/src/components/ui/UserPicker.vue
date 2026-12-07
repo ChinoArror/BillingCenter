@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import EntityPicker, { type EntityOption } from './EntityPicker.vue';
 import { describeError } from '../../lib/admin-api';
-import { personOption, type Person } from '../../lib/people';
+import { people, personOption, type Person } from '../../lib/people';
 
 // People picker backed by the authorized AuthCenter directory (server-side search, at most 20 results).
 // Search by name, email, username or paste an exact user ID. The canonical user ID is submitted.
@@ -13,6 +13,8 @@ async function search(query: string, signal: AbortSignal) {
   const response = await fetch('/v1/admin/directory?q=' + encodeURIComponent(query), { credentials: 'same-origin', signal });
   const body = await response.json().catch(() => null);
   if (!response.ok) throw new Error(describeError(body?.code ?? 'directory_unavailable'));
+  // Remember the people found, so names (not IDs) appear in toasts, lists and confirmations after picking.
+  for (const person of body.items as Person[]) people.set(person.uuid, person);
   return (body.items as Person[]).map(personOption);
 }
 </script>

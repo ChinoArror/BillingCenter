@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { useFieldErrors } from '../../lib/forms';
 import { computed, onMounted, ref } from 'vue';
 import { Plus, ShieldCheck } from '@lucide/vue';
 import { describeError } from '../../lib/admin-api';
@@ -29,7 +30,7 @@ const open = ref(false);
 const person = ref<string | null>(null);
 const chosen = ref<string[]>([]);
 const reason = ref('');
-const errors = ref<Record<string, string>>({});
+const errors = useFieldErrors();
 const busy = ref(false);
 const rows = computed(() => {
   const map = new Map<string, Grant[]>();
@@ -101,7 +102,7 @@ onMounted(load);
     <UiField label="Person" required :error="errors.person" v-slot="{ id, describedby, invalid }"><UserPicker v-model="person" :input-id="id" :describedby="describedby" :invalid="invalid" @pick="picked" /></UiField>
     <fieldset class="stack-sm"><legend>Permissions</legend>
       <label v-for="scope in scopes" :key="scope.id" class="option-card check"><input v-model="chosen" type="checkbox" :value="scope.id"><span class="check-copy"><strong>{{ scope.label }}</strong><small>{{ scope.hint }}</small></span></label>
-      <span v-if="errors.scopes" class="field-error">{{ errors.scopes }}</span></fieldset>
+      <span v-if="errors.scopes" class="field-error" role="alert">{{ errors.scopes }}</span></fieldset>
     <UiField label="Audit reason" hint="Example: “Joins the support team”." required :error="errors.reason" v-slot="{ id, describedby, invalid }"><input :id="id" v-model="reason" class="input" maxlength="220" :aria-describedby="describedby" :aria-invalid="invalid"></UiField>
     <template #footer><span class="foot-note">Needs a recent sign-in</span><button type="button" class="btn btn-secondary" :disabled="busy" @click="open = false">Cancel</button><button type="button" class="btn btn-primary" :disabled="busy" @click="save"><span v-if="busy" class="spinner" aria-hidden="true" />Save permissions</button></template>
   </UiDrawer>

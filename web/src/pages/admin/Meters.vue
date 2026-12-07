@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { useFieldErrors } from '../../lib/forms';
 import { computed, onMounted, ref, watch } from 'vue';
 import { Gauge, Plus } from '@lucide/vue';
 import { adminSend, describeError } from '../../lib/admin-api';
@@ -20,7 +21,7 @@ const error = ref('');
 const open = ref(false);
 const editing = ref<Meter | null>(null);
 const busy = ref(false);
-const errors = ref<Record<string, string>>({});
+const errors = useFieldErrors();
 const codeTouched = ref(false);
 const blank = () => ({ app_id: null as string | null, meter_code: '', display_name: '', unit: '', meter_kind: 'consumable', included_quantity: 0, reservation_ttl_seconds: 900, state: 'active', reason: '' });
 const form = ref(blank());

@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { useFieldErrors } from '../../lib/forms';
 import { computed, onMounted, ref, watch } from 'vue';
 import { Copy, Info, Plus, Ticket } from '@lucide/vue';
 import { adminGet, adminSend, describeError } from '../../lib/admin-api';
@@ -28,13 +29,13 @@ const drawer = ref(false);
 const blank = () => ({ campaign_id: '', label: '', capacity: 100, enabled: true, lifetime_app_ids: [] as string[], reason: '', expected_version: 0 });
 const form = ref(blank());
 const idTouched = ref(false);
-const errors = ref<Record<string, string>>({});
+const errors = useFieldErrors();
 const busy = ref(false);
 const codesFor = ref<Campaign | null>(null);
 const codes = ref<Code[] | null>(null);
 const issued = ref<string[]>([]);
 const issue = ref({ count: 10, expires: todayInput(30), reason: '' });
-const issueErrors = ref<Record<string, string>>({});
+const issueErrors = useFieldErrors();
 const giftErrors: Record<string, string> = {
   invalid_campaign_id: 'Use 3–64 lowercase letters, digits, hyphens or underscores, starting with a letter or digit.',
   invalid_gift_apps: 'Choose between 1 and 32 lifetime Apps.', campaign_version_conflict: 'This campaign changed in the meantime. Close and reopen it.',

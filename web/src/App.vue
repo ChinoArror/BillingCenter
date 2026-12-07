@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed, defineAsyncComponent, onMounted, ref } from 'vue';
-import { Lock } from '@lucide/vue';
+import { Lock, WifiOff } from '@lucide/vue';
 import { useThemeMode } from './lib/theme';
 import { identity, loadSession, loginPath, session, signedOut } from './lib/session';
 import { logoutSession } from './lib/billing-api';
@@ -68,6 +68,12 @@ const denied = computed(() => {
 });
 const knownArea = computed(() => surface === 'admin' ? area in adminPages : surface === 'user' ? area in userPages : true);
 
+// A failed session request (network, timeout, server error) must not leave the shell waiting forever.
+const sessionFailed = computed(() => session.state.kind === 'unavailable' || session.state.kind === 'error');
+const sessionMessage = computed(() => (session.state.kind === 'unavailable' || session.state.kind === 'error') && /network|reach|connection|fetch/i.test(session.state.message ?? '')
+  ? 'Your connection seems to be offline, or Billing isn’t responding. Nothing was changed.' : 'Billing isn’t responding right now. Nothing was changed. Try again in a moment.');
+const retrying = ref(false);
+async function retrySession() { retrying.value = true; await loadSession(true); retrying.value = false; }
 onMounted(async () => {
   await loadSession();
   if (surface === 'redirect') {
@@ -84,7 +90,10 @@ onMounted(async () => {
   <a class="skip-link" href="#main-content">Skip to main content</a>
 
   <AdminShell v-if="surface === 'admin'" :area="area" :theme="theme" :signing-out="signingOut" @set-theme="setTheme" @sign-out="signOut">
-    <div v-if="session.state.kind === 'loading' || (!identity && !denied)" class="stack-sm" role="status" aria-label="Checking your session">
+    <EmptyState v-if="sessionFailed" :icon="WifiOff" title="Billing couldn’t be reached" :description="sessionMessage">
+      <button type="button" class="btn btn-primary" :disabled="retrying" @click="retrySession"><span v-if="retrying" class="spinner" aria-hidden="true" />Try again</button>
+    </EmptyState>
+    <div v-else-if="session.state.kind === 'loading' || (!identity && !denied)" class="stack-sm" role="status" aria-label="Checking your session">
       <span class="skeleton" style="height:32px;width:240px" /><span class="skeleton" style="height:120px" />
     </div>
     <EmptyState v-else-if="denied" :icon="Lock" title="This area is for Billing administrators" description="Your account doesn’t have a Billing administrator permission. Ask the platform Owner if you need access.">
@@ -95,7 +104,10 @@ onMounted(async () => {
   </AdminShell>
 
   <UserShell v-else-if="surface === 'user'" :base="'/user/' + encodeURIComponent(userMatch![1])" :area="area" :theme="theme" :signing-out="signingOut" @set-theme="setTheme" @sign-out="signOut">
-    <div v-if="session.state.kind === 'loading' || (!identity && !denied)" class="stack-sm" role="status" aria-label="Checking your session">
+    <EmptyState v-if="sessionFailed" :icon="WifiOff" title="Billing couldn’t be reached" :description="sessionMessage">
+      <button type="button" class="btn btn-primary" :disabled="retrying" @click="retrySession"><span v-if="retrying" class="spinner" aria-hidden="true" />Try again</button>
+    </EmptyState>
+    <div v-else-if="session.state.kind === 'loading' || (!identity && !denied)" class="stack-sm" role="status" aria-label="Checking your session">
       <span class="skeleton" style="height:40px;width:280px" /><span class="skeleton" style="height:160px" />
     </div>
     <EmptyState v-else-if="denied" :icon="Lock" title="This workspace belongs to another account" description="You can only open the Billing workspace of the account you are signed in with. Switch accounts from the account menu if needed.">

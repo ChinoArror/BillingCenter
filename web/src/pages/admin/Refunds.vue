@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { useFieldErrors } from '../../lib/forms';
 import { computed, onMounted, ref, watch } from 'vue';
 import { Info, Plus, RotateCcw, ShieldAlert } from '@lucide/vue';
 import { accountOrigin } from '../../lib/session';
@@ -31,7 +32,7 @@ const mode = ref<'full' | 'partial'>('full');
 const amountText = ref('');
 const reason = ref('');
 const confirmed = ref(false);
-const errors = ref<Record<string, string>>({});
+const errors = useFieldErrors();
 const busy = ref(false);
 const outcome = ref<{ tone: string; title: string; text: string } | null>(null);
 let pending: { key: string; id: string } | undefined;
