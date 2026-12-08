@@ -78,7 +78,9 @@ function hasOrderLine(item,order) {
 function hostedUrl(value) {
   try {
     const url = new URL(value);
-    if (url.origin === 'https://checkout.stripe.com' && !url.username && !url.password && url.pathname.startsWith('/c/pay/')) return url.href;
+    // Only Stripe's own hosted Checkout host (HTTPS, default port, no credentials). The path is Stripe's to choose: it
+    // differs between API versions, and requiring '/c/pay/' rejected every live session.
+    if (url.origin === 'https://checkout.stripe.com' && !url.username && !url.password && url.pathname.length > 1) return url.href;
   } catch { /* A malformed provider URL is never presented to a customer. */ }
   return null;
 }
