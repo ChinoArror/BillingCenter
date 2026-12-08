@@ -93,13 +93,19 @@ async function issueCodes() {
   toast(`${fresh.length} code${fresh.length === 1 ? '' : 's'} created. Copy them now — they won’t be shown again.`, 'info', { ms: 6000 });
   await list.load();
 }
-async function revoke(ids: string[] | 'all') {
+// Revoking a redeemed code withdraws what it granted that is still unused (the App access from that code); access the
+// person has from purchases or other gifts stays.
+async function revoke(ids: string[] | 'all', redeemed = false) {
   if (!codesFor.value) return;
-  const reason = await askReason(ids === 'all' ? 'Every unused code in this campaign stops working. Codes already redeemed are not affected.' : 'This code can no longer be redeemed.',
-    { title: ids === 'all' ? 'Revoke all unused codes?' : 'Revoke this code?', confirmLabel: 'Revoke', tone: 'danger' });
+  const granted = codesFor.value.lifetime_app_ids.map(id => appName(apps.value, id)).join(', ');
+  const reason = await askReason(redeemed ? `The person who redeemed this code loses the access it granted (${granted}). Access from purchases or other gifts stays. This can’t be undone.`
+    : ids === 'all' ? 'Every unused code in this campaign stops working. Codes already redeemed are not affected.' : 'This code can no longer be redeemed.',
+    { title: redeemed ? 'Revoke this redeemed code?' : ids === 'all' ? 'Revoke all unused codes?' : 'Revoke this code?', confirmLabel: 'Revoke', tone: 'danger' });
   if (!reason) return;
-  const result = await adminSend<{ revoked: number }>(`/v1/admin/registration-gifts/${codesFor.value.campaign_id}/codes/revoke`, 'POST', ids === 'all' ? { all_active: true, reason } : { code_ids: ids, reason });
-  if (result.ok) toast(`${result.data.revoked} code${result.data.revoked === 1 ? '' : 's'} revoked.`); else toast(explain(result.code), 'error');
+  const result = await adminSend<{ revoked: number; grants_ended: number }>(`/v1/admin/registration-gifts/${codesFor.value.campaign_id}/codes/revoke`, 'POST',
+    ids === 'all' ? { all_active: true, reason } : { code_ids: ids, reason, include_redeemed: redeemed });
+  if (result.ok) toast(redeemed ? `Code revoked; ${result.data.grants_ended} App access${result.data.grants_ended === 1 ? '' : 'es'} withdrawn.` : `${result.data.revoked} code${result.data.revoked === 1 ? '' : 's'} revoked.`);
+  else toast(explain(result.code), 'error');
   await openCodes(codesFor.value); await list.load();
 }
 async function copyCodes() {
@@ -111,7 +117,7 @@ onMounted(async () => { await list.load(); apps.value = await loadApps().catch((
 </script>
 
 <template>
-  <PageHeader title="Registration gifts" description="New accounts can enter a one-time campaign code while signing up to receive lifetime access to selected Apps.">
+  <PageHeader title="Gift codes" description="One-time codes that give lifetime access to selected Apps. People redeem them on Billing’s Redeem gift code page (or while signing up); gifts from several codes add up.">
     <button v-if="canWrite" type="button" class="btn btn-primary" @click="create"><Plus :size="16" aria-hidden="true" />New campaign</button>
   </PageHeader>
   <div v-if="list.data.value && !list.data.value.signup_gifts_enabled" class="callout" data-tone="warning"><Info :size="18" aria-hidden="true" />
@@ -175,7 +181,7 @@ onMounted(async () => { await list.load(); apps.value = await loadApps().catch((
     <p v-else-if="!codes.length" class="muted">No codes created for this campaign yet.</p>
     <div v-else class="table-wrap"><table class="table"><thead><tr><th>Code</th><th>Status</th><th>Created</th><th>Valid until</th><th class="actions"><span class="sr-only">Actions</span></th></tr></thead>
       <tbody><tr v-for="code in codes" :key="code.code_id"><td class="mono">…{{ code.code_hint ?? '????' }}</td><td><StatusBadge :status="code.state" /></td><td class="nowrap subtle-text">{{ dateTime(code.created_at) }}</td><td class="nowrap">{{ dateOnly(code.expires_at) }}</td>
-        <td class="actions"><button v-if="canWrite && ['active', 'scheduled'].includes(code.state)" type="button" class="btn btn-danger-ghost btn-sm" @click="revoke([code.code_id])">Revoke</button></td></tr></tbody></table></div>
+        <td class="actions"><button v-if="canWrite && ['active', 'scheduled'].includes(code.state)" type="button" class="btn btn-danger-ghost btn-sm" @click="revoke([code.code_id])">Revoke</button><button v-else-if="canWrite && code.state === 'used'" type="button" class="btn btn-danger-ghost btn-sm" @click="revoke([code.code_id], true)">Revoke and withdraw</button></td></tr></tbody></table></div>
     <template #footer>
       <button v-if="canWrite && codes?.some(code => code.state === 'active' || code.state === 'scheduled')" type="button" class="btn btn-danger-ghost" @click="revoke('all')">Revoke all unused codes</button>
       <button type="button" class="btn btn-secondary" @click="codesFor = null">Close</button>

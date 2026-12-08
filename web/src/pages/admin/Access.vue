@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { verifyItsYou } from '../../lib/reauth';
 import { useFieldErrors } from '../../lib/forms';
 import { computed, onMounted, ref } from 'vue';
 import { Plus, ShieldCheck } from '@lucide/vue';
@@ -14,6 +15,7 @@ import EmptyState from '../../components/ui/EmptyState.vue';
 import UiDrawer from '../../components/ui/UiDrawer.vue';
 import UiField from '../../components/ui/UiField.vue';
 import UserPicker from '../../components/ui/UserPicker.vue';
+import OwnerAllowancePanel from '../../components/OwnerAllowancePanel.vue';
 
 // Owner only. Permissions are granted per person and area; the Owner account itself is protected.
 type Grant = { user_uuid: string; scope: string; granted_at: number; revoked_at: number | null };
@@ -51,7 +53,8 @@ async function put(user: string, scope: string, enabled: boolean, why: string) {
   const response = await fetch('/v1/admin/access', { method: 'PUT', credentials: 'same-origin', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ user_uuid: user, scope, enabled, reason: why }), signal: AbortSignal.timeout(8000) });
   if (response.status === 204) return null;
   const body = await response.json().catch(() => ({}));
-  return body.code === 'recent_login_required' ? 'This change needs a sign-in from the last 5 minutes. Sign out, sign in again and retry.' : describeError(body.code ?? 'request_failed');
+  if (body.code === 'recent_login_required' && await verifyItsYou()) return put(user, scope, enabled, why);
+  return describeError(body.code ?? 'request_failed');
 }
 function start(user: string | null = null) { person.value = user; reason.value = ''; errors.value = {}; chosen.value = activeFor(user); open.value = true; }
 function picked(option: EntityOption | null) { chosen.value = activeFor(option?.id ?? null); }
@@ -87,6 +90,7 @@ onMounted(load);
     <button type="button" class="btn btn-primary" @click="start()"><Plus :size="16" aria-hidden="true" />Grant permissions</button>
   </PageHeader>
   <section class="panel"><div class="panel-body row-between"><span class="row"><ShieldCheck :size="18" aria-hidden="true" style="color:var(--success)" /><span><strong>Platform Owner</strong> · every permission · protected and can’t be changed here</span></span><a class="subtle-text" :href="accountOrigin + '/dash?tab=my-security'">Owner sign-in security</a></div></section>
+  <OwnerAllowancePanel />
   <p v-if="error" class="callout" data-tone="danger" role="alert">{{ error }}</p>
   <div v-else-if="grants === null" class="stack-sm"><span v-for="n in 2" :key="n" class="skeleton" style="height:56px" /></div>
   <EmptyState v-else-if="!rows.length" :icon="ShieldCheck" title="No other administrators" description="Grant specific permissions to people who help run Billing." />
@@ -99,7 +103,7 @@ onMounted(load);
     </tr></tbody></table></div>
 
   <UiDrawer :open="open" title="Grant permissions" description="Choose a person and the areas they can manage. Changes apply on their next request." :busy="busy" @close="open = false">
-    <UiField label="Person" required :error="errors.person" v-slot="{ id, describedby, invalid }"><UserPicker v-model="person" :input-id="id" :describedby="describedby" :invalid="invalid" @pick="picked" /></UiField>
+    <UiField label="Person" required :error="errors.person" v-slot="{ id, describedby, invalid }"><UserPicker v-model="person" :unavailable="{ admin: 'The Owner already has every permission' }" :input-id="id" :describedby="describedby" :invalid="invalid" @pick="picked" /></UiField>
     <fieldset class="stack-sm"><legend>Permissions</legend>
       <label v-for="scope in scopes" :key="scope.id" class="option-card check"><input v-model="chosen" type="checkbox" :value="scope.id"><span class="check-copy"><strong>{{ scope.label }}</strong><small>{{ scope.hint }}</small></span></label>
       <span v-if="errors.scopes" class="field-error" role="alert">{{ errors.scopes }}</span></fieldset>

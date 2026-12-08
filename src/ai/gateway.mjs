@@ -172,7 +172,8 @@ async function appAiPrincipal(request,env,app) {
   if (check.status===401 || check.status===403) return apiError('ai_access_denied',403);
   if (!check.ok) return apiError('ai_unavailable',503);
   const result=await check.json();
-  if (result.active!==true || result.client_id!==app || typeof result.sub!=='string' || result.sub==='admin') return apiError('ai_access_denied',403);
+  // The Owner account ('admin') may use App AI; its allowance is the one set in Billing (owner_allowance).
+  if (result.active!==true || result.client_id!==app || typeof result.sub!=='string' || !result.sub) return apiError('ai_access_denied',403);
   return {userUuid:result.sub,bearer:true};
 }
 
@@ -232,7 +233,6 @@ export async function aiRoute(path, request, env, ingress) {
     ? await appAiPrincipal(request,env,app).catch(()=>apiError('ai_unavailable',503))
     : await accountPrincipal(request, env, ingress, { allowBearer:true });
   if (principal instanceof Response) return principal;
-  if (principal.userUuid==='admin') return apiError('ai_access_denied',403);
   if (!list && !principal.bearer && !validWriteOrigin(request,ingress)) return apiError('invalid_origin',403);
   try {
     if (list) {

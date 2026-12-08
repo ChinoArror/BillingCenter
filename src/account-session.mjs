@@ -117,9 +117,9 @@ function safeReturn(value, publicOrigin) {
   return url.pathname + url.search + url.hash;
 }
 
-const userAreas = ['usage','subscriptions','transactions','apps','storage','reset-cards','notifications','settings'];
+const userAreas = ['usage','subscriptions','transactions','apps','storage','reset-cards','gift-codes','notifications','settings'];
 const adminAreas = ['users','apps','products','prices','orders','subscriptions','refunds','disputes','gifts','registration-gifts',
-  'credits','reset-cards','models','rate-limits','meters','storage','notifications','audit','reconciliation','health','settings','access'];
+  'credits','reset-cards','models','rate-limits','meters','storage','notifications','audit','reconciliation','health','settings','access','support'];
 
 export function workspacePath(path) {
   const user=/^\/user\/([A-Za-z0-9_-]{1,100})(?:\/([a-z-]+))?$/.exec(path);
@@ -360,7 +360,7 @@ function authProblem(request) {
   const message=category==='permission' ? 'This account needs a Billing administrator grant.'
     : category==='service' ? 'The account service could not respond. Try signing in again.'
     : 'The sign-in window expired or the authorization was interrupted. Start a new sign-in.';
-  return new Response(`<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width"><title>Sign-in issue · Aryuki Billing</title><link rel="stylesheet" href="/docs.css"></head><body><main><h1>Aryuki Billing sign-in</h1><p>${message}</p><p><a href="/user">Try signing in again</a> · <a href="/">Billing home</a></p><p>Reference <code>${reference}</code></p></main></body></html>`,{
+  return new Response(`<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1"><title>Sign-in issue · Aryuki Billing</title><link rel="stylesheet" href="/docs.css"></head><body><main><h1>Aryuki Billing sign-in</h1><p>${message}</p><p><a href="/user">Try signing in again</a> · <a href="/">Billing home</a></p><p>Reference <code>${reference}</code></p></main></body></html>`,{
     status:category==='permission' ? 403 : category==='service' ? 503 : 400,
     headers:{...noStore,'content-type':'text/html; charset=utf-8','x-content-type-options':'nosniff',
       'content-security-policy':"default-src 'none'; style-src 'self'; base-uri 'none'; frame-ancestors 'none'"},

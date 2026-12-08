@@ -5,7 +5,8 @@ import { people, personOption, type Person } from '../../lib/people';
 
 // People picker backed by the authorized AuthCenter directory (server-side search, at most 20 results).
 // Search by name, email, username or paste an exact user ID. The canonical user ID is submitted.
-withDefaults(defineProps<{ placeholder?: string; invalid?: boolean; describedby?: string; inputId?: string; multiple?: boolean; resolved?: EntityOption[]; disabled?: boolean; label?: string }>(),
+// `unavailable` lists people who can't be chosen here (ID → reason shown on the option), for example the Owner.
+const props = withDefaults(defineProps<{ placeholder?: string; invalid?: boolean; describedby?: string; inputId?: string; multiple?: boolean; resolved?: EntityOption[]; disabled?: boolean; label?: string; unavailable?: Record<string, string> }>(),
   { placeholder: 'Search by name, email or user ID' });
 const model = defineModel<string | string[] | null>({ default: null });
 const emit = defineEmits<{ pick: [option: EntityOption | null] }>();
@@ -15,7 +16,7 @@ async function search(query: string, signal: AbortSignal) {
   if (!response.ok) throw new Error(describeError(body?.code ?? 'directory_unavailable'));
   // Remember the people found, so names (not IDs) appear in toasts, lists and confirmations after picking.
   for (const person of body.items as Person[]) people.set(person.uuid, person);
-  return (body.items as Person[]).map(personOption);
+  return (body.items as Person[]).map(personOption).map(option => props.unavailable?.[option.id] ? { ...option, disabled: true, disabledReason: props.unavailable[option.id] } : option);
 }
 </script>
 

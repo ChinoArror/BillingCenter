@@ -18,6 +18,8 @@ const owned = ref<Map<string, Entitlement[]>>(new Map());
 const interval = reactive<Record<string, 'month' | 'year'>>({});
 const checkout = ref<{ item: CatalogItem; name: string } | null>(null);
 const canceled = new URLSearchParams(location.search).get('checkout') === 'canceled';
+// /store?app=<id> (linked from Aryuki Account when an App needs a purchase or plan) shows that App's offers first.
+const focusApp = ref(new URLSearchParams(location.search).get('app'));
 const products = computed(() => {
   const map = new Map<string, { key: string; name: string; description: string | null; appId: string; kind: string; items: CatalogItem[]; image: string | null; badge: string | null; detail: boolean; productId: string | null }>();
   for (const item of catalog.data.value?.items ?? []) {
@@ -27,8 +29,9 @@ const products = computed(() => {
   }
   return [...map.values()];
 });
-const lifetime = computed(() => products.value.filter(product => !product.items.some(item => item.interval)));
-const plans = computed(() => products.value.filter(product => product.items.some(item => item.interval)));
+const focused = computed(() => focusApp.value && products.value.some(product => product.appId === focusApp.value) ? products.value.filter(product => product.appId === focusApp.value) : products.value);
+const lifetime = computed(() => focused.value.filter(product => !product.items.some(item => item.interval)));
+const plans = computed(() => focused.value.filter(product => product.items.some(item => item.interval)));
 function offer(product: (typeof products.value)[number]) {
   if (!product.items.some(item => item.interval)) return product.items[0];
   const want = interval[product.key] ?? 'month';
@@ -71,6 +74,7 @@ onMounted(async () => {
         <a class="btn btn-secondary" href="/user">Open your Billing</a>
       </EmptyState>
       <template v-else>
+        <p v-if="focusApp && focused.length !== products.length" class="callout" data-tone="info"><span>Showing offers for {{ focused[0]?.name }}.</span> <a href="/store" @click.prevent="focusApp = null">Show all Apps</a></p>
         <template v-for="section in [{ id: 'lifetime', title: 'Buy once', note: 'Lifetime access to an App with a one-time payment.', list: lifetime }, { id: 'plans', title: 'Subscription plans', note: 'Billed monthly or yearly. Cancel any time.', list: plans }]" :key="section.id">
           <div v-if="section.list.length" class="store-section-title"><h2>{{ section.title }}</h2><span class="subtle-text">{{ section.note }}</span></div>
           <div v-if="section.list.length" class="catalog">

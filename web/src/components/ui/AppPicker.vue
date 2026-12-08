@@ -13,7 +13,7 @@ const model = defineModel<string | string[] | null>({ default: null });
 const emit = defineEmits<{ pick: [option: EntityOption | null] }>();
 const options = computed<EntityOption[]>(() => props.apps.map(app => {
   const verdict = props.eligible ? props.eligible(app) : true;
-  return { id: app.app_id, label: app.display_name || app.app_id, sub: `${app.app_id} · ${accessModelLabel[app.access_model] ?? app.access_model}${app.status !== 'active' ? ' · ' + app.status : ''}`,
+  return { id: app.app_id, label: app.display_name || app.app_id, sub: `${app.app_id} · ${accessModelLabel[app.access_model] ?? app.access_model}${app.status !== 'active' ? ' · ' + app.status : ''}${(app as { pending_storage_policy_id?: string | null }).pending_storage_policy_id ? ' · waiting for storage policy ' + (app as { pending_storage_policy_id?: string | null }).pending_storage_policy_id : ''}`,
     disabled: verdict !== true, disabledReason: verdict === true ? undefined : verdict };
 }));
 async function search(query: string) {

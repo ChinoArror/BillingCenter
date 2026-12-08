@@ -1,5 +1,6 @@
 // Small typed helpers for the Billing administration pages. All calls are same-origin and use
 // the HttpOnly Billing session cookie; the server enforces scopes on every request.
+import { verifyItsYou } from './reauth';
 
 export type AdminResult<T> = { ok: true; data: T } | { ok: false; status: number; code: string };
 
@@ -9,7 +10,8 @@ const messages: Record<string, string> = {
   cost_currency_in_use: 'Costs are already entered in the current currency. Clear them before changing the currency, so no amount is silently re-denominated.',
   invalid_cost_currency: 'Enter a three-letter ISO 4217 currency code, for example USD.',
   billing_admin_required: 'Your account does not have permission for this action.',
-  recent_login_required: 'This change needs a recent sign-in. Sign out, sign in again, then retry within five minutes.',
+  recent_login_required: 'This change needs a recent sign-in. Choose “Verify it’s you”, then retry within five minutes.',
+  invalid_access_grant: 'This permission can’t be granted to that person. The Owner already has every permission.',
   invalid_origin: 'This request was blocked for security reasons. Reload the page and try again.',
   reason_required: 'Enter an audit reason of at least three characters.',
   idempotency_conflict: 'This command was already submitted with different details. Start a new command.',
@@ -63,9 +65,13 @@ async function call<T>(path: string, init: RequestInit = {}): Promise<AdminResul
 
 export const adminGet = <T>(path: string) => call<T>(path);
 
-export function adminSend<T>(path: string, method: 'POST' | 'PUT' | 'PATCH', body: unknown, idempotencyKey?: string) {
-  return call<T>(path, { method, headers: { 'content-type': 'application/json', ...(idempotencyKey ? { 'idempotency-key': idempotencyKey } : {}) },
+export async function adminSend<T>(path: string, method: 'POST' | 'PUT' | 'PATCH', body: unknown, idempotencyKey?: string): Promise<AdminResult<T>> {
+  const send = () => call<T>(path, { method, headers: { 'content-type': 'application/json', ...(idempotencyKey ? { 'idempotency-key': idempotencyKey } : {}) },
     body: JSON.stringify(body) });
+  const result = await send();
+  // A recent sign-in is required: verify in Aryuki Account, then retry the same request (same idempotency key) once.
+  if (!result.ok && result.code === 'recent_login_required' && await verifyItsYou()) return send();
+  return result;
 }
 
 export function commandKey(prefix: string) {

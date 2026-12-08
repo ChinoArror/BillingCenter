@@ -48,6 +48,8 @@ async function appVersionCommand(request,env) {
         await db.prepare(`INSERT INTO registered_apps(app_id,registry_version,access_model,status)
           VALUES (?,0,?,'paused') ON CONFLICT(app_id) DO NOTHING`).bind(app,model).run();
       }
+      // Remember which policy the registration waits for: Billing → Storage offers this App and its Create policy action.
+      await db.prepare('UPDATE registered_apps SET pending_storage_policy_id=? WHERE app_id=?').bind(policy,app).run();
       return apiError('storage_policy_required',409);
     }
   }
@@ -57,7 +59,7 @@ async function appVersionCommand(request,env) {
         SELECT ?,?,?,'active',?,?,?,? WHERE ?=1 OR EXISTS(SELECT 1 FROM registered_apps WHERE app_id=?)
         ON CONFLICT(app_id) DO UPDATE SET registry_version=excluded.registry_version,
         status=CASE WHEN registered_apps.registry_version=0 THEN 'active' ELSE registered_apps.status END,
-        access_model=excluded.access_model,storage_policy_id=excluded.storage_policy_id,storage_enabled=excluded.storage_enabled,
+        access_model=excluded.access_model,storage_policy_id=excluded.storage_policy_id,storage_enabled=excluded.storage_enabled,pending_storage_policy_id=NULL,
         storage_protocol_version=excluded.storage_protocol_version,registry_operation_id=excluded.registry_operation_id
         WHERE registered_apps.registry_version=excluded.registry_version-1`)
         .bind(app,revision,model,policy,Number(Boolean(policy)),policy?1:null,operation,revision,app),

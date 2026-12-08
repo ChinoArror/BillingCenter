@@ -171,7 +171,7 @@ const render = page => {
   if (slug !== 'index') crumbs.push(`<li>${group.label[li]}</li>`);
   const cards = slug === 'index' ? `<div class="docs-cards">${order.filter(p => p !== 'index').map(p => { const m = pages[`${language}/${section}/${p}`].meta; return `<a href="${link(section, language, p)}"><strong>${esc(m.title)}</strong><span>${esc(m.summary || '')}</span></a>`; }).join('')}</div>` : '';
   const alternates = [...languages, 'x-default'].map(code => `<link rel="alternate" hreflang="${code}" href="${origin}${link(section, code === 'ja' ? 'ja' : 'en', slug)}">`).join('');
-  return `<!doctype html><html lang="${language}"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+  return `<!doctype html><html lang="${language}"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1">
 <title>${esc(meta.title)} | ${def.label[li]} | Aryuki Billing</title><meta name="description" content="${esc(meta.summary || '')}"><link rel="canonical" href="${origin}${link(section, language, slug)}">${alternates}
 <link rel="stylesheet" href="/docs.css"><script src="/docs-search.js"></script></head>
 <body class="docs" data-search-index="${link(section, language)}/search.json">

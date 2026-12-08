@@ -42,7 +42,7 @@
         "STRIPE_CHECKOUT_ENABLED": "true",
         "STRIPE_ADMIN_REFUNDS_ENABLED": "true",
         "STRIPE_PORTAL_ENABLED": "true",
-        "SIGNUP_GIFTS_ENABLED": "false",
+        "SIGNUP_GIFTS_ENABLED": "true",
         "PRIVATE_STORAGE_ENABLED": "false",
         "AI_GATEWAY_ENABLED": "true",
         "GEMINI_PROJECT_CODE": "gemini-primary",

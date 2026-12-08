@@ -28,6 +28,9 @@ import { productLifecycleAdmin, resumeProvisioning, runRetirementJobs } from './
 import { impactAdmin } from './impact.mjs';
 import { resumePlanSync, subscriptionAdmin, userSubscriptionsRoute } from './subscriptions.mjs';
 import { aiAdmin } from './ai/admin.mjs';
+import { ownerAllowanceAdmin } from './owner-allowance.mjs';
+import { supportContactRoute } from './support-contact.mjs';
+import { giftCodeRoute } from './gift-code-redeem.mjs';
 export { ProviderRate } from './ai/provider-rate.mjs';
 export { UserQuota } from './quota/user-quota.mjs';
 const publicDocs = /^(\/(?:dev|user)\/docs)(?:\/(en|ja|zh))?(?:\/([a-z-]+\.html|search\.json))?$/;
@@ -39,6 +42,8 @@ export default {
     if (url.protocol === 'https:' && url.host === signupBindingHost) return signupGiftService(request, env);
     if (url.protocol === 'https:' && url.host === storageBindingHost && env.ENVIRONMENT !== 'production') return privateStorage(request, env);
     if (url.protocol === 'https:' && url.host === storageControlHost) return await storageControl(url.pathname,request,env) ?? rejectIngress();
+    // Auth Center reads the public support contact through its Billing binding (same handler as the public route).
+    if (url.protocol === 'https:' && url.host === registryBindingHost && url.pathname === '/v1/public/support-contact') return supportContactRoute(url.pathname, request, env, null);
     if (url.protocol === 'https:' && url.host === registryBindingHost) return storageRegistry(request,env);
     const ingress = await resolveIngress(request, env);
     if (!ingress) return rejectIngress();
@@ -75,6 +80,9 @@ export default {
       const response = await storageControl(url.pathname,request,env);
       if (response) return response;
     }
+    if (url.pathname === '/v1/admin/owner-allowance') return ownerAllowanceAdmin(url.pathname, request, env, ingress);
+    if (url.pathname.startsWith('/v1/me/gift-codes')) { const response = await giftCodeRoute(url.pathname, request, env, ingress); if (response) return response; }
+    if (url.pathname === '/v1/admin/support-contact' || url.pathname === '/v1/public/support-contact') return supportContactRoute(url.pathname, request, env, ingress);
     if (url.pathname.startsWith('/v1/admin/storage/')) {
       const response = await storagePolicyAdmin(url.pathname,request,env,ingress);
       if (response) return response;

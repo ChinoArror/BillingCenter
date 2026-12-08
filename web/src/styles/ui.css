@@ -403,3 +403,12 @@ p a:not(.btn), .panel-foot a:not(.btn), .callout a:not(.btn), .subtle-text a:not
 .status-step-label { color: var(--text-3); font-size: var(--text-xs); font-weight: var(--weight-semibold); letter-spacing: .05em; text-transform: uppercase; }
 .status-steps strong { font-size: var(--text-md); }
 .status-steps > li > span:last-child { color: var(--text-2); font-size: var(--text-sm); }
+
+/* iOS zooms the page when a focused field's text is smaller than 16 px; keep fields at 16 px on phones. */
+@media (max-width: 767px) {
+  input:not([type=checkbox]):not([type=radio]):not([type=range]), select, textarea { font-size: 16px; }
+}
+
+/* Form beside its live preview (Support contact). */
+.split-2 { display: grid; gap: var(--space-4, 16px); grid-template-columns: minmax(0, 1.2fr) minmax(0, 1fr); align-items: start; }
+@media (max-width: 900px) { .split-2 { grid-template-columns: minmax(0, 1fr); } }

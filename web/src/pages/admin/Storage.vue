@@ -32,10 +32,11 @@ const creating = ref(false);   // a new policy (version 1) rather than a new ver
 const busy = ref(false);
 const errors = useFieldErrors();
 const reason = ref('');
-const storageApps = computed(() => apps.value.filter(app => app.storage_enabled || app.storage_policy_id));
+const storageApps = computed(() => apps.value.filter(app => app.storage_enabled || app.storage_policy_id || app.pending_storage_policy_id));
 const mib = (value: number) => Math.round(value / 1048576);
 const partSizes = [8, 16, 32, 64].map(size => ({ value: size * 1048576, label: size + ' MB' }));
-const eligible = (app: AdminApp) => app.storage_enabled || app.storage_policy_id ? true as const : 'Storage isn’t enabled for this App';
+// Apps whose registration waits for a storage policy can be chosen too: creating that policy is how their setup finishes.
+const eligible = (app: AdminApp) => app.storage_enabled || app.storage_policy_id || app.pending_storage_policy_id ? true as const : 'Storage isn’t enabled for this App';
 async function loadApp() {
   policies.value = null; check.value = null; error.value = '';
   if (!appId.value) return;
@@ -106,7 +107,7 @@ onMounted(async () => {
   <section class="panel">
     <div class="panel-head"><div><h2>App policy and integration</h2><p>Choose an App to see its upload rules and whether its registration is complete</p></div></div>
     <div class="panel-body stack">
-      <UiField label="App" hint="Only Apps with storage enabled can be chosen." required v-slot="{ id }"><AppPicker v-model="appId" :apps="apps" :eligible="eligible" :input-id="id" /></UiField>
+      <UiField label="App" hint="Apps with storage, including those waiting for their storage policy." required v-slot="{ id }"><AppPicker v-model="appId" :apps="apps" :eligible="eligible" :input-id="id" /></UiField>
       <p v-if="error" class="field-error" role="alert">{{ error }}</p>
       <p v-if="!storageApps.length && apps.length" class="muted">No App has storage enabled. Storage is enabled when an App is registered in AuthCenter with the storage capability.</p>
       <template v-if="appId">

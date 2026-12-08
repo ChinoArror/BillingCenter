@@ -51,6 +51,13 @@ async function activePlans(env, userUuid, now) {
 }
 
 export async function computeTarget(env, userUuid, now = epoch()) {
+  // The Owner account has no plans: its allowance is whatever the Owner set in Billing (owner_allowance).
+  if (userUuid === 'admin') {
+    const row = await env.DB.prepare('SELECT session_units, weekly_units FROM owner_allowance WHERE id = 1').first().catch(() => null);
+    const allowance = row ? validAllowance({ session_units: row.session_units, weekly_units: row.weekly_units }) : undefined;
+    return allowance ? { kind: 'plan', session: allowance.session_units, weekly: allowance.weekly_units, plan_id: 'owner-settings', entitlement_id: null, valid_until: null }
+      : { kind: 'none', session: 0, weekly: 0, plan_id: null, entitlement_id: null, valid_until: null };
+  }
   const plans = await activePlans(env, userUuid, now);
   if (!plans.length) return { kind: 'none', session: 0, weekly: 0, plan_id: null, entitlement_id: null, valid_until: null };
   if (plans.length > 1) return { kind: 'conflict', plans: plans.map(p => ({ plan_id: p.plan_id, ...p.allowance, valid_until: p.valid_until })) };

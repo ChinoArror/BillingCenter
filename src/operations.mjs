@@ -61,7 +61,8 @@ async function authorizedApp(request, env, appId, requiredScope) {
   if (response.status === 403) return apiError('app_access_denied', 403);
   if (!response.ok) return apiError('meter_auth_unavailable', 503);
   const result = await response.json();
-  if (result.active !== true || result.client_id !== appId || typeof result.sub !== 'string' || !result.sub || result.sub === 'admin') {
+  // The Owner account ('admin') can use App meters like any person; its limits come from Billing settings.
+  if (result.active !== true || result.client_id !== appId || typeof result.sub !== 'string' || !result.sub) {
     return apiError('app_access_denied', 403);
   }
   return { userUuid: result.sub };
@@ -359,7 +360,10 @@ async function apps(env) {
         (SELECT name FROM products p WHERE p.app_id=a.app_id ORDER BY p.generation DESC LIMIT 1)) AS display_name,
       (SELECT count(*) FROM app_entitlements e WHERE e.app_id=a.app_id AND e.revoked_at IS NULL) AS active_entitlements,
       (SELECT count(*) FROM products p WHERE p.app_id=a.app_id AND p.state='live') AS live_products,
-      (SELECT group_concat(task_type) FROM app_catalog_configuration_tasks t WHERE t.app_id=a.app_id AND t.state='configuration_required') AS pending_tasks
+      (SELECT group_concat(task_type) FROM app_catalog_configuration_tasks t WHERE t.app_id=a.app_id AND t.state='configuration_required') AS pending_tasks,
+      -- A registration that names a storage policy Billing doesn't have yet: the App waits for that policy to activate.
+      CASE WHEN a.storage_enabled=1 THEN NULL ELSE COALESCE(a.pending_storage_policy_id, (SELECT json_extract(c.config_json,'$.policy_id') FROM billing_app_version_commands c
+        WHERE c.app_id=a.app_id ORDER BY c.revision DESC LIMIT 1)) END AS pending_storage_policy_id
     FROM registered_apps a ORDER BY a.app_id LIMIT 500`).bind().all();
   return json({ items: results.map(row => ({ ...row, pending_tasks: row.pending_tasks ? row.pending_tasks.split(',') : [] })) });
 }

@@ -24,11 +24,11 @@ const adminPages: Record<string, ReturnType<typeof page>> = {
   subscriptions: page('admin/Subscriptions'), products: page('admin/Products'), meters: page('admin/Meters'), models: page('admin/Models'),
   'rate-limits': page('admin/Models'), storage: page('admin/Storage'), refunds: page('admin/Refunds'), disputes: page('admin/Disputes'),
   access: page('admin/Access'), reconciliation: page('admin/Reconciliation'), audit: page('admin/Audit'), health: page('admin/Health'),
-  notifications: page('admin/Notifications'),
+  notifications: page('admin/Notifications'), support: page('admin/Support'),
 };
 const userPages: Record<string, ReturnType<typeof page>> = {
   '': page('user/Overview'), usage: page('user/Usage'), subscriptions: page('user/Subscriptions'), transactions: page('user/Transactions'),
-  apps: page('user/Apps'), storage: page('user/Storage'), 'reset-cards': page('user/ResetCards'), notifications: page('user/Notifications'), settings: page('user/Settings'),
+  apps: page('user/Apps'), storage: page('user/Storage'), 'reset-cards': page('user/ResetCards'), 'gift-codes': page('user/RedeemGift'), notifications: page('user/Notifications'), settings: page('user/Settings'),
 };
 const Landing = page('store/Landing');
 const Catalog = page('store/Catalog');
@@ -43,7 +43,7 @@ const adminMatch = /^\/dash(?:\/([a-z-]+))?$/.exec(path);
 const productMatch = /^\/products\/([A-Za-z0-9_-]{1,128})$/.exec(path);
 const legacyHash = /^#\/?(billing|orders|transactions|usage|entitlements|notifications)$/i.exec(location.hash)?.[1]?.toLowerCase();
 const viewMap: Record<string, string> = { billing: '', orders: 'transactions', transactions: 'transactions', usage: 'usage', entitlements: 'apps', apps: 'apps', notifications: 'notifications',
-  settings: 'settings', subscriptions: 'subscriptions', storage: 'storage', 'reset-cards': 'reset-cards' };
+  settings: 'settings', subscriptions: 'subscriptions', storage: 'storage', 'reset-cards': 'reset-cards', 'gift-codes': 'gift-codes' };
 const surface = userMatch ? 'user' : adminMatch ? 'admin' : productMatch ? 'product' : path === '/store' ? 'store'
   : path === '/user' || legacyHash || query.has('session_id') ? 'redirect' : 'landing';
 const area = userMatch?.[2] ?? adminMatch?.[1] ?? '';

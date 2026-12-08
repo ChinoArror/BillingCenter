@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed } from 'vue';
-import { Bell, Boxes, CreditCard, Gauge, HardDrive, Home, LayoutGrid, Receipt, RefreshCcw, Settings, Store } from '@lucide/vue';
+import { Bell, Boxes, CreditCard, Gauge, HardDrive, Home, LayoutGrid, Receipt, RefreshCcw, Settings, Store, Gift } from '@lucide/vue';
 import { accountOrigin, identity } from '../lib/session';
 import type { ThemeMode } from '../lib/theme';
 import AccountMenu from './AccountMenu.vue';
@@ -11,7 +11,7 @@ const props = defineProps<{ base: string; area: string; theme: ThemeMode; signin
 const emit = defineEmits<{ setTheme: [mode: ThemeMode]; signOut: [] }>();
 const items = computed(() => [
   ['', 'Overview', Home], ['usage', 'Usage', Gauge], ['apps', 'My Apps', LayoutGrid], ['subscriptions', 'Subscriptions', CreditCard],
-  ['transactions', 'Transactions', Receipt], ['storage', 'Storage', HardDrive], ['reset-cards', 'Reset cards', RefreshCcw],
+  ['transactions', 'Transactions', Receipt], ['storage', 'Storage', HardDrive], ['reset-cards', 'Reset cards', RefreshCcw], ['gift-codes', 'Redeem gift code', Gift],
   ['notifications', 'Notifications', Bell], ['settings', 'Settings', Settings],
 ] as const);
 const href = (part: string) => props.base + (part ? '/' + part : '');

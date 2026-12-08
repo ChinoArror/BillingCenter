@@ -9,7 +9,7 @@ function cached<T>(key: string, load: () => Promise<T>): Promise<T> {
 }
 export function invalidate(key?: string) { if (key) cache.delete(key); else cache.clear(); }
 
-export type AdminApp = RegistryApp & { registry_version: number; active_entitlements: number; live_products: number; pending_tasks: string[]; storage_policy_id: string | null };
+export type AdminApp = RegistryApp & { registry_version: number; active_entitlements: number; live_products: number; pending_tasks: string[]; storage_policy_id: string | null; pending_storage_policy_id?: string | null };
 export const loadApps = () => cached('apps', async () => {
   const result = await adminGet<{ items: AdminApp[] }>('/v1/admin/apps');
   if (!result.ok) throw new Error(result.code);

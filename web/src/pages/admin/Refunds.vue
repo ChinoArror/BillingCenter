@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { verifyItsYou } from '../../lib/reauth';
 import { useFieldErrors } from '../../lib/forms';
 import { computed, onMounted, ref, watch } from 'vue';
 import { Info, Plus, RotateCcw, ShieldAlert } from '@lucide/vue';
@@ -83,7 +84,10 @@ async function submit() {
       open.value = false; pending = undefined;
       await load();
     } else if (body.code === 'recent_login_required') {
-      outcome.value = { tone: 'warning', title: 'Sign in again to continue', text: 'Refunds need a sign-in from the last 5 minutes. Sign out, sign in again, then retry — your entries are kept on this page until you leave it.' };
+      // Verify in Aryuki Account, then submit again with the same operation ID (it cannot refund twice).
+      busy.value = false;
+      if (await verifyItsYou()) return submit();
+      outcome.value = { tone: 'warning', title: 'Verify it’s you to continue', text: 'Refunds need a recent sign-in. Choose Submit again and verify it’s you; your entries are kept on this page.' };
     } else if (response.status === 409) {
       outcome.value = { tone: 'danger', title: 'Refund not accepted', text: 'This order has a pending refund or a dispute, or the amount exceeds what can still be refunded. Reload and check the order.' };
     } else outcome.value = { tone: 'danger', title: 'Refund not accepted', text: 'Check the order, amount and your permissions, then try again.' };

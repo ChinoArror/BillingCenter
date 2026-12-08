@@ -2,8 +2,7 @@
 import { computed, onMounted, onUnmounted, ref, watch } from 'vue';
 import {
   Activity, AppWindow, BadgeCheck, BookOpen, Boxes, BrainCircuit, ChevronDown, ChevronsLeft, ChevronsRight, CircleDollarSign, Code2, Gauge, Gift, HardDrive,
-  LayoutDashboard, Menu, Package, Receipt, RotateCcw, ScrollText, ShieldAlert, ShieldCheck, Store, Tag, Ticket, Users, Bell, Wrench,
-} from '@lucide/vue';
+  LayoutDashboard, Menu, Package, Receipt, RotateCcw, ScrollText, ShieldAlert, ShieldCheck, Store, Tag, Ticket, Users, Bell, Wrench, LifeBuoy } from '@lucide/vue';
 import { hasScope, identity, isOwner } from '../lib/session';
 import type { ThemeMode } from '../lib/theme';
 import AccountMenu from './AccountMenu.vue';
@@ -18,7 +17,7 @@ const groups: Array<{ id: string; label: string; items: Item[] }> = [
   { id: 'customers', label: 'Customers', items: [
     { id: 'users', label: 'Users', icon: Users, show: () => hasScope('operations:read') },
     { id: 'gifts', label: 'Gifts', icon: Gift, show: () => hasScope('operations:read') },
-    { id: 'registration-gifts', label: 'Registration gifts', icon: Ticket, show: () => hasScope('operations:read') },
+    { id: 'registration-gifts', label: 'Gift codes', icon: Ticket, show: () => hasScope('operations:read') },
   ] },
   { id: 'commerce', label: 'Commerce', items: [
     { id: 'orders', label: 'Orders', icon: Receipt, show: () => hasScope('operations:read') },
@@ -39,6 +38,7 @@ const groups: Array<{ id: string; label: string; items: Item[] }> = [
     { id: 'audit', label: 'Audit log', icon: ScrollText, show: () => hasScope('operations:read') },
     { id: 'health', label: 'System health', icon: Activity, show: () => hasScope('operations:read') },
     { id: 'access', label: 'Administrator access', icon: ShieldCheck, show: () => isOwner.value },
+    { id: 'support', label: 'Support contact', icon: LifeBuoy, show: () => isOwner.value },
     { id: 'notifications', label: 'Notifications', icon: Bell, show: () => true },
   ] },
 ];

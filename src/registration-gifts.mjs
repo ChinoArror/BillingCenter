@@ -96,7 +96,7 @@ async function issueCodes(env, principal, campaignId, body) {
 
 async function listCodes(env, campaignId) {
   const { results } = await env.DB.prepare(`SELECT substr(code_hash,1,16) AS code_id, code_hint, not_before, expires_at, revoked_at, created_at,
-      CASE WHEN EXISTS (SELECT 1 FROM signup_gift_claims u WHERE u.code_hash=signup_gift_codes.code_hash AND u.state<>'released') THEN 'used'
+      CASE WHEN EXISTS (SELECT 1 FROM signup_gift_claims u WHERE u.code_hash=signup_gift_codes.code_hash AND u.state<>'released' AND u.revoked_at IS NULL) THEN 'used'
         WHEN revoked_at IS NOT NULL THEN 'revoked' WHEN expires_at<=unixepoch() THEN 'expired'
         WHEN not_before>unixepoch() THEN 'scheduled' ELSE 'active' END AS state
     FROM signup_gift_codes WHERE campaign_id=? ORDER BY COALESCE(created_at,0) DESC LIMIT 500`).bind(campaignId).all();
@@ -111,13 +111,29 @@ async function revokeCodes(env, principal, campaignId, body) {
     return apiError('invalid_code_ids', 400);
   }
   const at = epoch();
-  const result = all
-    ? await env.DB.prepare('UPDATE signup_gift_codes SET revoked_at=? WHERE campaign_id=? AND revoked_at IS NULL').bind(at, campaignId).run()
-    : await env.DB.prepare(`UPDATE signup_gift_codes SET revoked_at=? WHERE campaign_id=? AND revoked_at IS NULL
-        AND substr(code_hash,1,16) IN (SELECT value FROM json_each(?))`).bind(at, campaignId, JSON.stringify(ids)).run();
+  const scope = all ? '1' : `substr(code_hash,1,16) IN (SELECT value FROM json_each(?))`;
+  const scopeArgs = all ? [] : [JSON.stringify(ids)];
+  // Redeemed codes too (include_redeemed): the claims made with them are revoked, the App access they granted ends and
+  // anything not yet delivered is dropped. Access the person has from purchases or other gifts is not touched.
+  let grantsEnded = 0; let claimsRevoked = 0;
+  if (body.include_redeemed === true) {
+    const claims = `SELECT c.campaign_id, c.signup_id FROM signup_gift_claims c WHERE c.campaign_id=? AND c.revoked_at IS NULL
+      AND c.state IN ('committed','fulfilled') AND c.code_hash IN (SELECT code_hash FROM signup_gift_codes WHERE campaign_id=? AND ${scope})`;
+    const [ended, , claimed] = await env.DB.batch([
+      env.DB.prepare(`UPDATE app_entitlements SET revoked_at=? WHERE source='registration_gift' AND revoked_at IS NULL
+        AND source_event_id IN (SELECT json_array(campaign_id, signup_id) FROM (${claims}))`).bind(at, campaignId, campaignId, ...scopeArgs),
+      env.DB.prepare(`UPDATE signup_gift_outbox SET delivered_at=? WHERE delivered_at IS NULL
+        AND json_array(campaign_id, signup_id) IN (SELECT json_array(campaign_id, signup_id) FROM (${claims}))`).bind(at, campaignId, campaignId, ...scopeArgs),
+      env.DB.prepare(`UPDATE signup_gift_claims SET revoked_at=?, updated_at=? WHERE json_array(campaign_id, signup_id) IN
+        (SELECT json_array(campaign_id, signup_id) FROM (${claims}))`).bind(at, at, campaignId, campaignId, ...scopeArgs),
+    ]);
+    grantsEnded = ended.meta?.changes ?? 0; claimsRevoked = claimed.meta?.changes ?? 0;
+  }
+  const result = await env.DB.prepare(`UPDATE signup_gift_codes SET revoked_at=? WHERE campaign_id=? AND revoked_at IS NULL AND ${scope}`)
+    .bind(at, campaignId, ...scopeArgs).run();
   const revoked = result.meta?.changes ?? 0;
-  await audit(env, principal.userUuid, 'registration_gift.codes_revoke', campaignId, body.reason.trim(), { revoked, all_active: all });
-  return json({ ok: true, revoked });
+  await audit(env, principal.userUuid, 'registration_gift.codes_revoke', campaignId, body.reason.trim(), { revoked, all_active: all, include_redeemed: body.include_redeemed === true, claims_revoked: claimsRevoked, grants_ended: grantsEnded });
+  return json({ ok: true, revoked, claims_revoked: claimsRevoked, grants_ended: grantsEnded });
 }
 
 export async function registrationGiftsAdmin(path, request, env, ingress) {
