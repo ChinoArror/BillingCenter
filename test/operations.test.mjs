@@ -319,3 +319,43 @@ test('billing-sdk meter and reset methods match the real Worker contract', async
     error => error instanceof ApiError && error.status === 409);
   f.sqlite.close();
 });
+
+test('saved gifts are versioned and one send delivers the same gift to several people, once each', async () => {
+  const f = fixture();
+  const admin = await f.login('admin');
+  const saved = await admin('/v1/admin/gift-templates', post({ name: 'Launch bonus', reason: 'Launch promotion',
+    components: [{ kind: 'credits', units: 300, expires_in_days: 30 }, { kind: 'lifetime_apps', app_ids: ['notes'] }] }));
+  assert.equal(saved.status, 201);
+  const { template_id: templateId } = await saved.json();
+  const listed = (await (await admin('/v1/admin/gift-templates')).json()).items;
+  assert.deepEqual(listed[0].components.map(item => item.kind), ['lifetime_apps', 'credits']);
+  assert.equal(listed[0].components[1].expires_in_days, 30, 'relative expiry is kept on the saved gift');
+  // Preview resolves "30 days after it's given" to a date; nothing is delivered.
+  const preview = await (await admin('/v1/admin/gifts/send', post({ recipients: ['user-a'], send_key: 'send-key-0001', template_id: templateId, preview: true }))).json();
+  assert.ok(preview.components.find(item => item.kind === 'credits').expires_at > Date.now() / 1000 + 29 * 86400);
+  assert.equal(f.sqlite.prepare('SELECT count(*) AS n FROM admin_gifts').get().n, 0);
+  // A new version changes what later sends give; a stale edit is refused.
+  assert.equal((await admin('/v1/admin/gift-templates', post({ template_id: templateId, version: 1, name: 'Launch bonus', reason: 'More credits',
+    components: [{ kind: 'credits', units: 500, expires_in_days: 30 }] }))).status, 200);
+  assert.equal((await admin('/v1/admin/gift-templates', post({ template_id: templateId, version: 1, name: 'x', reason: 'Stale edit',
+    components: [{ kind: 'credits', units: 1 }] }))).status, 409);
+  const send = { recipients: ['user-a', 'user-b', 'user-a'], send_key: 'send-key-0002', template_id: templateId, reason: 'Launch week' };
+  const sent = await admin('/v1/admin/gifts/send', post(send));
+  assert.equal(sent.status, 201);
+  const result = await sent.json();
+  assert.equal(result.total, 2, 'duplicate recipients are given once');
+  assert.equal(result.delivered, 2);
+  // Replaying the same send changes nothing.
+  assert.equal((await admin('/v1/admin/gifts/send', post(send))).status, 200);
+  const gifts = f.sqlite.prepare('SELECT target_uuid, template_version, send_id FROM admin_gifts ORDER BY target_uuid').all();
+  assert.deepEqual(gifts.map(row => [row.target_uuid, row.template_version]), [['user-a', 2], ['user-b', 2]]);
+  assert.equal(new Set(gifts.map(row => row.send_id)).size, 1);
+  const list = (await (await admin('/v1/admin/gifts')).json()).items;
+  assert.equal(list[0].template_name, 'Launch bonus');
+  assert.equal(list[0].send_size, 2);
+  // Archived gifts cannot be sent; validation still applies to inline contents.
+  assert.equal((await admin(`/v1/admin/gift-templates/${templateId}/archive`, post({ reason: 'Promotion over' }))).status, 200);
+  assert.equal((await admin('/v1/admin/gifts/send', post({ ...send, send_key: 'send-key-0003' }))).status, 409);
+  assert.equal((await admin('/v1/admin/gifts/send', post({ recipients: ['user-a'], send_key: 'send-key-0004', reason: 'Bad', components: [{ kind: 'credits', units: 10, expires_in_days: 0 }] }))).status, 400);
+  assert.equal((await admin('/v1/admin/gifts/send', post({ recipients: Array.from({ length: 101 }, (_, i) => 'user-' + i), send_key: 'send-key-0005', reason: 'Too many', components: [{ kind: 'credits', units: 1 }] }))).status, 400);
+});

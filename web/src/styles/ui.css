@@ -446,3 +446,9 @@ p a:not(.btn), .panel-foot a:not(.btn), .callout a:not(.btn), .subtle-text a:not
 .started-row { display: flex; gap: 12px; align-items: center; justify-content: space-between; flex-wrap: wrap; padding-top: 10px; border-top: 1px solid var(--border); }
 .started-row [data-tone="danger"] { color: var(--danger, #b42318); }
 .started-row .cell-main { display: grid; gap: 2px; min-width: 0; }
+/* Gifts: delivery choice cards and compact content lists. */
+.choice-cards { border: 0; padding: 0; margin: 0; display: grid; gap: 8px; }
+.choice-card { display: flex; gap: 12px; align-items: flex-start; padding: 12px 14px; border: 1px solid var(--border); border-radius: 12px; cursor: pointer; }
+.choice-card[data-selected="true"] { border-color: var(--accent); background: color-mix(in srgb, var(--accent) 6%, transparent); }
+.stack-xs { display: grid; gap: 2px; }
+.gift-contents { margin: 0; padding-left: 1em; list-style: disc; }

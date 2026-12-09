@@ -7,6 +7,7 @@ import { allowanceAssignment } from './ai-allowance.mjs';
 import { trackQuotaSubject, projectQuota } from './quota/project.mjs';
 import { storageLimit } from './storage-control.mjs';
 import { createGift, fulfillGift, normalizeComponents, readGift } from './gifts.mjs';
+import { listTemplates, saveTemplate, sendGift, setTemplateState } from './gift-library.mjs';
 
 const json = (value, status = 200) => Response.json(value, { status, headers: noStore });
 const uuidPattern = /^[A-Za-z0-9_-]{1,100}$/;
@@ -203,7 +204,9 @@ async function userSummary(env, userUuid) {
 async function listGifts(env, params) {
   const target = params.get('user_uuid');
   if (target !== null && !uuidPattern.test(target)) return apiError('invalid_user', 400);
-  const { results } = await env.DB.prepare(`SELECT g.gift_id,g.target_uuid,g.operator,g.reason,g.source,g.state,g.created_at,
+  const { results } = await env.DB.prepare(`SELECT g.gift_id,g.target_uuid,g.operator,g.reason,g.source,g.state,g.created_at,g.send_id,g.template_version,
+      (SELECT name FROM gift_templates t WHERE t.template_id=g.template_id) AS template_name,
+      (SELECT recipient_count FROM gift_sends s WHERE s.send_id=g.send_id) AS send_size,
       (SELECT group_concat(kind) FROM admin_gift_components c WHERE c.gift_id=g.gift_id) AS kinds
     FROM admin_gifts g WHERE (? IS NULL OR g.target_uuid=?) ORDER BY g.created_at DESC LIMIT 100`).bind(target, target).all();
   return json({ items: results.map(row => ({ ...row, kinds: row.kinds ? row.kinds.split(',') : [] })) });
@@ -398,6 +401,19 @@ export async function operationsAdmin(path, request, env, ingress) {
         try { await projectQuota(env, subject); } catch { /* Cron catches up. */ }
       }
       return forward(response);
+    }
+    // Saved gifts and multi-recipient sends (Phase 1).
+    const templateMatch = /^\/v1\/admin\/gift-templates(?:\/(gt_[a-f0-9]{32})\/(archive|restore))?$/.exec(path);
+    if (templateMatch || path === '/v1/admin/gifts/send') {
+      const reading = request.method === 'GET' && !templateMatch?.[1] && path !== '/v1/admin/gifts/send';
+      if (!reading && request.method !== 'POST') return apiError('method_not_allowed', 405);
+      const principal = await requireScope(request, env, ingress, reading ? 'operations:read' : 'grants:write');
+      if (principal instanceof Response) return principal;
+      if (reading) return json({ items: await listTemplates(env, { includeArchived: params.get('archived') === '1' }) });
+      const body = await readJsonBody(request, 16384);
+      if (path === '/v1/admin/gifts/send') return sendGift(env, principal, body);
+      if (templateMatch[1]) return setTemplateState(env, principal, templateMatch[1], templateMatch[2], body);
+      return saveTemplate(env, principal, body);
     }
     const giftMatch = /^\/v1\/admin\/gifts(?:\/(gift_[a-f0-9]{32})(\/retry)?)?$/.exec(path);
     if (giftMatch) {

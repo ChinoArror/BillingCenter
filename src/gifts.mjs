@@ -70,14 +70,15 @@ export async function normalizeComponents(env, input, now) {
   return { components };
 }
 
-export async function createGift(env, { commandKey, targetUuid, operator, reason, components, source = 'admin_gift' }) {
+export async function createGift(env, { commandKey, targetUuid, operator, reason, components, source = 'admin_gift', meta = {} }) {
   const fingerprint = await sha256(JSON.stringify([targetUuid, components, source]));
   const existing = await env.DB.prepare('SELECT gift_id, fingerprint FROM admin_gifts WHERE command_key=?').bind(commandKey).first();
   if (existing) return existing.fingerprint === fingerprint ? { giftId: existing.gift_id, duplicate: true } : { conflict: true };
   const giftId = 'gift_' + crypto.randomUUID().replaceAll('-', '');
   const writes = [
-    env.DB.prepare(`INSERT INTO admin_gifts (gift_id,command_key,target_uuid,operator,reason,source,state,fingerprint)
-      VALUES (?,?,?,?,?,?,'pending',?)`).bind(giftId, commandKey, targetUuid, operator, reason, source, fingerprint),
+    env.DB.prepare(`INSERT INTO admin_gifts (gift_id,command_key,target_uuid,operator,reason,source,state,fingerprint,template_id,template_version,send_id)
+      VALUES (?,?,?,?,?,?,'pending',?,?,?,?)`).bind(giftId, commandKey, targetUuid, operator, reason, source, fingerprint,
+      meta.templateId ?? null, meta.templateVersion ?? null, meta.sendId ?? null),
     ...components.map((component, ordinal) => env.DB.prepare(`INSERT INTO admin_gift_components (gift_id,ordinal,kind,payload_json,state)
       VALUES (?,?,?,?,'pending')`).bind(giftId, ordinal, component.kind, JSON.stringify(component))),
     env.DB.prepare(`INSERT INTO billing_admin_audit (id,actor,action,subject,target,reason,detail_json) VALUES (?,?,?,?,?,?,?)`)

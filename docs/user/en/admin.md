@@ -31,11 +31,13 @@ From the details, **Send a gift** opens the gift form with this person already c
 ## Send a gift {#gift}
 
 1. Open **Gifts** and select **Send a gift**.
-2. **Recipient:** search for the person by name or email.
-3. **What to give:** choose an App, extra AI credits or a reset card, and fill in the amount or expiry if asked.
-4. **Review and send:** Billing shows exactly what the person will receive. Add an audit reason, then send.
+2. **What to give:** choose Lifetime Apps, extra AI credits, extra storage, reset cards, a usage reset or meter units, and fill in the amount. An expiry can be **On a date** or **Days after it’s given**.
+3. **How to give:** **Send now**, then choose the **Recipients**: one person or several (up to 100).
+4. **Review and send:** Billing shows exactly what each person will receive. Tick **Also save as a reusable gift** to keep the contents, add an audit reason, then send.
 
-**Expected result:** The gift appears in the person's workspace and they get a notification. The gift and your reason are recorded in the **Audit log**.
+**Expected result:** Each person gets the gift once, in their workspace, with a notification. The **Sent** list shows every gift, which saved gift it came from and how many people the send went to. Gifts and your reasons are recorded in the **Audit log**.
+
+**Saved gifts.** Under **Saved gifts**, create gifts you give often (for example a launch bonus) and use **Send** to give them in a few clicks. **Edit** saves a new version; gifts already given keep the version they were given with. **Archive** stops a saved gift from being sent until you restore it. Use **Days after it’s given** for expiries so every recipient gets the same validity.
 
 **Registration gifts** are given automatically when someone creates an account with an eligible registration code. Configure them under **Registration gifts**; the feature only runs when it is turned on for the deployment.
 
