@@ -66,8 +66,73 @@ Some refunds ask you to confirm your identity again with Aryuki Account before t
 ## Meters, AI models and storage {#resources}
 
 - **Meters** count work an App does, such as exports or projects. Each meter has a code, a unit and a per-person limit.
-- **AI models** shows the provider check, the models verified for use, aliases Apps call, and shared limits. A failed check means the model list could not be read; it does not mean there are no models.
+- **AI models** shows the provider check, the models verified for use, aliases Apps call, and shared limits. A failed check means the model list could not be read; it does not mean there are no models. Step-by-step setup and testing: [Set up and test AI](#ai-setup).
 - **Storage** sets how much each App may store per person and what happens after a plan ends.
+
+## Set up and test AI (Gemini) {#ai-setup}
+
+Apps never call Gemini directly. They call an **alias** (for example `gemini-a`) through Billing, which checks the person's access and allowance, calls the upstream Gemini model with the platform key, and records usage. Work through these steps in order on **Resources › AI models**.
+
+### 1. Confirm the provider status {#ai-status}
+The status strip at the top has four steps:
+
+| Step | Good state | If not |
+| --- | --- | --- |
+| Configured | Credentials set | The Gemini API key or project pool is missing from the deployment. Ask whoever deploys Billing to set them. |
+| Enabled | Gateway on | AI is switched off in the deployment settings; Apps receive “AI unavailable”. |
+| Reachable | Check passed | Select **Check provider now** (step 2). |
+| Requests | Requests succeeding | Shown once Apps have made requests in the last 24 hours. |
+
+### 2. Check the provider {#ai-check}
+Select **Check provider now**. A passing check says how many text models Gemini listed and saves that list; only listed models can be chosen for an alias. If it fails, the message names the reason:
+
+- **HTTP 400 or 401 from the provider**: Google rejected the API key. Check that the stored key is the whole key and nothing else (no trailing semicolon, quotes or label), then check again.
+- **HTTP 403**: the key is valid but the Generative Language API is not enabled for its Google project, or the key is restricted to other APIs.
+- **HTTP 429**: the project is over its Google quota; wait and check again.
+- **Not configured**: the key is missing (see step 1).
+
+A failed check does not mean there are no models; it means the list could not be read.
+
+### 3. Set shared limits for the upstream model {#ai-limits}
+Under **Shared limits**, select **Set limits** for the Gemini model you want to use (for example `gemini-2.5-flash`). Limits apply to the upstream model and are shared by every alias that points at it: requests per minute and per day, tokens per minute, a daily token cap and, once the cost currency is set, a daily cost cap. An alias can only be enabled for a model that has limits.
+
+### 4. Set the provider cost currency (once) {#ai-currency}
+On the Usage tab, set **Provider cost currency** to the currency your Google invoice uses (for example USD). It is only used to estimate provider cost from the token prices you enter on aliases; it never charges anyone.
+
+### 5. Create an alias and enable it {#ai-alias}
+Select **New alias**:
+
+- **Alias code**: what Apps call, for example `gemini-a`. Permanent once created.
+- **Upstream model**: chosen from the list verified in step 2.
+- **Usage weight (%)**: converts provider tokens into usage units, the unit of allowances and Extra AI Credits. 100 = one unit per token.
+- **Max output tokens**, **Max input size (bytes)** and **Units reserved per request** (the reserve must cover the weighted longest answer; the form tells you the minimum).
+- **Restrict to specific Apps** and **Require a subscription plan**: leave both off to let every App with AI access use the alias.
+- **Enabled**: turn on. Disabled aliases refuse new requests, so an alias that stays disabled is the most common reason Apps get “model unavailable”.
+
+Changing the upstream model later takes effect for new requests without redeploying any App.
+
+### 6. Give people an allowance {#ai-allowance}
+A request is served only when the person has AI allowance left (5-hour and weekly windows, measured in usage units) or Extra AI Credits:
+
+- **You (the Owner)**: set your own limits under **Owner limits** on the Users page. Administrators otherwise have no per-person quota, but the shared limits still apply.
+- **Customers**: allowances come from their plans, gifts (AI allowance or Extra AI Credits) and reset cards. Check a person's balance on **Users › person › Usage**.
+
+### 7. Test a real request {#ai-test}
+Sign in to a V2 App that uses Billing AI (for example the sample SubApp from the developer guide, or your own App) with an account that has allowance, and send a short prompt. Then confirm on **AI models**:
+
+- **Recent requests** lists the request with its alias, tokens and result.
+- **Last 7 days by alias** adds the usage.
+- The person's Usage page shows the units taken from their 5-hour and weekly windows.
+
+### When an App reports an AI error {#ai-errors}
+| Error the App receives | Meaning | What to do |
+| --- | --- | --- |
+| `ai_unavailable` (503) | Gateway off, credentials missing or provider unreachable | Steps 1–2 |
+| `model_unavailable` (404) | The alias doesn't exist or is disabled | Step 5: create it or turn on **Enabled** |
+| `model_not_available_for_plan` (403) | The alias is restricted to other Apps or plans | Step 5: adjust the restrictions, or put the person on a plan |
+| `ai_access_denied` (403) | The person or App has no AI access | Step 6 |
+| `model_input_limit` (400) | The prompt is larger than the alias input limit | Raise **Max input size** or send less text |
+| Allowance exhausted | The 5-hour or weekly window is used up and there are no Extra AI Credits | Wait for the window to refresh, gift credits or a reset card |
 
 ## Check the system {#health}
 
