@@ -6,6 +6,7 @@ import { adminGet, adminSend, describeError } from '../../lib/admin-api';
 import { askReason } from '../../lib/confirm';
 import { hasScope, isOwner } from '../../lib/session';
 import { dateTime, moneyExact, parseAmount } from '../../lib/format';
+import { credits, creditsToUnits, unitsToInput } from '../../lib/credits';
 import { loadApps, appName, slugify, type AdminApp } from '../../lib/admin-data';
 import { toast } from '../../lib/toast';
 import PageHeader from '../../components/ui/PageHeader.vue';
@@ -48,7 +49,7 @@ const editing = ref<Plan | null>(null);
 const step = ref(1);
 const errors = useFieldErrors();
 const blank = () => ({ app_id: null as string | null, name: '', plan_id: '', plan_code: '', description: '', features: '', grace_days: 3, position: 0,
-  allowanceOn: false, session_units: '' as number | '', weekly_units: '' as number | '', ai_tier: undefined as string | undefined,
+  allowanceOn: false, session_units: '' as string, weekly_units: '' as string, ai_tier: undefined as string | undefined,
   month: '', year: '', monthOn: true, yearOn: false, tax: 'unspecified', reason: '' });
 const form = ref(blank());
 const idsTouched = ref(false);
@@ -64,7 +65,7 @@ function create() { editing.value = null; form.value = blank(); idsTouched.value
 function edit(plan: Plan) {
   editing.value = plan; errors.value = {}; step.value = 1;
   form.value = { ...blank(), app_id: plan.app_id, name: plan.name, plan_id: plan.plan_id, plan_code: plan.plan_code, description: plan.description, features: (plan.entitlement.features ?? []).join('\n'), grace_days: plan.grace_days, position: plan.position,
-    allowanceOn: Boolean(plan.entitlement.ai_allowance), session_units: plan.entitlement.ai_allowance?.session_units ?? '', weekly_units: plan.entitlement.ai_allowance?.weekly_units ?? '',
+    allowanceOn: Boolean(plan.entitlement.ai_allowance), session_units: unitsToInput(plan.entitlement.ai_allowance?.session_units), weekly_units: unitsToInput(plan.entitlement.ai_allowance?.weekly_units),
     ai_tier: plan.entitlement.ai_tier };
   open.value = true;
 }
@@ -77,10 +78,9 @@ function validate() {
     if (!/^[a-z0-9][a-z0-9_-]{0,31}$/.test(f.plan_code)) e.plan_code = '1–32 lowercase letters, digits, - or _.';
     if (!(Number.isInteger(f.grace_days) && f.grace_days >= 0 && f.grace_days <= 30)) e.grace = 'Enter 0–30 days.';
     if (f.allowanceOn) {
-      const whole = (v: number | '') => typeof v === 'number' && Number.isInteger(v) && v > 0 && v <= 1e12;
-      if (!whole(f.session_units)) e.session_units = 'Enter a whole number of units greater than 0, for example 500.';
-      if (!whole(f.weekly_units)) e.weekly_units = 'Enter a whole number of units greater than 0, for example 4000.';
-      if (!e.session_units && !e.weekly_units && Number(f.session_units) > Number(f.weekly_units)) e.session_units = 'The 5-hour allowance can’t be larger than the weekly allowance, because every 5-hour window falls inside a week.';
+      if (!creditsToUnits(f.session_units)) e.session_units = 'Enter a US$ amount greater than 0, for example 2.50.';
+      if (!creditsToUnits(f.weekly_units)) e.weekly_units = 'Enter a US$ amount greater than 0, for example 20.';
+      if (!e.session_units && !e.weekly_units && creditsToUnits(f.session_units)! > creditsToUnits(f.weekly_units)!) e.session_units = 'The 5-hour allowance can’t be larger than the weekly allowance, because every 5-hour window falls inside a week.';
     }
   }
   if (stepName.value === 'Prices') {
@@ -102,7 +102,7 @@ async function save() {
   const entitlement: Record<string, unknown> = {};
   if (f.ai_tier) entitlement.ai_tier = f.ai_tier;
   if (features.length) entitlement.features = features;
-  if (f.allowanceOn) entitlement.ai_allowance = { session_units: Number(f.session_units), weekly_units: Number(f.weekly_units) };
+  if (f.allowanceOn) entitlement.ai_allowance = { session_units: creditsToUnits(f.session_units)!, weekly_units: creditsToUnits(f.weekly_units)! };
   const plan = await adminSend<{ version: number }>('/v1/admin/subscription-plans', 'POST', { plan_id: f.plan_id, app_id: f.app_id, plan_code: f.plan_code, name: f.name.trim(),
     description: f.description.trim(), grace_days: f.grace_days, entitlement, position: f.position, reason: f.reason.trim(), expected_version: editing.value?.version ?? 0 });
   if (!plan.ok) { busy.value = false; errors.value = { reason: explain(plan.code) }; return; }
@@ -224,8 +224,8 @@ onMounted(async () => { await load(); apps.value = await loadApps().catch(() => 
           <input v-model="form.allowanceOn" type="checkbox" role="switch" class="switch">
         </label>
         <div v-if="form.allowanceOn" class="form-grid">
-          <UiField label="5-hour allowance (units)" hint="Weighted usage units per 5-hour window, for example 500." required :error="errors.session_units" v-slot="{ id, describedby, invalid }"><input :id="id" v-model.number="form.session_units" class="input" type="number" min="1" step="1" inputmode="numeric" :aria-describedby="describedby" :aria-invalid="invalid"></UiField>
-          <UiField label="Weekly allowance (units)" hint="Weighted usage units per 7-day window, for example 4000. At least the 5-hour allowance." required :error="errors.weekly_units" v-slot="{ id, describedby, invalid }"><input :id="id" v-model.number="form.weekly_units" class="input" type="number" min="1" step="1" inputmode="numeric" :aria-describedby="describedby" :aria-invalid="invalid"></UiField>
+          <UiField label="5-hour allowance (US$)" hint="AI usage per 5-hour window, at provider cost in US dollars, for example 2.50. Customers see only a percentage." required :error="errors.session_units" v-slot="{ id, describedby, invalid }"><input :id="id" v-model="form.session_units" class="input" inputmode="decimal" placeholder="US$" :aria-describedby="describedby" :aria-invalid="invalid"></UiField>
+          <UiField label="Weekly allowance (US$)" hint="AI usage per 7-day window in US dollars, for example 20. At least the 5-hour allowance." required :error="errors.weekly_units" v-slot="{ id, describedby, invalid }"><input :id="id" v-model="form.weekly_units" class="input" inputmode="decimal" placeholder="US$" :aria-describedby="describedby" :aria-invalid="invalid"></UiField>
         </div>
         <p v-if="editing && editing.active_subscribers" class="subtle-text">A changed allowance reaches the {{ editing.active_subscribers }} current subscribers within a few minutes. Their windows keep their current reset times.</p>
         <p class="subtle-text">Someone with two subscriptions that each include an allowance is flagged under Reconciliation; allowances are never added together.</p>
@@ -245,7 +245,7 @@ onMounted(async () => { await load(); apps.value = await loadApps().catch(() => 
         <div class="kv-row"><span>Name</span><strong>{{ form.name }}</strong></div>
         <div class="kv-row"><span>Plan ID / code</span><span class="mono">{{ form.plan_id }} / {{ form.plan_code }}</span></div>
         <div class="kv-row"><span>Grace period</span><span>{{ form.grace_days }} days</span></div>
-        <div class="kv-row"><span>AI allowance</span><span>{{ form.allowanceOn ? `${Number(form.session_units).toLocaleString('en')} units per 5 hours · ${Number(form.weekly_units).toLocaleString('en')} units per week` : 'Not included' }}</span></div>
+        <div class="kv-row"><span>AI allowance</span><span>{{ form.allowanceOn ? `US$${credits(creditsToUnits(form.session_units), 6)} per 5 hours · US$${credits(creditsToUnits(form.weekly_units), 6)} per week` : 'Not included' }}</span></div>
         <template v-if="!editing"><div v-if="form.monthOn" class="kv-row"><span>Monthly</span><span>{{ moneyExact(parseAmount(form.month) ?? 0, currency) }}</span></div>
           <div v-if="form.yearOn" class="kv-row"><span>Annual</span><span>{{ moneyExact(parseAmount(form.year) ?? 0, currency) }}</span></div></template>
       </div>

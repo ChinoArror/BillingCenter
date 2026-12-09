@@ -8,14 +8,23 @@ const paths = new Set(['/v1/models', '/v1/ai/generate', '/v1/ai/stream']);
 const safeId = /^[A-Za-z0-9_-]{12,128}$/;
 const safeModel = /^[a-z][a-z0-9_.-]{0,95}$/;
 const liveSubscription = "('active','trialing','past_due')";
-// Quota units charged for a request: provider tokens scaled by the alias usage weight (100 = 1:1).
+// AI usage is measured in US dollars: 1 AI credit = US$1 = 1,000,000 quota units. A request is charged its provider
+// cost from the alias token prices (micro-dollars per million tokens), so plan windows and credits count dollars.
+// Legacy weighting by tokens (usage_weight) no longer affects what is charged.
 export const weighted = (tokens, model) => Math.ceil(tokens * (model.usage_weight ?? 100) / 100);
-// Cost in the administrator's cost unit, from the per-million-token prices entered in AdminDash.
+export const priced = model => model.input_cost_per_mtok != null && model.output_cost_per_mtok != null;
+/** Quota units (micro-dollars) a request with this usage costs. */
+export const charge = (usage, model) => usageCost(usage, model) ?? 0;
+// Cost in micro-dollars, from the per-million-token prices entered in AdminDash.
 export function usageCost(usage, model) {
   if (!usage || (model.input_cost_per_mtok == null && model.output_cost_per_mtok == null)) return null;
-  const input = (usage.input ?? 0) * (model.input_cost_per_mtok ?? 0);
-  const output = ((usage.output ?? 0) + (usage.thinking ?? 0)) * (model.output_cost_per_mtok ?? 0);
-  return Math.ceil((input + output) / 1_000_000);
+  const inputPrice = model.input_cost_per_mtok ?? 0;
+  const outputPrice = model.output_cost_per_mtok ?? 0;
+  const inputTokens = usage.input ?? 0;
+  const outputTokens = (usage.output ?? 0) + (usage.thinking ?? 0);
+  // Tokens in the total that the provider did not attribute (no breakdown, tool use) are charged at the higher price.
+  const unattributed = Math.max(0, (usage.total ?? 0) - inputTokens - outputTokens);
+  return Math.ceil((inputTokens * inputPrice + outputTokens * outputPrice + unattributed * Math.max(inputPrice, outputPrice)) / 1_000_000);
 }
 const rejectedByProvider = new Set([400,401,403,404,429]);
 const encoder = new TextEncoder();
@@ -73,7 +82,7 @@ function clientStream(response, id, settle, record, abort, release = async () =>
         }
         if (chunk.text) yield { type:'delta', request_id:id, text:chunk.text };
       }
-      if (usage === null || !await settle(usage.total)) throw new Error('Final usage unavailable');
+      if (usage === null || !await settle(usage)) throw new Error('Final usage unavailable');
       await record('succeeded',usage);
       await release(usage);
       yield { type:'end', request_id:id };
@@ -103,18 +112,20 @@ export async function runGeneration(deps, model, input, stream, abort) {
   const id = input.operation_id;
   const size = encoder.encode(input.input).byteLength;
   if (!size || size > model.max_input_bytes) return apiError('model_input_limit', 400);
+  // Without token prices a request can't be charged in dollars: such an alias isn't served.
+  if (!priced(model)) return apiError('model_not_priced', 503);
   // Reserve the reviewed upper bound before starting the externally billable request.
   const reservation = await deps.quota('admit', { id, units:model.reserve_units });
   if (!reservation.ok) return reservation;
   if ((await reservation.json()).duplicate) return apiError('ai_operation_already_started', 409);
-  // Billed units are the weighted token total; failures bill zero and unknown outcomes stay unbilled until reconciled.
+  // Billed units are the request's cost in micro-dollars; failures bill zero and unknown outcomes stay unbilled until reconciled.
   const record=async (status,usage,billed)=>{
-    const units = billed ?? (status === 'succeeded' && usage ? weighted(usage.total, model) : billed);
+    const units = billed ?? (status === 'succeeded' && usage ? charge(usage, model) : billed);
     if (deps.record) await deps.record(status,usage,units).catch(()=>{});
   };
   const release = async usage => { if (deps.release) await deps.release(usage?.total ?? null, usageCost(usage, model)).catch(()=>{}); };
-  const settle = async tokens => {
-    const actual = weighted(tokens, model);
+  const settle = async usage => {
+    const actual = usage === 0 ? 0 : charge(usage, model);
     if (actual > model.reserve_units) return false;
     return (await deps.quota('settle', { id, actual })).ok;
   };
@@ -149,14 +160,14 @@ export async function runGeneration(deps, model, input, stream, abort) {
       return clientStream(upstream,id,settle,record,abort,release);
     }
     const output = publicOutput(await upstream.json());
-    if (output.usage === null || !await settle(output.usage.total)) {
+    if (output.usage === null || !await settle(output.usage)) {
       await record('unknown',output.usage);
       await release(output.usage);
       return apiError('settlement_pending', 503);
     }
     await record('succeeded',output.usage);
     await release(output.usage);
-    return Response.json({ request_id:id, text:output.text, usage:{ total_tokens:output.usage.total, billed_units:weighted(output.usage.total, model) } },{ headers:noStore });
+    return Response.json({ request_id:id, text:output.text, usage:{ total_tokens:output.usage.total, billed_units:charge(output.usage, model) } },{ headers:noStore });
   } catch { await record('unknown'); await release(null); return apiError('settlement_pending', 503); }
 }
 

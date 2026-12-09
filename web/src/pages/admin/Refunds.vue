@@ -5,6 +5,7 @@ import { computed, onMounted, ref, watch } from 'vue';
 import { Info, Plus, RotateCcw, ShieldAlert } from '@lucide/vue';
 import { accountOrigin } from '../../lib/session';
 import { dateTime, money, moneyExact, parseAmount } from '../../lib/format';
+import { credits } from '../../lib/credits';
 import { personName, personSub, resolvePeople } from '../../lib/people';
 import { useResource } from '../../lib/resource';
 import { toast } from '../../lib/toast';
@@ -147,7 +148,7 @@ onMounted(async () => { await load(); const wanted = new URLSearchParams(locatio
         <div class="input-affix" style="max-width:14rem"><span class="affix">{{ order.currency.toUpperCase() }}</span><input :id="id" v-model="amountText" class="input" inputmode="decimal" autocomplete="off" :aria-describedby="describedby" :aria-invalid="invalid"></div>
       </UiField>
       <template v-if="order.topup_credits">
-        <div class="callout" data-tone="warning"><Info :size="18" aria-hidden="true" /><div class="callout-body"><strong>AI credit top-up · {{ order.topup_credits }} credits</strong>
+        <div class="callout" data-tone="warning"><Info :size="18" aria-hidden="true" /><div class="callout-body"><strong>AI credit top-up · {{ credits(order.topup_credits) }} credits</strong>
           <span>Top-ups are generally not refundable. A full refund withdraws whatever is left of these credits; credits already used stay used. A partial refund leaves the credits in place.</span></div></div>
         <label class="check"><input v-model="overrideTopup" type="checkbox" :aria-invalid="!!errors.override"><span class="check-copy"><span>Override the non-refundable rule for this top-up</span><small v-if="errors.override" style="color:var(--danger)">{{ errors.override }}</small></span></label>
       </template>

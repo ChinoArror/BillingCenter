@@ -50,12 +50,12 @@ export interface CatalogItem {
   includes: import('./gift-parts').GiftPart[] | null;
 }
 
-/** The AI credit top-up offer: the customer chooses a whole-dollar amount in [min, max]; credits = amount x creditsPerHkd. */
+/** The AI credit top-up offer: the customer chooses a whole-dollar amount in [min, max]; credit units = amount x unitsPerHkd (1 credit = 1,000,000 units = US$1). */
 export interface TopupOffer {
   currency: string;
   min: number;
   max: number;
-  creditsPerHkd: number;
+  unitsPerHkd: number;
   validityDays: number;
 }
 

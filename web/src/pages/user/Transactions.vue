@@ -2,7 +2,8 @@
 import { computed, onMounted, ref } from 'vue';
 import { Info, Receipt, Search } from '@lucide/vue';
 import { useResource } from '../../lib/resource';
-import { count, dateTime, money } from '../../lib/format';
+import { dateTime, money } from '../../lib/format';
+import { credits } from '../../lib/credits';
 import PageHeader from '../../components/ui/PageHeader.vue';
 import StateView from '../../components/ui/StateView.vue';
 import EmptyState from '../../components/ui/EmptyState.vue';
@@ -90,7 +91,7 @@ onMounted(async () => {
         <thead><tr><th scope="col">Item</th><th scope="col">Date</th><th scope="col" class="num">Amount</th><th scope="col">Status</th></tr></thead>
         <tbody>
           <tr v-for="order in items" :key="order.order_id">
-            <td><button type="button" class="row-button" @click="selected = order"><span>{{ order.product_name ?? order.app_id }}</span><span class="subtle-text">{{ order.topup_credits ? count(order.topup_credits) + ' AI credits · valid one year' : order.order_kind === 'subscription' ? 'Subscription' : 'One-time purchase' }}</span></button></td>
+            <td><button type="button" class="row-button" @click="selected = order"><span>{{ order.product_name ?? order.app_id }}</span><span class="subtle-text">{{ order.topup_credits ? credits(order.topup_credits) + ' AI credits · valid one year' : order.order_kind === 'subscription' ? 'Subscription' : 'One-time purchase' }}</span></button></td>
             <td class="nowrap">{{ dateTime(order.created_at) }}</td>
             <td class="num">{{ money(order.unit_amount * order.quantity, order.currency) }}<div v-if="order.refunded_amount" class="subtle-text">−{{ money(order.refunded_amount, order.currency) }} refunded</div></td>
             <td><StatusBadge :status="order.status" /></td>

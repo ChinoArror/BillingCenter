@@ -13,6 +13,7 @@ import CheckoutDialog from './CheckoutDialog.vue';
 import ProductWindow, { type StoreProduct } from './ProductWindow.vue';
 import StartedCheckouts from '../../components/StartedCheckouts.vue';
 import TopUpDialog from './TopUpDialog.vue';
+import { credits } from '../../lib/credits';
 
 // Purchase-oriented catalog: one card per product, lifetime vs monthly/annual pricing, and what the visitor already owns.
 const catalog = useResource<CatalogResponse>(() => '/v1/catalog', { transform: body => parseCatalogResponse(body) ?? { items: [] } });
@@ -101,7 +102,7 @@ onMounted(async () => {
               <div class="row-between" style="align-items:flex-start;flex-wrap:nowrap">
                 <div class="topup-card-id"><span class="topup-card-icon" aria-hidden="true"><Sparkles :size="18" /></span><span><strong>AI credits top-up</strong><small>Choose your amount</small></span></div>
               </div>
-              <p>Pay {{ money(topup.min * 100, topup.currency) }} to {{ money(topup.max * 100, topup.currency) }} and get {{ topup.creditsPerHkd }} credits for every HK$1. Credits are valid for a year.</p>
+              <p>Pay {{ money(topup.min * 100, topup.currency) }} to {{ money(topup.max * 100, topup.currency) }} and get {{ credits(topup.unitsPerHkd * 100) }} AI credits for every HK$100 (1 credit = US$1 of AI usage). Credits are valid for a year.</p>
             </div>
             <div class="product-foot">
               <span class="price"><strong>From {{ money(topup.min * 100, topup.currency) }}</strong><small>one-time</small></span>

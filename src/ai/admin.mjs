@@ -29,6 +29,8 @@ async function costCurrency(env) {
 async function saveCostCurrency(env, principal, body) {
   if (!body || !validReason(body.reason)) return apiError('audit_reason_required', 400);
   if (typeof body.currency !== 'string' || !/^[A-Z]{3}$/.test(body.currency)) return apiError('invalid_cost_currency', 400);
+  // Owner decision (10 Dec 2026): AI usage, allowances and credits are measured in US dollars.
+  if (body.currency !== 'USD') return apiError('cost_currency_fixed_usd', 400);
   const current = await costCurrency(env);
   // Existing cost values were entered in the old unit; changing the currency later would silently re-denominate them.
   const priced = await env.DB.prepare(`SELECT (SELECT COUNT(*) FROM ai_models WHERE input_cost_per_mtok IS NOT NULL OR output_cost_per_mtok IS NOT NULL)
@@ -76,9 +78,9 @@ async function overview(env) {
     return { ...row, estimated_cost_micros: estimated };
   });
   return json({
-    // Units: tokens are provider tokens; billed_units are weighted usage units (tokens x usage_weight / 100), the
-    // unit of the 5-hour and weekly allowances and of Extra AI Credits; *_cost_* values are micro-units of currency.
-    units: { quota: 'weighted_usage_units', credits: 'weighted_usage_units', cost: 'currency_micros' },
+    // Units: tokens are provider tokens; billed_units are the request's cost in micro-dollars, the unit of the 5-hour and
+    // weekly allowances and of Extra AI Credits (1 credit = US$1 = 1,000,000); *_cost_* values are micro-dollars.
+    units: { quota: 'usd_micros', credits: 'usd_micros', cost: 'usd_micros' },
     cost_settings: costSettings,
     recent_24h: recent ? { succeeded: Number(recent.succeeded), failed: Number(recent.failed), unknown: Number(recent.unknown), last_bucket: recent.last_bucket ?? null } : null,
     gateway_enabled: env.AI_GATEWAY_ENABLED === 'true', provider_configured: geminiConfigured(env), project_code: project,
@@ -100,6 +102,8 @@ async function saveModel(env, principal, body) {
       || !intIn(body.usage_weight, 1, 100_000) || typeof body.enabled !== 'boolean' || !idList(body.app_ids ?? null) || !idList(body.plan_ids ?? null)
       || !optionalInt(body.input_cost_per_mtok, 0, 1e12) || !optionalInt(body.output_cost_per_mtok, 0, 1e12)
       || !Number.isSafeInteger(body.expected_version) || body.expected_version < 0) return apiError('invalid_model', 400);
+  // Requests are charged at the token prices, so an alias can be turned on only with both prices.
+  if (body.enabled && (body.input_cost_per_mtok == null || body.output_cost_per_mtok == null)) return apiError('model_prices_required', 400);
   const pool = await env.DB.prepare('SELECT 1 FROM ai_provider_limits WHERE project_code=? AND provider_model=?').bind(project, body.provider_model).first();
   if (!pool) return apiError('provider_limits_required', 409);
   const existing = await env.DB.prepare('SELECT version, input_cost_per_mtok, output_cost_per_mtok FROM ai_models WHERE model_code=?').bind(body.model_code).first();

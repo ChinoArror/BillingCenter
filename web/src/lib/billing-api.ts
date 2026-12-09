@@ -363,10 +363,10 @@ function parseCatalogItem(entry: unknown, index: number): CatalogItem | null {
 
 function parseTopupOffer(value: unknown): import('./api-types').TopupOffer | null {
   if (!isRecord(value)) return null;
-  const { currency, min, max, credits_per_hkd: rate, validity_days: days } = value as Record<string, unknown>;
+  const { currency, min, max, units_per_hkd: rate, validity_days: days } = value as Record<string, unknown>;
   const whole = (n: unknown) => Number.isSafeInteger(n) && (n as number) > 0;
   if (typeof currency !== 'string' || !whole(min) || !whole(max) || !whole(rate) || !whole(days) || (min as number) > (max as number)) return null;
-  return { currency, min: min as number, max: max as number, creditsPerHkd: rate as number, validityDays: days as number };
+  return { currency, min: min as number, max: max as number, unitsPerHkd: rate as number, validityDays: days as number };
 }
 
 export function parseCatalogResponse(payload: unknown): CatalogResponse | null {

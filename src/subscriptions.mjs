@@ -9,7 +9,7 @@ import { readJsonBody } from './json-body.mjs';
 import { requireRecentLogin, requireScope } from './operations.mjs';
 import { stripeClient } from './stripe/adapter.mjs';
 import { checkoutCurrency } from './stripe/currency.mjs';
-import { markPlanForRecompute, planAllowance, syncAiAllowance, validAllowance } from './ai-allowance.mjs';
+import { markPlanForRecompute, planAllowance, resumeAiAllowances, syncAiAllowance, validAllowance } from './ai-allowance.mjs';
 
 const json = (value, status = 200) => Response.json(value, { status, headers: noStore });
 const epoch = () => Math.floor(Date.now() / 1000);
@@ -144,9 +144,14 @@ async function savePlan(env, principal, body) {
     }
   } catch { return apiError('plan_conflict', 409); }
   const saved = await env.DB.prepare('SELECT * FROM subscription_plans WHERE plan_id=?').bind(body.plan_id).first();
-  // A changed allowance reaches subscribers through the scheduled recompute (fixed windows are kept).
+  // A changed allowance applies to subscribers right away (fixed windows are kept; remaining = new limit - used). Up to
+  // 500 are updated before answering; any beyond that continue in the scheduled recompute.
   if (existing && JSON.stringify(planAllowance(existing.entitlement_json)) !== JSON.stringify(planAllowance(saved.entitlement_json))) {
     await markPlanForRecompute(env, body.plan_id);
+    for (let round = 0; round < 10; round++) {
+      const done = await resumeAiAllowances(env, 50).catch(() => []);
+      if (done.length < 50) break;
+    }
   }
   await audit(env, principal.userUuid, existing ? 'subscription_plan.update' : 'subscription_plan.create', body.plan_id, body.reason.trim(), saved);
   // Name changes reach Stripe on the next sync; prices are unaffected.

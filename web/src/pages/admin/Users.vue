@@ -5,6 +5,7 @@ import { adminGet, adminSend, commandKey, describeError } from '../../lib/admin-
 import { askReason } from '../../lib/confirm';
 import { hasScope } from '../../lib/session';
 import { bytes, count, dateOnly, dateTime, money, relative, resetKindHelp, resetKindLabels } from '../../lib/format';
+import { credits } from '../../lib/credits';
 import { people, personName, resolvePeople, type Person } from '../../lib/people';
 import { loadApps, appName, type AdminApp } from '../../lib/admin-data';
 import { toast } from '../../lib/toast';
@@ -159,7 +160,7 @@ onMounted(async () => {
         <div v-if="summary.usage" class="metrics-row" style="grid-template-columns:repeat(auto-fit,minmax(9rem,1fr))">
           <div class="metric"><span class="metric-label">5-hour window</span><span class="metric-value" style="font-size:var(--text-lg)">{{ summary.usage.session.included === false ? 'Not included' : summary.usage.session.remaining_percent + '% left' }}</span></div>
           <div class="metric"><span class="metric-label">Weekly window</span><span class="metric-value" style="font-size:var(--text-lg)">{{ summary.usage.weekly.included === false ? 'Not included' : summary.usage.weekly.remaining_percent + '% left' }}</span></div>
-          <div class="metric"><span class="metric-label">Extra AI credits</span><span class="metric-value" style="font-size:var(--text-lg)">{{ count(summary.usage.extra_credits.available) }}</span></div>
+          <div class="metric"><span class="metric-label">Extra AI credits</span><span class="metric-value" style="font-size:var(--text-lg)">{{ credits(summary.usage.extra_credits.available) }}</span></div>
           <div class="metric"><span class="metric-label">Reset cards</span><span class="metric-value" style="font-size:var(--text-lg)">{{ summary.usage.reset_cards?.available ?? 0 }} available</span></div>
           <div v-if="summary.usage.storage" class="metric"><span class="metric-label">Storage</span><span class="metric-value" style="font-size:var(--text-lg)">{{ bytes(summary.usage.storage.used_bytes) }} / {{ bytes(summary.usage.storage.limit_bytes) }}</span></div>
         </div>

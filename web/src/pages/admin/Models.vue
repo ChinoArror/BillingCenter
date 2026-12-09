@@ -5,6 +5,7 @@ import { AlertTriangle, BrainCircuit, CheckCircle2, Info, Plus, RefreshCw } from
 import { adminGet, adminSend, describeError } from '../../lib/admin-api';
 import { hasScope, isOwner } from '../../lib/session';
 import { count, dateTime, relative } from '../../lib/format';
+import { credits, creditsToUnits, unitsToInput } from '../../lib/credits';
 import { loadApps, appName, type AdminApp } from '../../lib/admin-data';
 import { toast } from '../../lib/toast';
 import PageHeader from '../../components/ui/PageHeader.vue';
@@ -83,10 +84,18 @@ async function check() {
 const aliasOpen = ref(false);
 const aliasEditing = ref<Model | null>(null);
 const manual = ref(false);
-const blankAlias = () => ({ model_code: '', label: '', provider_model: null as string | null, manual_model: '', usage_weight: 100, max_input_bytes: 16384, max_output_tokens: 2048, reserve_units: 20000, enabled: false,
+const blankAlias = () => ({ model_code: '', label: '', provider_model: null as string | null, manual_model: '', usage_weight: 100, max_input_bytes: 16384, max_output_tokens: 2048, reserve: '' as string, enabled: false,
   restrict_apps: false, app_ids: [] as string[], restrict_plans: false, plan_ids: [] as string[], input_cost: '' as string | number, output_cost: '' as string | number, reason: '' });
 const alias = ref(blankAlias());
-const weightedMax = computed(() => Math.ceil(alias.value.max_output_tokens * alias.value.usage_weight / 100));
+// Requests are charged at the token prices in US dollars (1 AI credit = US$1). The amount held before a request must
+// cover the most it can cost: the input limit (bytes, never fewer than tokens) and the longest answer at these prices.
+const priceMicros = (value: string | number) => value === '' || value === null ? null : Math.round(Number(value) * 1_000_000);
+const maxCost = computed(() => {
+  const input = priceMicros(alias.value.input_cost); const output = priceMicros(alias.value.output_cost);
+  if (input === null || output === null || !(input >= 0) || !(output >= 0)) return null;
+  return Math.ceil((alias.value.max_input_bytes * input + alias.value.max_output_tokens * output) / 1_000_000);
+});
+const answerCost = computed(() => { const output = priceMicros(alias.value.output_cost); return output === null ? null : Math.ceil(1000 * output / 1_000_000); });
 async function searchUpstream(query: string): Promise<EntityOption[]> {
   const q = query.toLowerCase();
   const pools = new Set((data.value?.provider_limits ?? []).map(item => item.provider_model));
@@ -96,7 +105,7 @@ async function searchUpstream(query: string): Promise<EntityOption[]> {
 function openAlias(model: Model | null) {
   aliasEditing.value = model; errors.value = {};
   alias.value = model ? { ...blankAlias(), model_code: model.model_code, label: model.label, provider_model: model.provider_model, usage_weight: model.usage_weight, max_input_bytes: model.max_input_bytes,
-    max_output_tokens: model.max_output_tokens, reserve_units: model.reserve_units, enabled: model.enabled, restrict_apps: model.app_ids !== null, app_ids: [...(model.app_ids ?? [])],
+    max_output_tokens: model.max_output_tokens, reserve: unitsToInput(model.reserve_units), enabled: model.enabled, restrict_apps: model.app_ids !== null, app_ids: [...(model.app_ids ?? [])],
     restrict_plans: model.plan_ids !== null, plan_ids: [...(model.plan_ids ?? [])], input_cost: costCurrency.value ? fromMicros(model.input_cost_per_mtok) : (model.input_cost_per_mtok ?? ''), output_cost: costCurrency.value ? fromMicros(model.output_cost_per_mtok) : (model.output_cost_per_mtok ?? '') } : blankAlias();
   manual.value = !!model && !upstream.value.some(item => item.name === model.provider_model);
   if (manual.value && model) alias.value.manual_model = model.provider_model;
@@ -108,16 +117,16 @@ async function saveAlias() {
   if (!/^[a-z][a-z0-9_.-]{0,63}$/.test(a.model_code)) e.code = 'Start with a letter; lowercase letters, digits, dots, hyphens or underscores.';
   if (!a.label.trim()) e.label = 'Enter a display name.';
   if (!providerModel || !/^gemini-[A-Za-z0-9._-]{1,80}$/.test(providerModel)) e.model = manual.value ? 'Enter a Gemini model ID such as gemini-2.5-flash.' : 'Choose an upstream model.';
-  if (!(a.usage_weight >= 1 && a.usage_weight <= 100000)) e.weight = 'Enter 1–100000.';
   if (!(a.max_input_bytes >= 1 && a.max_input_bytes <= 65536)) e.input = 'Enter 1–65536 bytes.';
   if (!(a.max_output_tokens >= 1 && a.max_output_tokens <= 65536)) e.output = 'Enter 1–65536 tokens.';
-  if (!(a.reserve_units >= weightedMax.value)) e.reserve = `Reserve at least ${count(weightedMax.value)} units so a full-length answer is covered.`;
+  if (maxCost.value === null) e.cost = 'Enter both token prices in US dollars: requests are charged at these prices.';
+  else if (!creditsToUnits(a.reserve) || creditsToUnits(a.reserve)! < maxCost.value) e.reserve = `Hold at least US$${credits(maxCost.value, 6)} so the largest request is covered.`;
   if (a.restrict_apps && !a.app_ids.length) e.apps = 'Choose at least one App, or turn the restriction off.';
   if (a.reason.trim().length < 3) e.reason = 'Enter an audit reason of at least 3 characters.';
   errors.value = e; if (Object.keys(e).length) return;
   busy.value = true;
   const result = await adminSend<{ version: number }>('/v1/admin/ai/models', 'POST', { model_code: a.model_code, label: a.label.trim(), provider_model: providerModel, max_input_bytes: a.max_input_bytes,
-    max_output_tokens: a.max_output_tokens, reserve_units: a.reserve_units, usage_weight: a.usage_weight, enabled: a.enabled, app_ids: a.restrict_apps ? a.app_ids : null, plan_ids: a.restrict_plans ? a.plan_ids : null,
+    max_output_tokens: a.max_output_tokens, reserve_units: creditsToUnits(a.reserve) ?? 0, usage_weight: a.usage_weight, enabled: a.enabled, app_ids: a.restrict_apps ? a.app_ids : null, plan_ids: a.restrict_plans ? a.plan_ids : null,
     input_cost_per_mtok: costCurrency.value ? toMicros(a.input_cost) : (a.input_cost === '' ? null : Number(a.input_cost)),
     output_cost_per_mtok: costCurrency.value ? toMicros(a.output_cost) : (a.output_cost === '' ? null : Number(a.output_cost)), reason: a.reason.trim(), expected_version: aliasEditing.value?.version ?? 0 });
   busy.value = false;
@@ -254,18 +263,17 @@ onMounted(async () => { await load(); apps.value = await loadApps().catch(() => 
     <label class="check"><input v-model="manual" type="checkbox"><span class="check-copy"><span>Enter a model ID manually</span><small>Only for models not yet in the verified list. The provider rejects IDs it doesn’t know.</small></span></label>
     <section class="form-section"><h3>Metering</h3>
       <div class="form-grid">
-        <UiField label="Usage weight (%)" hint="Converts provider tokens into usage units (the unit of allowances and Extra AI Credits). 100 = 1 unit per token; 50 = half." required :error="errors.weight" v-slot="{ id, describedby, invalid }"><input :id="id" v-model.number="alias.usage_weight" class="input" type="number" min="1" max="100000" :aria-describedby="describedby" :aria-invalid="invalid"></UiField>
         <UiField label="Max output tokens" hint="Longest answer per request (1–65536)." required :error="errors.output" v-slot="{ id, describedby, invalid }"><input :id="id" v-model.number="alias.max_output_tokens" class="input" type="number" min="1" max="65536" :aria-describedby="describedby" :aria-invalid="invalid"></UiField>
         <UiField label="Max input size (bytes)" hint="Request text size limit, measured in bytes not tokens (1–65536)." required :error="errors.input" v-slot="{ id, describedby, invalid }"><input :id="id" v-model.number="alias.max_input_bytes" class="input" type="number" min="1" max="65536" :aria-describedby="describedby" :aria-invalid="invalid"></UiField>
-        <UiField label="Units reserved per request" :hint="'Held before a request and settled after. Must cover the weighted longest answer: at least ' + count(weightedMax) + '.'" required :error="errors.reserve" v-slot="{ id, describedby, invalid }"><input :id="id" v-model.number="alias.reserve_units" class="input" type="number" min="1" :aria-describedby="describedby" :aria-invalid="invalid"></UiField>
+        <UiField label="Held per request (US$)" :hint="maxCost === null ? 'Enter the token prices below first.' : 'Held before a request and settled at the actual cost. At least US$' + credits(maxCost, 6) + ' covers the largest request.'" required :error="errors.reserve" v-slot="{ id, describedby, invalid }"><input :id="id" v-model="alias.reserve" class="input" inputmode="decimal" :placeholder="maxCost === null ? 'US$' : String(maxCost / 1_000_000)" :aria-describedby="describedby" :aria-invalid="invalid"></UiField>
       </div>
-      <p class="subtle-text">Example: with weight {{ alias.usage_weight }}%, an answer of 1,000 output tokens uses {{ count(Math.ceil(1000 * alias.usage_weight / 100)) }} allowance units.</p>
+      <p class="subtle-text">Requests are charged at their actual token cost in US dollars (1 AI credit = US$1).<template v-if="answerCost !== null"> Example: an answer of 1,000 output tokens costs US${{ credits(answerCost, 6) }}.</template></p>
     </section>
     <section class="form-section"><h3>Provider cost <span class="field-tag">Optional</span></h3>
       <p class="subtle-text">What the provider charges you per 1 million tokens. Used for cost estimates and the daily cost cap in Shared limits; it never charges anyone.</p>
       <p v-if="!costCurrency" class="callout" data-tone="neutral"><Info :size="16" aria-hidden="true" /><span>Set the provider cost currency on the Usage tab before entering prices. {{ alias.input_cost !== '' || alias.output_cost !== '' ? 'The existing values below were entered without a currency and are kept unchanged.' : '' }}</span></p>
       <div class="form-grid">
-        <UiField :label="costCurrency ? `Input price per 1M tokens (${costCurrency})` : 'Input price per 1M tokens (unit not confirmed)'" :hint="costCurrency ? 'For example 0.075.' : undefined" optional v-slot="{ id, describedby }"><input :id="id" v-model="alias.input_cost" class="input" type="number" min="0" :step="costCurrency ? '0.000001' : '1'" :disabled="!costCurrency" :aria-describedby="describedby"></UiField>
+        <UiField :label="costCurrency ? `Input price per 1M tokens (${costCurrency})` : 'Input price per 1M tokens (unit not confirmed)'" :hint="costCurrency ? 'For example 0.075.' : undefined" required :error="errors.cost" v-slot="{ id, describedby }"><input :id="id" v-model="alias.input_cost" class="input" type="number" min="0" :step="costCurrency ? '0.000001' : '1'" :disabled="!costCurrency" :aria-describedby="describedby"></UiField>
         <UiField :label="costCurrency ? `Output price per 1M tokens (${costCurrency})` : 'Output price per 1M tokens (unit not confirmed)'" hint="Thinking tokens count as output." optional v-slot="{ id, describedby }"><input :id="id" v-model="alias.output_cost" class="input" type="number" min="0" :step="costCurrency ? '0.000001' : '1'" :disabled="!costCurrency" :aria-describedby="describedby"></UiField>
       </div>
     </section>

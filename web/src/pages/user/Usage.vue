@@ -3,6 +3,7 @@ import { computed, onMounted } from 'vue';
 import { Info, RefreshCw, Sparkles } from '@lucide/vue';
 import { useResource } from '../../lib/resource';
 import { count, dateTime, relative, timeZone } from '../../lib/format';
+import { credits } from '../../lib/credits';
 import PageHeader from '../../components/ui/PageHeader.vue';
 import StateView from '../../components/ui/StateView.vue';
 
@@ -42,9 +43,9 @@ onMounted(() => { void usage.load(); void meters.load(); });
       </article>
       <article class="value-card">
         <h2><Sparkles :size="16" aria-hidden="true" />Extra AI credits</h2>
-        <span class="value-big">{{ count(usage.data.value!.extra_credits.available) }}</span>
+        <span class="value-big">{{ credits(usage.data.value!.extra_credits.available) }}</span>
         <span class="badge" :data-tone="usage.data.value!.allow_extra_usage ? 'success' : undefined">{{ usage.data.value!.allow_extra_usage ? 'Used after your plan allowance' : 'Not drawn automatically' }}</span>
-        <span class="value-sub">Purchased or gifted credits are kept separately. Plan resets and reset cards never change them.</span>
+        <span class="value-sub">1 credit = US$1 of AI usage. Purchased or gifted credits are kept separately; plan resets and reset cards never change them.</span>
       </article>
     </section>
     <div class="callout" data-tone="neutral"><Info :size="18" aria-hidden="true" /><div class="callout-body"><span>Times are shown in your time zone ({{ timeZone }}). Remaining allowance is a percentage because each App weighs requests differently. <a href="/user/docs/en/usage.html">How usage works</a></span></div></div>

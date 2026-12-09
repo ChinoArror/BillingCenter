@@ -4,7 +4,8 @@ import { Lock, ShieldCheck, Sparkles } from '@lucide/vue';
 import type { CheckoutSessionResult, TopupOffer } from '../../lib/api-types';
 import { CheckoutOperationTracker, createCheckoutSession, validateStripeCheckoutUrl } from '../../lib/billing-api';
 import { loginPath } from '../../lib/session';
-import { count, dateOnly, money } from '../../lib/format';
+import { dateOnly, money } from '../../lib/format';
+import { credits as creditText } from '../../lib/credits';
 import UiModal from '../../components/ui/UiModal.vue';
 import StartedCheckouts from '../../components/StartedCheckouts.vue';
 
@@ -22,7 +23,7 @@ watch(() => props.open, open => { if (open) { result.value = null; amount.value 
 const clamp = (value: number) => props.offer ? Math.min(props.offer.max, Math.max(props.offer.min, Math.round(value))) : value;
 const suggestions = computed(() => props.offer ? [50, 100, 200, 500].filter(value => value >= props.offer!.min && value <= props.offer!.max) : []);
 const valid = computed(() => !!props.offer && Number.isSafeInteger(amount.value) && amount.value! >= props.offer.min && amount.value! <= props.offer.max);
-const credits = computed(() => valid.value ? amount.value! * props.offer!.creditsPerHkd : null);
+const credits = computed(() => valid.value ? amount.value! * props.offer!.unitsPerHkd : null);
 const expires = computed(() => props.offer ? dateOnly(Date.now() + props.offer.validityDays * 86400000) : '');
 const fill = computed(() => props.offer && valid.value ? ((amount.value! - props.offer.min) / (props.offer.max - props.offer.min)) * 100 : 0);
 const error = computed(() => props.offer && amount.value !== null && !valid.value ? `Choose a whole amount from ${money(props.offer.min * 100, props.offer.currency)} to ${money(props.offer.max * 100, props.offer.currency)}.` : '');
@@ -77,8 +78,8 @@ const failureCopy = computed(() => {
           <span class="topup-result-icon" aria-hidden="true"><Sparkles :size="18" /></span>
           <div>
             <span class="topup-result-label">You get</span>
-            <strong class="topup-result-value tabular">{{ credits === null ? '—' : count(credits) }} <small>AI credits</small></strong>
-            <span class="topup-result-meta">{{ count(offer.creditsPerHkd) }} credits per HK$1 · valid until {{ expires }}</span>
+            <strong class="topup-result-value tabular">{{ credits === null ? '—' : creditText(credits) }} <small>AI credits</small></strong>
+            <span class="topup-result-meta">1 credit = US$1 of AI usage · {{ creditText(offer.unitsPerHkd, 6) }} credits per HK$1 · valid until {{ expires }}</span>
           </div>
         </div>
       </div>

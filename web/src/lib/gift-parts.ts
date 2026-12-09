@@ -1,4 +1,5 @@
 // Plain-language descriptions of gift contents, for the store (custom products) and the person's gift history.
+import { credits } from './credits';
 import { count, dateOnly, resetKindLabels } from './format';
 
 export type GiftPart = { kind: string; state?: string; app_ids?: string[]; units?: number; bytes?: number; count?: number; reset_kind?: string;
@@ -11,7 +12,7 @@ const validity = (part: GiftPart) => typeof part.expires_in_days === 'number' ? 
 export function describeGiftPart(part: GiftPart, appName: (id: string) => string = id => id) {
   switch (part.kind) {
     case 'lifetime_apps': return 'Lifetime access to ' + (part.app_ids ?? []).map(appName).join(', ');
-    case 'credits': return `${count(part.units ?? 0)} AI credits${validity(part)}`;
+    case 'credits': return `${credits(part.units)} AI credits${validity(part)}`;
     case 'storage': return `${size(part.bytes ?? 0)} of storage${validity(part) || ', permanent'}`;
     case 'reset_cards': return `${part.count} ${resetKindLabels[part.reset_kind ?? ''] ?? ''} reset card${part.count === 1 ? '' : 's'}${validity(part)}`;
     case 'immediate_reset': return 'A usage reset';

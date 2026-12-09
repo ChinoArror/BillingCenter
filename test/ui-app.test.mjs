@@ -54,10 +54,10 @@ test('login URLs build top-level BFF return_to paths safely', () => {
 test('billing API parsers validate live shapes and sanitize unsafe URLs', () => {
   assert.deepEqual(parseCatalogResponse({ items: [] }), { items: [], topup: null });
   // The credit top-up offer is read only when it is complete and sensible.
-  assert.deepEqual(parseCatalogResponse({ items: [], topup: { currency: 'hkd', min: 30, max: 500, credits_per_hkd: 10, validity_days: 365 } }).topup,
-    { currency: 'hkd', min: 30, max: 500, creditsPerHkd: 10, validityDays: 365 });
-  assert.equal(parseCatalogResponse({ items: [], topup: { currency: 'hkd', min: 600, max: 500, credits_per_hkd: 10, validity_days: 365 } }).topup, null);
-  assert.equal(parseCatalogResponse({ items: [], topup: { currency: 'hkd', min: 30, max: 500, credits_per_hkd: 0.5, validity_days: 365 } }).topup, null);
+  assert.deepEqual(parseCatalogResponse({ items: [], topup: { currency: 'hkd', min: 30, max: 500, units_per_hkd: 128000, validity_days: 365 } }).topup,
+    { currency: 'hkd', min: 30, max: 500, unitsPerHkd: 128000, validityDays: 365 });
+  assert.equal(parseCatalogResponse({ items: [], topup: { currency: 'hkd', min: 600, max: 500, units_per_hkd: 128000, validity_days: 365 } }).topup, null);
+  assert.equal(parseCatalogResponse({ items: [], topup: { currency: 'hkd', min: 30, max: 500, units_per_hkd: 0.5, validity_days: 365 } }).topup, null);
   assert.equal(parseCatalogResponse({ nope: true }), null);
 
   const catalog = parseCatalogResponse({
@@ -392,4 +392,17 @@ test('compiled public/app assets are deterministic, CSP-safe, and coexist with d
   assert.match(html, /href="\/user\/docs"/);
   assert.match(html, /href="\/dev\/docs"/);
   assert.match(html, /https:\/\/accounts\.aryuki\.com\/login/);
+});
+
+test('AI credits are US dollars: amounts convert to millionth units and back without rounding errors', async () => {
+  const { credits, creditsToUnits, unitsToInput, UNITS_PER_CREDIT } = await import('../web/src/lib/credits.ts');
+  assert.equal(UNITS_PER_CREDIT, 1_000_000);
+  assert.equal(creditsToUnits('15.36'), 15_360_000);
+  assert.equal(creditsToUnits(2.5), 2_500_000);
+  assert.equal(creditsToUnits('0.000001'), 1);
+  for (const bad of ['', '0', '-1', '1.0000001', 'abc', '1e3', null]) assert.equal(creditsToUnits(bad), null, String(bad));
+  assert.equal(unitsToInput(2_500_000), '2.5');
+  assert.equal(credits(15_360_000), (15.36).toLocaleString(undefined, { maximumFractionDigits: 2 }));
+  assert.equal(credits(1), '< 0.01', 'a tiny balance is not shown as nothing');
+  assert.equal(credits(0), '0');
 });

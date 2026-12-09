@@ -3,7 +3,7 @@ import test from 'node:test';
 import { runGeneration } from '../src/ai/gateway.mjs';
 
 const model = { model_code:'text-fixture', provider_model:'gemini-fixture', max_input_bytes:512,
-  max_output_tokens:64, reserve_units:500, rate_rpm:20, rate_tpm:2000, rate_rpd:100, project_code:'fixture' };
+  max_output_tokens:64, reserve_units:500, input_cost_per_mtok:1_000_000, output_cost_per_mtok:1_000_000, rate_rpm:20, rate_tpm:2000, rate_rpd:100, project_code:'fixture' };
 const input = { input:'fixture input', model_code:model.model_code, operation_id:'fixture-test-ai-01' };
 const frame = value => `data: ${JSON.stringify(value)}\n\n`;
 

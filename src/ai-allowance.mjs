@@ -1,5 +1,5 @@
 // AI allowance assignment. A subscription plan may carry an allowance for the 5-hour and weekly windows, measured in
-// weighted usage units (the unit the quota object admits and settles; see docs "AI usage units"). The person's quota
+// micro-dollars of AI usage (1 AI credit = US$1 = 1,000,000 units; the unit the quota object admits and settles). The person's quota
 // object holds one allowance at a time, so this module derives it from the person's active subscription
 // entitlements and pushes it with a monotonically increasing version:
 //   - no active allowance-bearing subscription        -> 0 / 0 (allowance not included)

@@ -1,10 +1,11 @@
 <script setup lang="ts">
 // The platform Owner account has default access to every App. Its AI allowance (fixed 5-hour and weekly windows, in
-// usage units) and storage capacity are set here; they apply to the Owner's own use of Apps and Billing AI.
+// US dollars of AI usage; see lib/credits) and storage capacity are set here; they apply to the Owner's own use of Apps and Billing AI.
 import { onMounted, ref } from 'vue';
 import { adminGet, adminSend, describeError } from '../lib/admin-api';
 import { bytes, dateTime } from '../lib/format';
 import { useFieldErrors } from '../lib/forms';
+import { credits, creditsToUnits, unitsToInput } from '../lib/credits';
 import { toast } from '../lib/toast';
 import UiField from './ui/UiField.vue';
 
@@ -23,15 +24,15 @@ async function load() {
   if (!result.ok) { failed.value = describeError(result.code); return; }
   data.value = result.data;
   const s = result.data.settings;
-  form.value = { session: String(s.session_units || ''), weekly: String(s.weekly_units || ''), storageGb: s.storage_bytes ? String(+(s.storage_bytes / GB).toFixed(2)) : '', reason: '' };
+  form.value = { session: unitsToInput(s.session_units), weekly: unitsToInput(s.weekly_units), storageGb: s.storage_bytes ? String(+(s.storage_bytes / GB).toFixed(2)) : '', reason: '' };
 }
 async function save() {
-  const session = form.value.session.trim() === '' ? 0 : Number(form.value.session);
-  const weekly = form.value.weekly.trim() === '' ? 0 : Number(form.value.weekly);
+  const session = form.value.session.trim() === '' || form.value.session.trim() === '0' ? 0 : creditsToUnits(form.value.session) ?? -1;
+  const weekly = form.value.weekly.trim() === '' || form.value.weekly.trim() === '0' ? 0 : creditsToUnits(form.value.weekly) ?? -1;
   const gb = form.value.storageGb.trim() === '' ? 0 : Number(form.value.storageGb);
   const e: Record<string, string> = {};
-  if (!Number.isSafeInteger(session) || session < 0) e.session = 'Enter a whole number of usage units (0 or more).';
-  if (!Number.isSafeInteger(weekly) || weekly < 0) e.weekly = 'Enter a whole number of usage units (0 or more).';
+  if (session < 0) e.session = 'Enter a US$ amount (0 or more), for example 5.';
+  if (weekly < 0) e.weekly = 'Enter a US$ amount (0 or more), for example 40.';
   else if (session > weekly) e.session = 'The 5-hour allowance can’t be larger than the weekly allowance.';
   if (!(gb >= 0) || gb > 102400) e.storage = 'Enter 0–102,400 GB.';
   if (form.value.reason.trim().length < 3) e.reason = 'Enter an audit reason of at least 3 characters.';
@@ -56,15 +57,15 @@ onMounted(load);
       <template v-if="data">
         <div class="kv-grid">
           <div class="kv-row"><span>AI allowance in effect</span><span>{{ data.applied && data.applied.state === 'applied' && (data.applied.session_units || data.applied.weekly_units)
-            ? `${data.applied.session_units.toLocaleString()} units per 5 hours · ${data.applied.weekly_units.toLocaleString()} per week` : 'None' }}</span></div>
+            ? `US$${credits(data.applied.session_units, 6)} per 5 hours · US$${credits(data.applied.weekly_units, 6)} per week` : 'None' }}</span></div>
           <div class="kv-row"><span>Storage</span><span>{{ bytes(data.storage.used_bytes) }} used of {{ data.storage.limit_bytes ? bytes(data.storage.limit_bytes) : 'none' }}</span></div>
           <div v-if="data.settings.updated_at" class="kv-row"><span>Last change</span><span>{{ dateTime(data.settings.updated_at) }} · {{ data.settings.reason }}</span></div>
         </div>
         <div class="form-grid">
-          <UiField label="5-hour allowance (units)" hint="Usage units per fixed 5-hour window." optional :error="errors.session" v-slot="{ id, describedby, invalid }">
-            <input :id="id" v-model="form.session" class="input" inputmode="numeric" :aria-describedby="describedby" :aria-invalid="invalid"></UiField>
-          <UiField label="Weekly allowance (units)" hint="Usage units per fixed weekly window." optional :error="errors.weekly" v-slot="{ id, describedby, invalid }">
-            <input :id="id" v-model="form.weekly" class="input" inputmode="numeric" :aria-describedby="describedby" :aria-invalid="invalid"></UiField>
+          <UiField label="5-hour allowance (US$)" hint="AI usage per fixed 5-hour window, at provider cost." optional :error="errors.session" v-slot="{ id, describedby, invalid }">
+            <input :id="id" v-model="form.session" class="input" inputmode="decimal" placeholder="US$" :aria-describedby="describedby" :aria-invalid="invalid"></UiField>
+          <UiField label="Weekly allowance (US$)" hint="AI usage per fixed weekly window." optional :error="errors.weekly" v-slot="{ id, describedby, invalid }">
+            <input :id="id" v-model="form.weekly" class="input" inputmode="decimal" placeholder="US$" :aria-describedby="describedby" :aria-invalid="invalid"></UiField>
           <UiField label="Storage (GB)" hint="Shared across Apps." optional :error="errors.storage" v-slot="{ id, describedby, invalid }">
             <input :id="id" v-model="form.storageGb" class="input" inputmode="decimal" :aria-describedby="describedby" :aria-invalid="invalid"></UiField>
         </div>

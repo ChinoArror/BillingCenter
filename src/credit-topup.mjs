@@ -1,7 +1,8 @@
 // AI credit top-up (plan Phase 2): one product; the customer chooses the amount, HKD 30-500 in whole dollars; credits =
 // amount x the rate the owner sets; valid one year; generally not refundable (an administrator can override, audited).
+// Credits are US dollars (1 credit = US$1 = 1,000,000 units): the rate is credit units per HK$1, for example 128205.
 //   Admin  GET  /v1/admin/credit-topup   settings, Stripe product state, sales
-//          POST /v1/admin/credit-topup   {enabled, credits_per_hkd, reason}; turning it on sets up the Stripe Product
+//          POST /v1/admin/credit-topup   {enabled, units_per_hkd, reason}; turning it on sets up the Stripe Product
 // Checkout sends Stripe a price for that session (price_data on the top-up product); the order records the credits and
 // rate quoted. Payment grants one credit lot 'topup:<order>' (idempotent), expiring a year after payment. A full refund
 // withdraws what is left of it.
@@ -35,7 +36,7 @@ export async function topupOffer(env) {
   try { row = await env.DB.prepare(`SELECT s.credits_per_hkd FROM credit_topup_settings s JOIN products p ON p.product_id = ?
     WHERE s.singleton = 1 AND s.enabled = 1 AND s.credits_per_hkd IS NOT NULL AND p.kind = 'credit_topup' AND p.state = 'live'
     AND p.sale_enabled = 1 AND p.stripe_account = ? AND p.stripe_mode = ?`).bind(TOPUP_PRODUCT, env.STRIPE_ACCOUNT_ID ?? '', env.STRIPE_WEBHOOK_MODE ?? '').first(); } catch { row = null; }
-  return row ? { currency: 'hkd', min: TOPUP_MIN, max: TOPUP_MAX, credits_per_hkd: row.credits_per_hkd, validity_days: TOPUP_VALIDITY_DAYS } : null;
+  return row ? { currency: 'hkd', min: TOPUP_MIN, max: TOPUP_MAX, units_per_hkd: row.credits_per_hkd, units_per_credit: 1_000_000, validity_days: TOPUP_VALIDITY_DAYS } : null;
 }
 
 /** Grants the credits of a paid top-up once; marks the order fulfilled. Safe to call again. */
@@ -75,7 +76,7 @@ async function view(env) {
   const sales = await env.DB.prepare(`SELECT count(*) AS orders, COALESCE(SUM(unit_amount), 0) AS amount, COALESCE(SUM(topup_credits), 0) AS credits
     FROM orders WHERE product_id = ? AND payment_status = 'paid'`).bind(TOPUP_PRODUCT).first();
   return {
-    enabled: settings?.enabled === 1, credits_per_hkd: settings?.credits_per_hkd ?? null, updated_by: settings?.updated_by ?? null, updated_at: settings?.updated_at ?? null,
+    enabled: settings?.enabled === 1, units_per_hkd: settings?.credits_per_hkd ?? null, updated_by: settings?.updated_by ?? null, updated_at: settings?.updated_at ?? null,
     stripe: product?.stripe_product_id && product.stripe_account === env.STRIPE_ACCOUNT_ID && product.stripe_mode === env.STRIPE_WEBHOOK_MODE ? 'ready' : 'not_set_up',
     currency: 'hkd', min: TOPUP_MIN, max: TOPUP_MAX, validity_days: TOPUP_VALIDITY_DAYS, live: Boolean(await topupOffer(env)),
     sales: { orders: sales?.orders ?? 0, amount: sales?.amount ?? 0, credits: sales?.credits ?? 0 },
@@ -109,7 +110,7 @@ export async function creditTopupAdmin(request, env, principal, stripe = stripeC
   const body = await readJsonBody(request, 2048);
   if (!validReason(body?.reason)) return apiError('reason_required', 400);
   if (typeof body?.enabled !== 'boolean') return apiError('invalid_topup_settings', 400);
-  const rate = body.credits_per_hkd ?? null;
+  const rate = body.units_per_hkd ?? null;
   if (rate !== null && !(Number.isSafeInteger(rate) && rate >= 1 && rate <= 1_000_000)) return apiError('invalid_topup_rate', 400);
   if (body.enabled && rate === null) return apiError('topup_rate_required', 400);
   if (body.enabled) {
@@ -120,6 +121,6 @@ export async function creditTopupAdmin(request, env, principal, stripe = stripeC
   await env.DB.prepare('UPDATE credit_topup_settings SET enabled = ?, credits_per_hkd = ?, updated_by = ?, updated_at = unixepoch() WHERE singleton = 1')
     .bind(body.enabled ? 1 : 0, rate, principal.userUuid).run();
   await audit(env, principal.userUuid, 'credit_topup.update', body.reason.trim(),
-    { before: { enabled: before?.enabled === 1, credits_per_hkd: before?.credits_per_hkd ?? null }, after: { enabled: body.enabled, credits_per_hkd: rate } });
+    { before: { enabled: before?.enabled === 1, units_per_hkd: before?.credits_per_hkd ?? null }, after: { enabled: body.enabled, units_per_hkd: rate } });
   return json(await view(env));
 }

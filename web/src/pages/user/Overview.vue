@@ -4,6 +4,7 @@ import { ArrowRight, CreditCard, Gauge, LayoutGrid, RefreshCcw, ShieldCheck, Spa
 import { useResource } from '../../lib/resource';
 import { accountOrigin } from '../../lib/session';
 import { count, dateOnly, money, relative } from '../../lib/format';
+import { credits } from '../../lib/credits';
 import AppIdentity from '../../components/AppIdentity.vue';
 import StatusBadge from '../../components/ui/StatusBadge.vue';
 
@@ -68,7 +69,7 @@ onMounted(async () => {
     <a class="value-card" :href="base + '/usage'" style="text-decoration:none;color:inherit">
       <h2><Sparkles :size="16" aria-hidden="true" />Extra AI credits</h2>
       <span v-if="usage.state.value === 'loading'" class="skeleton" style="height:36px;width:100px" />
-      <template v-else-if="usage.data.value"><span class="value-big">{{ count(usage.data.value.extra_credits.available) }}</span><span class="value-sub">Kept separately; plan resets never clear them</span></template>
+      <template v-else-if="usage.data.value"><span class="value-big">{{ credits(usage.data.value.extra_credits.available) }}</span><span class="value-sub">Kept separately; plan resets never clear them</span></template>
       <span v-else class="value-sub">Unavailable right now</span>
     </a>
     <a class="value-card" :href="base + '/subscriptions'" style="text-decoration:none;color:inherit">

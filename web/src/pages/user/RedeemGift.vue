@@ -5,6 +5,7 @@ import { Gift } from '@lucide/vue';
 import { adminSend, describeError } from '../../lib/admin-api';
 import { useResource } from '../../lib/resource';
 import { count, dateOnly, resetKindLabels } from '../../lib/format';
+import { credits } from '../../lib/credits';
 import { toast } from '../../lib/toast';
 import PageHeader from '../../components/ui/PageHeader.vue';
 import UiField from '../../components/ui/UiField.vue';
@@ -29,7 +30,7 @@ const size = (bytes: number) => bytes >= 1024 ** 3 ? (bytes / 1024 ** 3).toFixed
 function describe(part: Part) {
   switch (part.kind) {
     case 'lifetime_apps': return (part.app_ids ?? []).map(id => appNames.value[id] ?? id).join(', ');
-    case 'credits': return `${count(part.units ?? 0)} AI credits${part.expires_at ? ' (until ' + dateOnly(part.expires_at) + ')' : ''}`;
+    case 'credits': return `${credits(part.units)} AI credits${part.expires_at ? ' (until ' + dateOnly(part.expires_at) + ')' : ''}`;
     case 'storage': return `${size(part.bytes ?? 0)} storage${part.expires_at ? ' (until ' + dateOnly(part.expires_at) + ')' : ''}`;
     case 'reset_cards': return `${part.count} ${resetKindLabels[part.reset_kind ?? ''] ?? ''} reset card${part.count === 1 ? '' : 's'}`;
     case 'immediate_reset': return 'A usage reset';

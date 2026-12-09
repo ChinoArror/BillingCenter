@@ -91,18 +91,19 @@ function fixture() {
 const limits = { provider_model: 'gemini-fixture-flash', rate_rpm: 10, rate_tpm: 100000, rate_rpd: 100, concurrency: 2, daily_token_cap: 1000, daily_cost_cap: null, reason: 'Pool limits' };
 const alias = (code, extra = {}) => ({ model_code: code, label: code.toUpperCase(), provider_model: 'gemini-fixture-flash', max_input_bytes: 4096,
   max_output_tokens: 64, reserve_units: 500, usage_weight: 100, enabled: true, app_ids: null, plan_ids: null,
-  input_cost_per_mtok: null, output_cost_per_mtok: null, expected_version: 0, reason: 'Map alias', ...extra });
+  input_cost_per_mtok: 1_000_000, output_cost_per_mtok: 1_000_000, expected_version: 0, reason: 'Map alias', ...extra });
 
 test('administrators map aliases to upstream models without redeploying; aliases share one provider pool', async () => {
   const gemini = fakeGemini();
   const f = fixture();
   try {
     const admin = await f.login('admin');
+    assert.equal((await admin('/v1/admin/ai/models', alias('gemini-a', { input_cost_per_mtok: null }))).status, 400, 'an alias can be on only with both prices');
     assert.equal((await admin('/v1/admin/ai/models', alias('gemini-a'))).status, 409, 'provider limits first');
     assert.equal((await admin('/v1/admin/ai/limits', { ...limits, concurrency: 0 })).status, 400);
     assert.equal((await admin('/v1/admin/ai/limits', limits)).status, 200);
     assert.equal((await admin('/v1/admin/ai/models', alias('gemini-a'))).status, 201);
-    assert.equal((await admin('/v1/admin/ai/models', alias('gemini-b', { usage_weight: 250 }))).status, 201);
+    assert.equal((await admin('/v1/admin/ai/models', alias('gemini-b', { input_cost_per_mtok: 2_500_000, output_cost_per_mtok: 2_500_000 }))).status, 201);
     assert.equal((await admin('/v1/admin/ai/models', alias('gemini-a'))).status, 409, 'stale version');
     assert.equal((await admin('/v1/admin/ai/models', alias('bad', { provider_model: 'other-model' }))).status, 400);
     // Connectivity check lists only Gemini models that support generateContent; the key never appears.
@@ -117,7 +118,7 @@ test('administrators map aliases to upstream models without redeploying; aliases
     assert.equal(view.provider_limits[0].aliases, 2);
     assert.ok(!JSON.stringify(view).includes('fixture-gemini-key'), 'credential never returned');
 
-    // A user generation through alias B is weighted (40 tokens x 2.5 = 100 units) and shares A's pool.
+    // A user generation through alias B is charged its cost (40 tokens x US$2.50 per million = 100 micro-dollars) and shares A's pool.
     const user = await f.login('user-1');
     await f.env.USER_QUOTA.get('user-1').fetch(new Request('https://quota.internal/plan', { method: 'POST', body: JSON.stringify({ version: 1, session: 5000, weekly: 50000 }) }));
     const generate = (code, op) => user('/v1/ai/generate', { model_code: code, input: 'Hello', operation_id: op }, { 'idempotency-key': op });
@@ -189,22 +190,18 @@ test('provider costs carry an explicit currency; units are reported separately f
   try {
     const admin = await f.login('admin');
     assert.equal((await admin('/v1/admin/ai/limits', limits)).status, 200);
-    // Token prices and cost caps are refused until the owner sets a currency.
-    const priced = await admin('/v1/admin/ai/models', alias('gemini-a', { input_cost_per_mtok: 75000, output_cost_per_mtok: 300000 }));
-    assert.equal(priced.status, 409);
-    assert.equal((await priced.json()).code, 'cost_currency_required');
-    assert.equal((await (await admin('/v1/admin/ai/limits', { ...limits, daily_cost_cap: 50_000_000 })).json()).code, 'cost_currency_required');
+    // AI costs are in US dollars from the start (owner decision): prices and caps are accepted; other currencies are refused.
+    assert.equal((await admin('/v1/admin/ai/models', alias('gemini-a', { input_cost_per_mtok: 75000, output_cost_per_mtok: 300000 }))).status, 201);
+    assert.equal((await admin('/v1/admin/ai/limits', { ...limits, daily_cost_cap: 50_000_000 })).status, 200);
     assert.equal((await admin('/v1/admin/ai/cost-currency', { currency: 'usd', reason: 'Provider invoices' })).status, 400, 'ISO 4217 upper-case code');
     assert.equal((await admin('/v1/admin/ai/cost-currency', { currency: 'USD' })).status, 400, 'audit reason required');
     assert.equal((await admin('/v1/admin/ai/cost-currency', { currency: 'USD', reason: 'Provider invoices in USD' })).status, 200);
-    assert.equal((await admin('/v1/admin/ai/models', alias('gemini-a', { input_cost_per_mtok: 75000, output_cost_per_mtok: 300000 }))).status, 201);
-    assert.equal((await admin('/v1/admin/ai/limits', { ...limits, daily_cost_cap: 50_000_000 })).status, 200);
     // Once costs exist, the currency cannot be switched silently.
     const switched = await admin('/v1/admin/ai/cost-currency', { currency: 'EUR', reason: 'Switch' });
-    assert.equal(switched.status, 409);
-    assert.equal((await switched.json()).code, 'cost_currency_in_use');
+    assert.equal(switched.status, 400);
+    assert.equal((await switched.json()).code, 'cost_currency_fixed_usd');
     const view = await (await admin('/v1/admin/ai/models')).json();
-    assert.deepEqual(view.units, { quota: 'weighted_usage_units', credits: 'weighted_usage_units', cost: 'currency_micros' });
+    assert.deepEqual(view.units, { quota: 'usd_micros', credits: 'usd_micros', cost: 'usd_micros' });
     assert.equal(view.cost_settings.currency, 'USD');
     assert.equal(view.provider_limits[0].daily_cost_cap, 50_000_000, 'stored as micro-units of USD');
     assert.deepEqual(view.recent_24h, { succeeded: 0, failed: 0, unknown: 0, last_bucket: null }, 'no requests: health unknown, not healthy');

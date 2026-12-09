@@ -7,6 +7,7 @@ import { askReason } from '../../lib/confirm';
 import { hasScope } from '../../lib/session';
 import { count, dateInputToEpoch, dateOnly, dateTime, resetKindHelp, resetKindLabels, todayInput } from '../../lib/format';
 import { personName, resolvePeople } from '../../lib/people';
+import { credits, creditsToUnits, unitsToInput } from '../../lib/credits';
 import { loadApps, loadMeters, appName, type AdminApp, type Meter } from '../../lib/admin-data';
 import { useResource } from '../../lib/resource';
 import { toast } from '../../lib/toast';
@@ -65,7 +66,7 @@ const key = ref('');
 const template = ref<Template | null>(null);
 const noExpiry = (): Expiry => ({ mode: 'none', date: '', days: null });
 const blank = () => ({ recipients: [] as string[], parts: { apps: false, credits: false, storage: false, cards: false, reset: false, meter: false },
-  appIds: [] as string[], credits: null as number | null, creditsExpiry: noExpiry(), storageAmount: null as number | null, storageUnit: 'GB', storageExpiry: noExpiry(),
+  appIds: [] as string[], credits: '' as string, creditsExpiry: noExpiry(), storageAmount: null as number | null, storageUnit: 'GB', storageExpiry: noExpiry(),
   cardKind: 'session', cardCount: 1, cardExpiry: noExpiry(), resetKind: 'session', meterKey: '', meterQuantity: null as number | null, meterExpiry: noExpiry(),
   reason: '', saveAs: false, name: '', delivery: 'now' as 'now' | 'codes' | 'auto', codeCount: 10 as number | null, codeLabel: '', codeExpiry: '',
   triggerKind: 'app_purchase' as Rule['trigger_kind'], triggerApp: '', triggerPlan: '', triggerProduct: '', subscriptionMode: 'first' as 'first' | 'every', maxDeliveries: 100 as number | null,
@@ -108,7 +109,7 @@ const components = computed<Component[]>(() => {
   const f = form.value;
   const out: Component[] = [];
   if (f.parts.apps && f.appIds.length) out.push({ kind: 'lifetime_apps', app_ids: [...f.appIds] });
-  if (f.parts.credits && f.credits) out.push({ kind: 'credits', units: f.credits, ...expiryOf(f.creditsExpiry) });
+  if (f.parts.credits && creditsToUnits(f.credits)) out.push({ kind: 'credits', units: creditsToUnits(f.credits)!, ...expiryOf(f.creditsExpiry) });
   if (f.parts.storage && f.storageAmount) out.push({ kind: 'storage', bytes: Math.round(f.storageAmount * (f.storageUnit === 'GB' ? 1024 ** 3 : 1024 ** 2)), ...expiryOf(f.storageExpiry) });
   if (f.parts.cards) out.push({ kind: 'reset_cards', reset_kind: f.cardKind, count: f.cardCount, ...expiryOf(f.cardExpiry) });
   if (f.parts.reset) out.push({ kind: 'immediate_reset', reset_kind: f.resetKind });
@@ -123,7 +124,7 @@ function fromComponents(items: Component[]) {
   const f = blank();
   for (const c of items) {
     if (c.kind === 'lifetime_apps') { f.parts.apps = true; f.appIds = [...(c.app_ids as string[])]; }
-    if (c.kind === 'credits') { f.parts.credits = true; f.credits = c.units as number; f.creditsExpiry = expiryFrom(c); }
+    if (c.kind === 'credits') { f.parts.credits = true; f.credits = unitsToInput(c.units as number); f.creditsExpiry = expiryFrom(c); }
     if (c.kind === 'storage') {
       const bytes = c.bytes as number; const gb = bytes % 1024 ** 3 === 0;
       f.parts.storage = true; f.storageUnit = gb ? 'GB' : 'MB'; f.storageAmount = bytes / (gb ? 1024 ** 3 : 1024 ** 2); f.storageExpiry = expiryFrom(c);
@@ -143,7 +144,7 @@ function storageText(bytes: number) {
 function describe(c: Component) {
   switch (c.kind) {
     case 'lifetime_apps': return `Lifetime access to ${(c.app_ids as string[]).map(id => appName(apps.value, id)).join(', ')}`;
-    case 'credits': return `${count(c.units as number)} extra AI credits${expiryText(c)}`;
+    case 'credits': return `${credits(c.units as number)} extra AI credits${expiryText(c)}`;
     case 'storage': return `${storageText(c.bytes as number)} extra storage${expiryText(c, ', permanent')}`;
     case 'reset_cards': return `${c.count} × ${resetKindLabels[c.reset_kind as string]} card${(c.count as number) === 1 ? '' : 's'}${expiryText(c, '')}`;
     case 'immediate_reset': return `${resetKindLabels[c.reset_kind as string]} applied immediately`;
@@ -164,7 +165,7 @@ function validateContents() {
   const f = form.value; const e: Record<string, string> = {};
   if (!selectedParts.value) e.parts = 'Choose at least one thing to give.';
   if (f.parts.apps && !f.appIds.length) e.apps = 'Choose at least one lifetime App.';
-  if (f.parts.credits && !(Number.isSafeInteger(f.credits) && (f.credits ?? 0) > 0)) e.credits = 'Enter a whole number of credits greater than 0.';
+  if (f.parts.credits && !creditsToUnits(f.credits)) e.credits = 'Enter an amount greater than 0, for example 5 or 2.50 (1 credit = US$1).';
   if (f.parts.credits && expiryError(f.creditsExpiry)) e.creditsExpiry = expiryError(f.creditsExpiry);
   if (f.parts.storage && !((f.storageAmount ?? 0) > 0)) e.storage = 'Enter an amount greater than 0.';
   if (f.parts.storage && expiryError(f.storageExpiry)) e.storageExpiry = expiryError(f.storageExpiry);
@@ -385,7 +386,7 @@ function effectText(part: RevokePart) {
     case 'lifetime_apps': return e.apps?.length ? e.apps.map((app: { app_id: string; keeps_access: boolean }) => app.keeps_access
       ? `${appName(apps.value, app.app_id)}: keeps access (owned another way)` : `Access to ${appName(apps.value, app.app_id)} ends`).join('; ') : 'Nothing to reclaim.';
     case 'credits': return e.expired ? 'Already expired; nothing left to reclaim.'
-      : `${count(e.reclaimed)} unused credits withdrawn; ${count(e.used)} used stay used${e.in_use ? `; ${count(e.in_use)} held by a request in progress are forfeited when it finishes` : ''}.`;
+      : `${credits(e.reclaimed)} unused credits withdrawn; ${credits(e.used)} used stay used${e.in_use ? `; ${credits(e.in_use)} held by a request in progress are forfeited when it finishes` : ''}.`;
     case 'storage': return !e.ended ? 'Already ended; nothing to reclaim.'
       : `The ${storageText(e.bytes)} grant ends: limit ${storageText(e.limit_before)} → ${storageText(e.limit_after)}${e.used_bytes !== null && e.used_bytes !== undefined ? `, using ${storageText(e.used_bytes)}` : ''}.`;
     case 'reset_cards': return `${e.cancelled} unused card${e.cancelled === 1 ? '' : 's'} cancelled; ${e.used} already used.`;
@@ -645,7 +646,7 @@ onMounted(async () => {
         <section class="form-section">
           <label class="check"><input v-model="form.parts.credits" type="checkbox"><span class="check-copy"><strong>Extra AI credits</strong><small>Separate from plan allowances; plan resets never clear them.</small></span></label>
           <div v-if="form.parts.credits" class="form-grid">
-            <UiField label="Credits" hint="Whole number, for example 1000." required :error="errors.credits" v-slot="{ id, describedby, invalid }"><input :id="id" v-model.number="form.credits" class="input" type="number" min="1" step="1" inputmode="numeric" :aria-describedby="describedby" :aria-invalid="invalid"></UiField>
+            <UiField label="Credits" hint="1 credit = US$1 of AI usage. Up to 6 decimals, for example 2.50." required :error="errors.credits" v-slot="{ id, describedby, invalid }"><input :id="id" v-model="form.credits" class="input" inputmode="decimal" placeholder="For example 5" :aria-describedby="describedby" :aria-invalid="invalid"></UiField>
             <UiField label="Expires" hint="Dates end at 23:59 UTC." optional :error="errors.creditsExpiry"><ExpiryInput v-model="form.creditsExpiry" label="Credits expire on" :invalid="!!errors.creditsExpiry" /></UiField>
           </div>
         </section>
