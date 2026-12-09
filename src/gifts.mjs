@@ -79,10 +79,11 @@ export async function createGift(env, { commandKey, targetUuid, operator, reason
     env.DB.prepare(`INSERT INTO admin_gifts (gift_id,command_key,target_uuid,operator,reason,source,state,fingerprint,template_id,template_version,send_id)
       VALUES (?,?,?,?,?,?,'pending',?,?,?,?)`).bind(giftId, commandKey, targetUuid, operator, reason, source, fingerprint,
       meta.templateId ?? null, meta.templateVersion ?? null, meta.sendId ?? null),
+    env.DB.prepare('UPDATE admin_gifts SET origin_ref = ? WHERE gift_id = ?').bind(meta.originRef ?? null, giftId),
     ...components.map((component, ordinal) => env.DB.prepare(`INSERT INTO admin_gift_components (gift_id,ordinal,kind,payload_json,state)
       VALUES (?,?,?,?,'pending')`).bind(giftId, ordinal, component.kind, JSON.stringify(component))),
     env.DB.prepare(`INSERT INTO billing_admin_audit (id,actor,action,subject,target,reason,detail_json) VALUES (?,?,?,?,?,?,?)`)
-      .bind(crypto.randomUUID(), operator, source === 'admin_gift' ? 'gift.create' : 'gift.registration', targetUuid, giftId, reason,
+      .bind(crypto.randomUUID(), operator, { admin_gift: 'gift.create', gift_code: 'gift.code', gift_rule: 'gift.rule', gift_product: 'gift.product' }[source] ?? 'gift.registration', targetUuid, giftId, reason,
         JSON.stringify({ components: components.map(item => item.kind) })),
   ];
   try { await env.DB.batch(writes); }

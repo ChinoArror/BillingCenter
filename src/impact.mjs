@@ -36,13 +36,13 @@ export async function appImpact(env, appId) {
       FROM orders WHERE app_id = ? AND stripe_account = ? AND stripe_mode = ?`).bind(appId, account, mode).first(),
     db.prepare(`SELECT product_id, kind, state, sale_enabled, generation FROM products WHERE app_id = ? ORDER BY product_id LIMIT 50`).bind(appId).all(),
     db.prepare(`SELECT plan_id, name, state FROM subscription_plans WHERE app_id = ? ORDER BY position, plan_id LIMIT 50`).bind(appId).all(),
-    db.prepare(`SELECT c.campaign_id, c.label, c.enabled, c.benefits_json FROM signup_gift_campaigns c
-      WHERE c.version = (SELECT MAX(version) FROM signup_gift_campaigns WHERE campaign_id = c.campaign_id)`).bind().all(),
+    db.prepare(`SELECT t.template_id, t.name, v.components_json FROM gift_templates t
+      JOIN gift_template_versions v ON v.template_id = t.template_id AND v.version = t.current_version WHERE t.state = 'active'`).bind().all(),
     db.prepare(`SELECT g.gift_id, gc.payload_json FROM admin_gift_components gc JOIN admin_gifts g USING (gift_id)
       WHERE gc.state IN ('pending','failed') AND g.state <> 'fulfilled' LIMIT 500`).bind().all(),
     db.prepare(`SELECT COUNT(DISTINCT user_uuid) AS users, COALESCE(SUM(bytes), 0) AS bytes FROM storage_allocation_projection WHERE app_id = ?`).bind(appId).first(),
   ]);
-  const enabledCampaigns = campaigns.results.filter(row => row.enabled === 1 && mentionsApp(row.benefits_json, appId));
+  const savedGifts = campaigns.results.filter(row => mentionsApp(row.components_json, appId));
   const pendingGifts = new Set(gifts.results.filter(row => mentionsApp(row.payload_json, appId)).map(row => row.gift_id));
   const n = value => Number(value ?? 0);
   return {
@@ -53,7 +53,7 @@ export async function appImpact(env, appId) {
     orders: { open_checkouts: n(orders.open), paid_unfulfilled: n(orders.paid_unfulfilled), paid: n(orders.paid) },
     products: products.results.map(row => ({ ...row, sale_enabled: row.sale_enabled === 1 })),
     plans: plans.results,
-    gifts: { signup_campaigns: enabledCampaigns.map(row => ({ campaign_id: row.campaign_id, label: row.label })), pending_admin_gifts: pendingGifts.size },
+    gifts: { saved_gifts: savedGifts.map(row => ({ template_id: row.template_id, name: row.name })), pending_admin_gifts: pendingGifts.size },
     storage: { users: n(storage.users), bytes: n(storage.bytes) },
     generated_at: now,
   };

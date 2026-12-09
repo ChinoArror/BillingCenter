@@ -18,13 +18,12 @@ import { drainStripeInbox } from './stripe/reconcile.mjs';
 import { aiRoute } from './ai/gateway.mjs';
 import { scanQuotaOutboxes } from './quota/project.mjs';
 import { catalogAdmin, catalogPage, readCatalogMedia } from './catalog-presentation.mjs';
-import { fulfillSignupGifts, signupBindingHost, signupGiftService } from './signup-gift-service.mjs';
+import { accountEventService, signupBindingHost } from './account-events.mjs';
 import { privateStorage, storageBindingHost } from './private-storage.mjs';
 import { storageControl, storageControlHost, storageOperationsAdmin, storagePolicyAdmin } from './storage-control.mjs';
 import { registryBindingHost, storageRegistry } from './storage-registry.mjs';
 import { adminDirectory, adminOverview, manageBillingAccess } from './admin.mjs';
 import { meterRoute, operationsAdmin, personalOperations, resetRoute } from './operations.mjs';
-import { registrationGiftsAdmin } from './registration-gifts.mjs';
 import { retryPendingGifts } from './gifts.mjs';
 import { productLifecycleAdmin, resumeProvisioning, runRetirementJobs } from './product-lifecycle.mjs';
 import { impactAdmin } from './impact.mjs';
@@ -32,7 +31,7 @@ import { resumePlanSync, subscriptionAdmin, userSubscriptionsRoute } from './sub
 import { aiAdmin } from './ai/admin.mjs';
 import { ownerAllowanceAdmin } from './owner-allowance.mjs';
 import { supportContactRoute } from './support-contact.mjs';
-import { giftCodeRoute } from './gift-code-redeem.mjs';
+import { giftCodeRoute, retryCodeDeliveries } from './gift-codes.mjs';
 export { ProviderRate } from './ai/provider-rate.mjs';
 export { UserQuota } from './quota/user-quota.mjs';
 const publicDocs = /^(\/(?:dev|user)\/docs)(?:\/(en|ja|zh))?(?:\/([a-z-]+\.html|search\.json))?$/;
@@ -41,7 +40,7 @@ const appAsset = /^\/app\/(?:assets\/[\w.-]+\.(?:js|css)|theme-init\.js|favicon\
 export default {
   async fetch(request, env, ctx) {
     const url = new URL(request.url);
-    if (url.protocol === 'https:' && url.host === signupBindingHost) return signupGiftService(request, env);
+    if (url.protocol === 'https:' && url.host === signupBindingHost) return accountEventService(request, env);
     if (url.protocol === 'https:' && url.host === storageBindingHost && env.ENVIRONMENT !== 'production') return privateStorage(request, env);
     if (url.protocol === 'https:' && url.host === storageControlHost) return await storageControl(url.pathname,request,env) ?? rejectIngress();
     // Auth Center reads the public support contact through its Billing binding (same handler as the public route).
@@ -64,7 +63,6 @@ export default {
       if (response) return response;
     }
     if (url.pathname === '/v1/resets/redeem') return await resetRoute(url.pathname,request,env);
-    if (url.pathname.startsWith('/v1/admin/registration-gifts')) return await registrationGiftsAdmin(url.pathname,request,env,ingress);
     if (url.pathname.startsWith('/v1/admin/subscription')) {
       const response = await subscriptionAdmin(url.pathname,request,env,ingress);
       if (response) return response;
@@ -185,7 +183,6 @@ export default {
     await drainReceipts(env,stripe);
     await reconcileCheckoutOrders(env,stripe);
     await drainRefundCommands(env,stripe);
-    if (env.SIGNUP_GIFT_SERVICE_TOKEN) await fulfillSignupGifts(env.DB);
     if (env.RELEASE_MODE !== 'bootstrap') {
       const now = Math.floor(Date.now() / 1000);
       await env.DB.batch([
@@ -195,6 +192,7 @@ export default {
       await scanQuotaOutboxes(env);
       await retryPendingGifts(env);
       await retryRevocations(env);
+      await retryCodeDeliveries(env);
       await runRetirementJobs(env);
       await resumeProvisioning(env);
       await resumePlanSync(env);

@@ -39,7 +39,9 @@ From the details, **Send a gift** opens the gift form with this person already c
 
 **Saved gifts.** Under **Saved gifts**, create gifts you give often (for example a launch bonus) and use **Send** to give them in a few clicks. **Edit** saves a new version; gifts already given keep the version they were given with. **Archive** stops a saved gift from being sent until you restore it. Use **Days after it’s given** for expiries so every recipient gets the same validity.
 
-**Registration gifts** are given automatically when someone creates an account with an eligible registration code. Configure them under **Registration gifts**; the feature only runs when it is turned on for the deployment.
+**Gift codes.** In **Send a gift**, choose **As codes** under **How to give**: set the **Number of codes** (up to 1000), an optional expiry and a **Label**. Codes always use a saved gift (contents you type are saved under a name). The **Codes** tab (also **Gift codes** in the menu) lists every batch; **View codes** shows each full code with copy, its status and who redeemed it, and **Export** downloads a CSV (code, status, created, redeemed). People redeem a code once on their **Redeem gift code** page; “days after it’s given” counts from that day. Codes are stored encrypted and administrators can view them at any time.
+
+**Revoke a gift.** Select **Revoke** on a gift in **Sent**. Billing first shows what happens now: App access from that gift ends (access from a purchase or another gift stays), unused AI credits and meter units are withdrawn, unused reset cards are cancelled and the storage grant ends; what the person already used stays used, and a usage reset can’t be undone. Add an audit reason and confirm (a recent sign-in is required). For a send to several people you can revoke it for everyone. On the **Codes** tab, **Revoke** disables a batch’s unused codes and withdraws the gifts of redeemed ones; you can also revoke a single code. The person sees a notice in Billing. If revoking storage leaves them over their limit, new uploads are blocked until they are under it; nothing is deleted.
 
 ## Refund an order {#refund}
 

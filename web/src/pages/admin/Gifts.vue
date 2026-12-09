@@ -1,10 +1,10 @@
 <script setup lang="ts">
 import { useFieldErrors } from '../../lib/forms';
-import { computed, onMounted, ref } from 'vue';
-import { Archive, Gift, HardDrive, LayoutGrid, Pencil, Plus, RefreshCcw, RotateCcw, Send, Sparkles, Gauge, Users, Zap } from '@lucide/vue';
+import { computed, onMounted, ref, watch } from 'vue';
+import { Archive, Download, Gift, HardDrive, LayoutGrid, Pencil, Plus, RefreshCcw, RotateCcw, Send, Sparkles, Gauge, Ticket, Users, Zap } from '@lucide/vue';
 import { adminGet, adminSend, commandKey, describeError } from '../../lib/admin-api';
 import { hasScope } from '../../lib/session';
-import { count, dateInputToEpoch, dateOnly, dateTime, resetKindHelp, resetKindLabels } from '../../lib/format';
+import { count, dateInputToEpoch, dateOnly, dateTime, resetKindHelp, resetKindLabels, todayInput } from '../../lib/format';
 import { personName, resolvePeople } from '../../lib/people';
 import { loadApps, loadMeters, appName, type AdminApp, type Meter } from '../../lib/admin-data';
 import { useResource } from '../../lib/resource';
@@ -15,6 +15,8 @@ import EmptyState from '../../components/ui/EmptyState.vue';
 import StatusBadge from '../../components/ui/StatusBadge.vue';
 import UiDrawer from '../../components/ui/UiDrawer.vue';
 import UiModal from '../../components/ui/UiModal.vue';
+import CopyText from '../../components/ui/CopyText.vue';
+import UiDatePicker from '../../components/ui/UiDatePicker.vue';
 import UiField from '../../components/ui/UiField.vue';
 import UiSelect from '../../components/ui/UiSelect.vue';
 import UserPicker from '../../components/ui/UserPicker.vue';
@@ -30,7 +32,15 @@ type Template = { template_id: string; name: string; current_version: number; st
 const list = useResource<{ items: GiftRow[] }>(() => '/v1/admin/gifts');
 const library = useResource<{ items: Template[] }>(() => '/v1/admin/gift-templates?archived=1');
 const canWrite = computed(() => hasScope('grants:write'));
-const tab = ref<'sent' | 'saved'>('sent');
+const startTab = location.pathname.endsWith('/gift-codes') || location.pathname.endsWith('/registration-gifts') || new URLSearchParams(location.search).get('tab') === 'codes' ? 'codes' : 'sent';
+const tab = ref<'sent' | 'saved' | 'codes'>(startTab);
+// /dash/gift-codes (the Gift codes menu item) opens the Codes tab; the page component is shared with /dash/gifts.
+const props = defineProps<{ area?: string }>();
+watch(() => props.area, area => { if (area === 'gift-codes' || area === 'registration-gifts') tab.value = 'codes'; else if (area === 'gifts' && tab.value === 'codes') tab.value = 'sent'; });
+type Batch = { batch_id: string; label: string; template_name: string | null; template_version: number; code_count: number; expires_at: number | null; state: 'active' | 'revoked';
+  created_at: number; available: number; redeemed: number; revoked: number };
+type Code = { code_id: string; code: string | null; state: 'available' | 'redeemed' | 'revoked'; redeemed_by: string | null; redeemed_at: number | null; gift_state: string | null };
+const batches = useResource<{ items: Batch[] }>(() => '/v1/admin/gift-codes');
 const apps = ref<AdminApp[]>([]);
 const meters = ref<Meter[]>([]);
 const filter = ref<'all' | 'fulfilled' | 'attention'>('all');
@@ -48,7 +58,7 @@ const noExpiry = (): Expiry => ({ mode: 'none', date: '', days: null });
 const blank = () => ({ recipients: [] as string[], parts: { apps: false, credits: false, storage: false, cards: false, reset: false, meter: false },
   appIds: [] as string[], credits: null as number | null, creditsExpiry: noExpiry(), storageAmount: null as number | null, storageUnit: 'GB', storageExpiry: noExpiry(),
   cardKind: 'session', cardCount: 1, cardExpiry: noExpiry(), resetKind: 'session', meterKey: '', meterQuantity: null as number | null, meterExpiry: noExpiry(),
-  reason: '', saveAs: false, name: '' });
+  reason: '', saveAs: false, name: '', delivery: 'now' as 'now' | 'codes', codeCount: 10 as number | null, codeLabel: '', codeExpiry: '' });
 const form = ref(blank());
 const initial = ref('');
 const kindIcons: Record<string, unknown> = { lifetime_apps: LayoutGrid, credits: Sparkles, storage: HardDrive, reset_cards: RefreshCcw, immediate_reset: Zap, meter: Gauge };
@@ -62,7 +72,8 @@ const meterOptions = computed(() => activeMeters.value.map(meter => ({ value: me
 const kindOptions = Object.entries(resetKindLabels).map(([value, label]) => ({ value, label, hint: resetKindHelp[value] }));
 const dirty = computed(() => open.value && JSON.stringify(form.value) !== initial.value);
 const selectedParts = computed(() => Object.values(form.value.parts).filter(Boolean).length);
-const steps = computed(() => mode.value === 'save' ? ['What to give', 'Name and save'] : ['What to give', 'How to give', 'Review and send']);
+const steps = computed(() => mode.value === 'save' ? ['What to give', 'Name and save'] : ['What to give', 'How to give', form.value.delivery === 'codes' ? 'Review and create' : 'Review and send']);
+const asCodes = computed(() => mode.value === 'send' && form.value.delivery === 'codes');
 const fixedContents = computed(() => mode.value === 'send' && !!template.value);
 
 const expiryOf = (e: Expiry) => e.mode === 'date' ? { expires_at: dateInputToEpoch(e.date) } : e.mode === 'days' ? { expires_in_days: e.days } : { expires_at: null };
@@ -142,9 +153,15 @@ const sourceOf = () => template.value
   : { components: components.value };
 async function next() {
   const e: Record<string, string> = step.value === 1 ? validateContents() : {};
-  if (mode.value === 'send' && step.value === 2 && !form.value.recipients.length) e.recipients = 'Choose at least one person.';
+  if (mode.value === 'send' && step.value === 2 && !asCodes.value && !form.value.recipients.length) e.recipients = 'Choose at least one person.';
+  if (asCodes.value && step.value === 2) {
+    if (!(Number.isSafeInteger(form.value.codeCount) && (form.value.codeCount ?? 0) >= 1 && (form.value.codeCount ?? 0) <= 1000)) e.codeCount = 'Create between 1 and 1000 codes.';
+    if (!form.value.codeLabel.trim()) e.codeLabel = 'Give the codes a label, for example “Newsletter December”.';
+  }
   errors.value = e;
   if (Object.keys(e).length) return;
+  // Codes need a saved gift: contents typed here are saved under a name on the review step.
+  if (asCodes.value && step.value === 2) { if (!template.value) form.value.saveAs = true; preview.value = null; step.value++; return; }
   if (mode.value === 'send' && step.value === 2) {
     busy.value = true;
     key.value ||= commandKey('send');
@@ -177,13 +194,25 @@ async function finish() {
     await library.load();
     return;
   }
-  if (form.value.saveAs && !form.value.name.trim()) { errors.value = { name: 'Give the gift a name, or untick saving it.' }; return; }
+  if (form.value.saveAs && !form.value.name.trim()) { errors.value = { name: asCodes.value ? 'Codes need a saved gift: give it a name.' : 'Give the gift a name, or untick saving it.' }; return; }
   busy.value = true;
   let source: Record<string, unknown> = sourceOf();
   if (!template.value && form.value.saveAs) {
     const saved = await saveTemplate(form.value.name, null);
     if (!saved.ok) { busy.value = false; errors.value = { name: describeError(saved.code) }; return; }
     source = { template_id: saved.data.template_id, template_version: saved.data.version };
+  }
+  if (asCodes.value) {
+    key.value ||= commandKey('codes');
+    const made = await adminSend<{ batch_id: string; count: number }>('/v1/admin/gift-codes', 'POST', { command_key: key.value, ...source, count: form.value.codeCount,
+      label: form.value.codeLabel.trim(), expires_at: dateInputToEpoch(form.value.codeExpiry), reason: form.value.reason.trim() });
+    busy.value = false;
+    if (!made.ok) { errors.value = { reason: describeError(made.code) }; return; }
+    toast(`${made.data.count} code${made.data.count === 1 ? '' : 's'} created. You can view and export them at any time.`);
+    open.value = false; tab.value = 'codes';
+    await Promise.all([batches.load(), library.load()]);
+    await viewBatch(made.data.batch_id);
+    return;
   }
   const result = await adminSend<{ delivered: number; total: number }>('/v1/admin/gifts/send', 'POST', { recipients: form.value.recipients, send_key: key.value, reason: form.value.reason.trim(), ...source });
   busy.value = false;
@@ -201,6 +230,37 @@ function begin(newMode: 'send' | 'save', from: Template | null = null, recipient
   initial.value = JSON.stringify(form.value);
   open.value = true;
 }
+// Codes: a batch's full codes are shown on demand (they are stored encrypted); export downloads a CSV.
+const batch = ref<(Batch & { codes: Code[]; viewable: boolean; reason: string }) | null>(null);
+const batchBusy = ref(false);
+async function viewBatch(batchId: string) {
+  batchBusy.value = true;
+  const result = await adminGet<Batch & { codes: Code[]; viewable: boolean; reason: string }>('/v1/admin/gift-codes/' + batchId);
+  batchBusy.value = false;
+  if (!result.ok) { toast(describeError(result.code), 'error'); return; }
+  batch.value = result.data;
+  resolvePeople(result.data.codes.map(code => code.redeemed_by).filter((id): id is string => !!id));
+}
+const codeRevoke = ref<{ batchId: string; code: Code | null; label: string } | null>(null);
+const codeReason = ref('');
+const codeError = ref('');
+function startCodeRevoke(batchId: string, label: string, code: Code | null = null) { codeRevoke.value = { batchId, code, label }; codeReason.value = ''; codeError.value = ''; }
+async function confirmCodeRevoke() {
+  const target = codeRevoke.value;
+  if (!target) return;
+  if (codeReason.value.trim().length < 3) { codeError.value = 'Enter an audit reason of at least 3 characters.'; return; }
+  busy.value = true;
+  const path = target.code ? `/v1/admin/gift-codes/${target.batchId}/codes/${target.code.code_id}/revoke` : `/v1/admin/gift-codes/${target.batchId}/revoke`;
+  const result = await adminSend<{ disabled?: number; gift_revoked?: number; outcome?: string }>(path, 'POST', { reason: codeReason.value.trim() });
+  busy.value = false;
+  if (!result.ok) { codeError.value = describeError(result.code); return; }
+  toast(target.code ? (result.data.outcome === 'disabled' ? 'Code disabled.' : 'Code revoked; the gift it gave was withdrawn.')
+    : `Codes revoked: ${result.data.disabled ?? 0} unused disabled, ${result.data.gift_revoked ?? 0} redeemed gifts withdrawn.`);
+  codeRevoke.value = null;
+  await batches.load();
+  if (batch.value?.batch_id === target.batchId) await viewBatch(target.batchId);
+}
+
 async function setState(item: Template, action: 'archive' | 'restore') {
   const result = await adminSend(`/v1/admin/gift-templates/${item.template_id}/${action}`, 'POST', { reason: action === 'archive' ? 'Saved gift no longer offered' : 'Saved gift offered again' });
   if (result.ok) toast(action === 'archive' ? `“${item.name}” archived. It can’t be sent until restored.` : `“${item.name}” restored.`);
@@ -261,7 +321,7 @@ async function retry(id: string) {
   await list.load();
 }
 onMounted(async () => {
-  await Promise.all([list.load(), library.load()]);
+  await Promise.all([list.load(), library.load(), batches.load()]);
   resolvePeople((list.data.value?.items ?? []).map(row => row.target_uuid));
   const [appList, meterList] = await Promise.allSettled([loadApps(), canWrite.value ? loadMeters() : Promise.resolve([])]);
   if (appList.status === 'fulfilled') apps.value = appList.value;
@@ -278,6 +338,7 @@ onMounted(async () => {
   </PageHeader>
   <nav class="tabs" role="tablist" aria-label="Gift sections" style="margin-bottom:16px">
     <button type="button" class="tab" role="tab" :aria-selected="tab === 'sent'" @click="tab = 'sent'">Sent</button>
+    <button type="button" class="tab" role="tab" :aria-selected="tab === 'codes'" @click="tab = 'codes'">Codes</button>
     <button type="button" class="tab" role="tab" :aria-selected="tab === 'saved'" @click="tab = 'saved'">Saved gifts<span v-if="activeCount" class="badge" style="margin-left:6px">{{ activeCount }}</span></button>
   </nav>
 
@@ -309,6 +370,29 @@ onMounted(async () => {
           <td class="actions"><span class="row" style="justify-content:flex-end;flex-wrap:nowrap">
             <button v-if="canWrite && (gift.state === 'pending' || gift.state === 'partial_failure')" type="button" class="btn btn-secondary btn-sm" @click="retry(gift.gift_id)">Retry</button>
             <button v-if="canWrite && gift.state !== 'revoked'" type="button" class="btn btn-ghost btn-sm" :aria-label="'Revoke gift for ' + personName(gift.target_uuid)" @click="startRevoke(gift)">{{ gift.state === 'revoking' ? 'Finish revoking' : 'Revoke' }}</button>
+          </span></td>
+        </tr></tbody></table></div>
+    </StateView>
+  </template>
+
+  <template v-else-if="tab === 'codes'">
+    <StateView :state="batches.state.value" :error="batches.error.value" :has-data="!!batches.data.value" label="gift codes" @retry="batches.load">
+      <EmptyState v-if="!batches.data.value?.items.length" :icon="Ticket" title="No gift codes yet" description="Create codes for a saved gift with Send a gift → As codes. People redeem them on their Redeem gift code page; each code works once.">
+        <button v-if="canWrite" type="button" class="btn btn-primary" @click="begin('send'); form.delivery = 'codes'">Create codes</button>
+      </EmptyState>
+      <div v-else class="table-wrap"><table class="table">
+        <thead><tr><th>Codes</th><th>Gift</th><th>Redeemed</th><th>Expires</th><th>Created</th><th>Status</th><th class="actions"><span class="sr-only">Actions</span></th></tr></thead>
+        <tbody><tr v-for="item in batches.data.value.items" :key="item.batch_id">
+          <td><div class="cell-main"><strong>{{ item.label }}</strong><span class="subtle-text">{{ count(item.code_count) }} codes</span></div></td>
+          <td>{{ item.template_name ?? '—' }} <span class="subtle-text">v{{ item.template_version }}</span></td>
+          <td class="tabular">{{ count(item.redeemed) }} of {{ count(item.code_count) }}<span v-if="item.revoked" class="subtle-text" style="display:block">{{ count(item.revoked) }} revoked</span></td>
+          <td class="nowrap subtle-text">{{ item.expires_at ? dateOnly(item.expires_at) : 'No expiry' }}</td>
+          <td class="nowrap subtle-text">{{ dateTime(item.created_at) }}</td>
+          <td><StatusBadge :status="item.state === 'revoked' ? 'revoked' : item.expires_at && item.expires_at * 1000 < Date.now() ? 'expired' : 'active'" /></td>
+          <td class="actions"><span class="row" style="justify-content:flex-end;flex-wrap:nowrap">
+            <button v-if="canWrite" type="button" class="btn btn-secondary btn-sm" :aria-label="'View codes ' + item.label" @click="viewBatch(item.batch_id)">View codes</button>
+            <a v-if="canWrite" class="btn btn-ghost btn-sm" :href="'/v1/admin/gift-codes/' + item.batch_id + '/export'" :aria-label="'Export codes ' + item.label"><Download :size="13" aria-hidden="true" />Export</a>
+            <button v-if="canWrite && item.state === 'active'" type="button" class="btn btn-ghost btn-sm" :aria-label="'Revoke codes ' + item.label" @click="startCodeRevoke(item.batch_id, item.label)">Revoke</button>
           </span></td>
         </tr></tbody></table></div>
     </StateView>
@@ -356,6 +440,33 @@ onMounted(async () => {
     <template #footer>
       <button type="button" class="btn btn-secondary" :disabled="revokeBusy" @click="revoking = null">Cancel</button>
       <button type="button" class="btn btn-danger" :disabled="revokeBusy || !revokePreview" @click="confirmRevoke"><span v-if="revokeBusy" class="spinner" aria-hidden="true" />{{ revokeAll ? 'Revoke for ' + revoking?.send_size + ' people' : 'Revoke gift' }}</button>
+    </template>
+  </UiModal>
+
+  <UiDrawer :open="!!batch" size="lg" :title="'Codes · ' + (batch?.label ?? '')" :description="batch ? `${batch.template_name ?? 'Gift'} v${batch.template_version} · ${batch.expires_at ? 'expires ' + dateOnly(batch.expires_at) : 'no expiry'}` : ''" @close="batch = null">
+    <template v-if="batch">
+      <p v-if="!batch.viewable" class="callout" data-tone="warning">Codes can’t be shown right now (the code key is not configured). Redeeming still works.</p>
+      <div class="row" style="justify-content:space-between"><span class="subtle-text">{{ count(batch.codes.filter(c => c.state === 'redeemed').length) }} redeemed · {{ count(batch.codes.filter(c => c.state === 'available').length) }} unused · {{ count(batch.codes.filter(c => c.state === 'revoked').length) }} revoked</span>
+        <a class="btn btn-secondary btn-sm" :href="'/v1/admin/gift-codes/' + batch.batch_id + '/export'"><Download :size="13" aria-hidden="true" />Export CSV</a></div>
+      <div class="table-wrap"><table class="table">
+        <thead><tr><th>Code</th><th>Status</th><th>Redeemed by</th><th class="actions"><span class="sr-only">Actions</span></th></tr></thead>
+        <tbody><tr v-for="code in batch.codes" :key="code.code_id">
+          <td><CopyText v-if="code.code" :value="code.code" :display="code.code" :label="'Copy code ' + code.code" /><span v-else class="subtle-text">Hidden</span></td>
+          <td><StatusBadge :status="code.state === 'redeemed' && code.gift_state === 'revoked' ? 'revoked' : code.state" :label="code.state === 'available' ? 'Unused' : code.state === 'redeemed' ? (code.gift_state === 'revoked' ? 'Withdrawn' : 'Redeemed') : 'Revoked'" /></td>
+          <td><template v-if="code.redeemed_by">{{ personName(code.redeemed_by) }}<span class="subtle-text" style="display:block">{{ dateTime(code.redeemed_at!) }}</span></template><span v-else class="subtle-text">—</span></td>
+          <td class="actions"><button v-if="canWrite && (code.state === 'available' || (code.state === 'redeemed' && code.gift_state !== 'revoked'))" type="button" class="btn btn-ghost btn-sm" :aria-label="'Revoke code ' + (code.code ?? '')" @click="startCodeRevoke(batch.batch_id, batch.label, code)">Revoke</button></td>
+        </tr></tbody></table></div>
+    </template>
+  </UiDrawer>
+
+  <UiModal :open="!!codeRevoke" :title="codeRevoke?.code ? 'Revoke this code?' : 'Revoke all codes in “' + (codeRevoke?.label ?? '') + '”?'"
+    :description="codeRevoke?.code ? (codeRevoke.code.state === 'available' ? 'The code stops working.' : 'The gift it gave is withdrawn: unused amounts are reclaimed, what was used stays used.') : 'Unused codes stop working, and gifts from redeemed codes are withdrawn (unused amounts are reclaimed).'" @close="!busy && (codeRevoke = null)">
+    <UiField v-if="codeRevoke" label="Audit reason" required :error="codeError" v-slot="{ id, describedby, invalid }">
+      <textarea :id="id" v-model="codeReason" data-suggest="Promotion withdrawn" class="textarea" rows="2" maxlength="300" :aria-describedby="describedby" :aria-invalid="invalid" />
+    </UiField>
+    <template #footer>
+      <button type="button" class="btn btn-secondary" :disabled="busy" @click="codeRevoke = null">Cancel</button>
+      <button type="button" class="btn btn-danger" :disabled="busy" @click="confirmCodeRevoke"><span v-if="busy" class="spinner" aria-hidden="true" />{{ codeRevoke?.code ? 'Revoke code' : 'Revoke codes' }}</button>
     </template>
   </UiModal>
 
@@ -418,26 +529,39 @@ onMounted(async () => {
     </template>
     <template v-else-if="mode === 'send' && step === 2">
       <fieldset class="choice-cards"><legend class="field-label">How to give</legend>
-        <label class="choice-card" data-selected="true"><input type="radio" name="delivery" checked><span class="check-copy"><strong>Send now</strong><small>To one person or several people (up to 100). Each person gets the gift once.</small></span></label>
+        <label class="choice-card" :data-selected="form.delivery === 'now'"><input v-model="form.delivery" type="radio" name="delivery" value="now"><span class="check-copy"><strong>Send now</strong><small>To one person or several people (up to 100). Each person gets the gift once.</small></span></label>
+        <label class="choice-card" :data-selected="form.delivery === 'codes'"><input v-model="form.delivery" type="radio" name="delivery" value="codes"><span class="check-copy"><strong>As codes</strong><small>One-time codes people redeem on their Redeem gift code page. You can view and export the codes at any time.</small></span></label>
       </fieldset>
-      <UiField label="Recipients" hint="Search by name, email or username, or paste user IDs. Add up to 100 people." required :error="errors.recipients" v-slot="{ id, describedby, invalid }">
+      <template v-if="form.delivery === 'codes'">
+        <div class="form-grid">
+          <UiField label="Number of codes" hint="1–1000" required :error="errors.codeCount" v-slot="{ id, describedby, invalid }"><input :id="id" v-model.number="form.codeCount" class="input" type="number" min="1" max="1000" step="1" :aria-describedby="describedby" :aria-invalid="invalid"></UiField>
+          <UiField label="Codes expire on" hint="Leave empty for no expiry. Ends at 23:59 UTC." optional v-slot="{ id }"><UiDatePicker :id="id" v-model="form.codeExpiry" label="Codes expire on" :min="todayInput(1)" /></UiField>
+        </div>
+        <UiField label="Label" hint="Shown in the Codes list and to people who redeem them, for example “Newsletter December”." required :error="errors.codeLabel" v-slot="{ id, describedby, invalid }"><input :id="id" v-model="form.codeLabel" class="input" maxlength="80" :aria-describedby="describedby" :aria-invalid="invalid"></UiField>
+      </template>
+      <UiField v-else label="Recipients" hint="Search by name, email or username, or paste user IDs. Add up to 100 people." required :error="errors.recipients" v-slot="{ id, describedby, invalid }">
         <UserPicker v-model="form.recipients" multiple :input-id="id" :describedby="describedby" :invalid="invalid" />
       </UiField>
     </template>
     <template v-else>
       <div class="subtle-box stack-sm">
-        <template v-if="mode === 'send'">
+        <template v-if="asCodes">
+          <div class="kv-row"><span>Codes</span><strong>{{ count(form.codeCount ?? 0) }} × “{{ form.codeLabel }}”</strong></div>
+          <div class="kv-row"><span>Codes expire</span><span>{{ form.codeExpiry ? dateOnly(dateInputToEpoch(form.codeExpiry)!) : 'No expiry' }}</span></div>
+        </template>
+        <template v-else-if="mode === 'send'">
           <div class="kv-row"><span>{{ form.recipients.length === 1 ? 'Recipient' : 'Recipients' }}</span><strong>{{ form.recipients.length === 1 ? personName(form.recipients[0]) : form.recipients.length + ' people' }}</strong></div>
           <div v-if="form.recipients.length > 1" class="subtle-text" style="text-align:right">{{ form.recipients.slice(0, 8).map(id => personName(id)).join(', ') }}{{ form.recipients.length > 8 ? ' and ' + (form.recipients.length - 8) + ' more' : '' }}</div>
         </template>
         <div v-for="(item, index) in (mode === 'send' ? preview ?? components : components)" :key="index" class="kv-row"><span>{{ kindLabels[item.kind] }}</span><span style="text-align:right">{{ describe(item) }}</span></div>
       </div>
-      <p v-if="mode === 'send'" class="subtle-text">This is the server’s preview of what each person receives. Lifetime Apps someone already owns are recorded but change nothing for them.</p>
+      <p v-if="asCodes" class="subtle-text">Each person who redeems a code receives these contents once. “Days after it’s given” counts from the day they redeem.</p>
+      <p v-else-if="mode === 'send'" class="subtle-text">This is the server’s preview of what each person receives. Lifetime Apps someone already owns are recorded but change nothing for them.</p>
       <UiField v-if="mode === 'save'" label="Name" hint="For example “Launch bonus” or “Outage compensation”." required :error="errors.name" v-slot="{ id, describedby, invalid }">
         <input :id="id" v-model="form.name" class="input" maxlength="80" :aria-describedby="describedby" :aria-invalid="invalid">
       </UiField>
       <template v-else-if="!template">
-        <label class="check"><input v-model="form.saveAs" type="checkbox"><span class="check-copy"><strong>Also save as a reusable gift</strong><small>Send the same contents again later from Saved gifts.</small></span></label>
+        <label class="check"><input v-model="form.saveAs" type="checkbox" :disabled="asCodes"><span class="check-copy"><strong>{{ asCodes ? 'Saved as a reusable gift (codes need one)' : 'Also save as a reusable gift' }}</strong><small>Send the same contents again later from Saved gifts.</small></span></label>
         <UiField v-if="form.saveAs" label="Name" required :error="errors.name" v-slot="{ id, describedby, invalid }"><input :id="id" v-model="form.name" class="input" maxlength="80" :aria-describedby="describedby" :aria-invalid="invalid"></UiField>
       </template>
       <UiField label="Audit reason" :hint="mode === 'save' ? 'Why the saved gift is created or changed.' : 'Why this gift is being sent. Example: “Compensation for the 3 Dec outage, ticket 4821”.'" required :error="errors.reason" v-slot="{ id, describedby, invalid }">
@@ -448,7 +572,7 @@ onMounted(async () => {
       <span class="foot-note">Step {{ step }} of {{ steps.length }}</span>
       <button v-if="step > 1 && !(fixedContents && step === 2)" type="button" class="btn btn-secondary" :disabled="busy" @click="step--">Back</button>
       <button v-if="step < steps.length" type="button" class="btn btn-primary" :disabled="busy" @click="next"><span v-if="busy" class="spinner" aria-hidden="true" />{{ step === steps.length - 1 ? 'Review' : 'Continue' }}</button>
-      <button v-else type="button" class="btn btn-primary" :disabled="busy" @click="finish"><span v-if="busy" class="spinner" aria-hidden="true" />{{ mode === 'save' ? 'Save gift' : form.recipients.length > 1 ? 'Send to ' + form.recipients.length + ' people' : 'Send gift' }}</button>
+      <button v-else type="button" class="btn btn-primary" :disabled="busy" @click="finish"><span v-if="busy" class="spinner" aria-hidden="true" />{{ mode === 'save' ? 'Save gift' : asCodes ? 'Create ' + (form.codeCount ?? 0) + ' codes' : form.recipients.length > 1 ? 'Send to ' + form.recipients.length + ' people' : 'Send gift' }}</button>
     </template>
   </UiDrawer>
 </template>

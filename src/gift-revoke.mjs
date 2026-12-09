@@ -96,6 +96,7 @@ export async function previewRevocation(env, giftId) {
   return { gift_id: gift.gift_id, target_uuid: gift.target_uuid, state: gift.state, components };
 }
 
+// In-app only (owner decision): category 'system' is not copied to email; 'billing' notices always are.
 async function notify(env, gift, components) {
   const parts = components.filter(item => item.state === 'revoked' && item.kind !== 'immediate_reset').map(item => item.kind);
   const labels = { lifetime_apps: 'App access', credits: 'unused AI credits', storage: 'extra storage', reset_cards: 'unused reset cards', meter: 'unused meter units' };
@@ -103,7 +104,7 @@ async function notify(env, gift, components) {
     : 'An administrator withdrew a gift. What you already used is not affected.';
   await env.DB.prepare(`INSERT INTO billing_notifications (notification_id,user_uuid,category,title,body,source_event_id,important,created_at)
     VALUES (?,?,?,?,?,?,1,?) ON CONFLICT(user_uuid,category,source_event_id) DO NOTHING`)
-    .bind(crypto.randomUUID(), gift.target_uuid, 'billing', 'A gift was withdrawn', body, 'gift-revoked:' + gift.gift_id, epoch()).run().catch(() => {});
+    .bind(crypto.randomUUID(), gift.target_uuid, 'system', 'A gift was withdrawn', body, 'gift-revoked:' + gift.gift_id, epoch()).run().catch(() => {});
 }
 
 /**

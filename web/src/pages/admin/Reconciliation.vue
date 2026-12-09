@@ -19,7 +19,7 @@ const info: Record<string, [string, string, string]> = {
   stripe_events_failed: ['Stripe events that failed', 'Events that used up their retries. Investigate with the developer before acting on related orders.', ''],
   refund_commands_open: ['Refunds awaiting Stripe confirmation', 'Submitted refunds whose final state isn’t known yet. Don’t issue them again.', '/dash/refunds'],
   gifts_incomplete: ['Gifts with undelivered parts', 'Retry from the Gifts page; each part is applied only once.', '/dash/gifts'],
-  signup_gifts_reconcile: ['Registration gifts to reconcile', 'Signups whose gift couldn’t be confirmed automatically.', '/dash/registration-gifts'],
+  gift_codes_undelivered: ['Redeemed gift codes still being delivered', 'Codes that were redeemed but whose gift hasn’t been given yet; delivery retries automatically.', '/dash/gift-codes'],
   quota_projection_lagging: ['Usage summaries behind by over an hour', 'Displayed usage may be stale; actual limits are still enforced.', ''],
   retirement_jobs_due: ['Product retirements due', 'Delisted products whose restore window ended and will be archived.', '/dash/prices'],
   catalog_configuration_required: ['Apps waiting for catalog setup', 'Registered Apps that need a product or plan before they can be sold.', '/dash/apps'],

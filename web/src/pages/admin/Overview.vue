@@ -23,7 +23,7 @@ const checkInfo: Record<string, [string, string]> = {
   checkout_unknown: ['Checkouts with unknown Stripe state', '/dash/reconciliation'], checkout_open_stale: ['Checkouts open for more than a day', '/dash/orders'],
   paid_unfulfilled: ['Paid orders not yet delivered', '/dash/orders'], stripe_events_retrying: ['Stripe events being retried', '/dash/reconciliation'],
   stripe_events_failed: ['Stripe events that failed', '/dash/reconciliation'], refund_commands_open: ['Refunds awaiting Stripe confirmation', '/dash/refunds'],
-  gifts_incomplete: ['Gifts with undelivered parts', '/dash/gifts'], signup_gifts_reconcile: ['Registration gifts to reconcile', '/dash/registration-gifts'],
+  gifts_incomplete: ['Gifts with undelivered parts', '/dash/gifts'], gift_codes_undelivered: ['Redeemed gift codes still being delivered', '/dash/gift-codes'],
   quota_projection_lagging: ['Usage summaries more than an hour behind', '/dash/reconciliation'], retirement_jobs_due: ['Product retirements due', '/dash/prices'],
   catalog_configuration_required: ['Apps waiting for catalog setup', '/dash/apps'],
 };

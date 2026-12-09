@@ -17,7 +17,7 @@ const groups: Array<{ id: string; label: string; items: Item[] }> = [
   { id: 'customers', label: 'Customers', items: [
     { id: 'users', label: 'Users', icon: Users, show: () => hasScope('operations:read') },
     { id: 'gifts', label: 'Gifts', icon: Gift, show: () => hasScope('operations:read') },
-    { id: 'registration-gifts', label: 'Gift codes', icon: Ticket, show: () => hasScope('operations:read') },
+    { id: 'gift-codes', label: 'Gift codes', icon: Ticket, show: () => hasScope('operations:read') },
   ] },
   { id: 'commerce', label: 'Commerce', items: [
     { id: 'orders', label: 'Orders', icon: Receipt, show: () => hasScope('operations:read') },

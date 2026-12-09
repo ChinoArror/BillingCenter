@@ -71,7 +71,7 @@ AuthCenter のレジストリでビジネスメーター（`agent`、`compute`�
 billing SDK（0.1.0-alpha.3）では `meterBalance`、`reserveMeter`、`commitMeter`、`releaseMeter`、`resetCards`、`redeemReset` として提供されます。
 
 ## 登録ギフト {#registration-gifts}
-登録ギフトは AuthCenter の登録コードに代わるものです。`grants:write` を持つ管理者は、AdminDash の Registration gifts でバージョン管理されたキャンペーン（買い切り App のみ。Billing システム App は対象外）を作成し、1 回限りのコードを発行します。コードは発行時に一度だけ表示され、ハッシュのみが保存されます。コードは AuthCenter でのアカウント作成中に予約され、AuthCenter がサインアップ完了を通知した後に適用されます。各コードは 1 回だけ使用でき、キャンペーンの上限数を超えて付与されることはありません。利用には両方の Worker で `SIGNUP_GIFTS_ENABLED=true` が必要です。
+ギフトコードは、Billing の管理画面で保存済みギフトから作成します（Gifts › Send a gift › As codes、`grants:write`）。任意の有効期限付きの 1 回限りのコードをまとめて発行します。利用者はサインイン後に `POST /v1/me/gift-codes/redeem`（Redeem gift code ページ）でコードを利用します。各コードは 1 回だけ使え、保存済みギフトを通常のギフトとして付与します。管理者はこれを取り消せます（未使用分は回収されます）。コードは利用のために SHA-256 ハッシュで、管理者が確認・エクスポートできるよう暗号化（`GIFT_CODE_KEY`）して保存されます。AuthCenter の登録コードはアカウントを作成するだけで、ギフトは付きません。
 
 ## サブスクリプション {#subscriptions}
 Billing 管理者は AdminDash の「Subscriptions」で App ごとにサブスクリプションを定義します。1 つの App に複数のプランを設定でき、各プランに月額・年額の価格（HKD、最小通貨単位）、猶予日数、権利の説明を持たせます。プランの状態は `draft`、`active`、`disabled`、`retired` です。有効な価格が 1 つ以上あり、Stripe の Product と Price が同期済みの場合にのみ有効化できます。価格を変更すると新しい価格バージョンが作成され、既存のサブスクリプションは変わりません。プランを終了すると Stripe のオブジェクトはアーカイブされ、履歴は保持されます。

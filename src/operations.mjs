@@ -9,6 +9,7 @@ import { storageLimit } from './storage-control.mjs';
 import { createGift, fulfillGift, normalizeComponents, readGift } from './gifts.mjs';
 import { listTemplates, saveTemplate, sendGift, setTemplateState } from './gift-library.mjs';
 import { previewRevocation, revokeGift } from './gift-revoke.mjs';
+import { giftCodesAdmin } from './gift-codes.mjs';
 
 const json = (value, status = 200) => Response.json(value, { status, headers: noStore });
 const uuidPattern = /^[A-Za-z0-9_-]{1,100}$/;
@@ -313,7 +314,7 @@ async function reconciliation(env) {
     stripe_events_failed: await count(env, "SELECT count(*) AS count FROM stripe_events WHERE status='failed'"),
     refund_commands_open: await count(env, "SELECT count(*) AS count FROM admin_refund_requests WHERE status<>'confirmed'"),
     gifts_incomplete: await count(env, "SELECT count(*) AS count FROM admin_gifts WHERE state<>'fulfilled'"),
-    signup_gifts_reconcile: await count(env, "SELECT count(*) AS count FROM signup_gift_claims WHERE state='reconcile_required'"),
+    gift_codes_undelivered: await count(env, "SELECT count(*) AS count FROM gift_codes WHERE state='redeemed' AND gift_id IS NULL AND redeemed_at < unixepoch() - 300"),
     quota_projection_lagging: await count(env, 'SELECT count(*) AS count FROM quota_projection_subjects WHERE reconcile_at < ?', now - 3600),
     retirement_jobs_due: await count(env, "SELECT count(*) AS count FROM product_retirement_jobs WHERE state IN ('scheduled','unknown') AND retire_after <= ?", now),
     catalog_configuration_required: await count(env, "SELECT count(*) AS count FROM app_catalog_configuration_tasks WHERE state='configuration_required'"),
@@ -415,6 +416,15 @@ export async function operationsAdmin(path, request, env, ingress) {
       if (path === '/v1/admin/gifts/send') return sendGift(env, principal, body);
       if (templateMatch[1]) return setTemplateState(env, principal, templateMatch[1], templateMatch[2], body);
       return saveTemplate(env, principal, body);
+    }
+    // Gift codes: listing needs operations:read; viewing codes, exporting, creating and revoking need grants:write
+    // (codes are bearer secrets); revoking also needs a recent sign-in.
+    if (path === '/v1/admin/gift-codes' || path.startsWith('/v1/admin/gift-codes/')) {
+      const listing = request.method === 'GET' && path === '/v1/admin/gift-codes';
+      const principal = await requireScope(request, env, ingress, listing ? 'operations:read' : 'grants:write');
+      if (principal instanceof Response) return principal;
+      if (request.method === 'POST' && path.includes('/revoke')) { const stale = requireRecentLogin(principal); if (stale) return stale; }
+      return giftCodesAdmin(path, request, env, principal);
     }
     // Revoking: preview (GET) and revoke (POST) one gift, or every gift of a send.
     const revokeMatch = /^\/v1\/admin\/(gifts\/(gift_[a-f0-9]{32})|gift-sends\/(send_[a-f0-9]{32}))\/revoke$/.exec(path);

@@ -20,7 +20,7 @@ const modules = import.meta.glob('./pages/*/*.vue');
 const page = (name: string) => defineAsyncComponent(modules[`./pages/${name}.vue`] as () => Promise<{ default: object }>);
 const adminPages: Record<string, ReturnType<typeof page>> = {
   '': page('admin/Overview'), users: page('admin/Users'), 'reset-cards': page('admin/Users'), gifts: page('admin/Gifts'),
-  'registration-gifts': page('admin/RegistrationGifts'), orders: page('admin/Orders'), apps: page('admin/Apps'), prices: page('admin/Prices'),
+  'registration-gifts': page('admin/Gifts'), 'gift-codes': page('admin/Gifts'), orders: page('admin/Orders'), apps: page('admin/Apps'), prices: page('admin/Prices'),
   subscriptions: page('admin/Subscriptions'), products: page('admin/Products'), meters: page('admin/Meters'), models: page('admin/Models'),
   'rate-limits': page('admin/Models'), storage: page('admin/Storage'), refunds: page('admin/Refunds'), disputes: page('admin/Disputes'),
   access: page('admin/Access'), reconciliation: page('admin/Reconciliation'), audit: page('admin/Audit'), health: page('admin/Health'),

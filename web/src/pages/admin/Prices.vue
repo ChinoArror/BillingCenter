@@ -22,7 +22,7 @@ type Product = { product_id: string; app_id: string; name: string; kind: string;
   active_price: { price_code: string; version: number; currency: string; unit_amount: number; pricing_ref: string | null } | null;
   effective_price: Effective | null; retire_after: number | null; retirement_state: string | null; provisioning_state: string | null };
 type Override = { app_id: string; version: number; currency: string; unit_amount: number; tax_behavior: string; reason: string; created_at: number };
-type Impact = { entitlements: { users: number; permanent: number }; subscriptions: { live: number }; orders: { open_checkouts: number }; gifts: { signup_campaigns: unknown[]; pending_admin_gifts: number }; storage: { users: number; bytes: number } };
+type Impact = { entitlements: { users: number; permanent: number }; subscriptions: { live: number }; orders: { open_checkouts: number }; gifts: { saved_gifts: unknown[]; pending_admin_gifts: number }; storage: { users: number; bytes: number } };
 const products = ref<Product[] | null>(null);
 const current = ref<Price | null>(null);
 const history = ref<Price[]>([]);
@@ -91,7 +91,7 @@ async function impactText(appId: string) {
   const result = await adminGet<Impact>('/v1/admin/catalog/impact/' + encodeURIComponent(appId));
   if (!result.ok) return '\n\nThe impact preview is unavailable.';
   const i = result.data;
-  return `\n\nImpact for ${appName(apps.value, appId)}: ${i.entitlements.users} people with access (${i.entitlements.permanent} permanent), ${i.subscriptions.live} live subscriptions, ${i.orders.open_checkouts} open checkouts, ${i.gifts.signup_campaigns.length} signup campaigns, ${i.storage.users} people storing ${bytes(i.storage.bytes)}. Existing access is never revoked.`;
+  return `\n\nImpact for ${appName(apps.value, appId)}: ${i.entitlements.users} people with access (${i.entitlements.permanent} permanent), ${i.subscriptions.live} live subscriptions, ${i.orders.open_checkouts} open checkouts, ${i.gifts.saved_gifts.length} saved gifts, ${i.storage.users} people storing ${bytes(i.storage.bytes)}. Existing access is never revoked.`;
 }
 async function act(product: Product, action: 'provision' | 'retire' | 'restore' | 'hide' | 'show') {
   const copy = {

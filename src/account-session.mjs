@@ -118,7 +118,7 @@ function safeReturn(value, publicOrigin) {
 }
 
 const userAreas = ['usage','subscriptions','transactions','apps','storage','reset-cards','gift-codes','notifications','settings'];
-const adminAreas = ['users','apps','products','prices','orders','subscriptions','refunds','disputes','gifts','registration-gifts',
+const adminAreas = ['users','apps','products','prices','orders','subscriptions','refunds','disputes','gifts','gift-codes','registration-gifts',
   'credits','reset-cards','models','rate-limits','meters','storage','notifications','audit','reconciliation','health','settings','access','support'];
 
 export function workspacePath(path) {

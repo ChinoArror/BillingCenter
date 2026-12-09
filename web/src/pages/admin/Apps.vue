@@ -15,7 +15,7 @@ import AppIdentity from '../../components/AppIdentity.vue';
 type Impact = { app: { app_id: string; access_model: string; status: string }; entitlements: { active: number; users: number; permanent: number; by_source: Record<string, number> };
   subscriptions: { live: number; ending_at_period_end: number }; orders: { open_checkouts: number; paid_unfulfilled: number; paid: number };
   products: { product_id: string; state: string; sale_enabled: boolean }[]; plans: { plan_id: string; name: string; state: string }[];
-  gifts: { signup_campaigns: { campaign_id: string; label: string }[]; pending_admin_gifts: number }; storage: { users: number; bytes: number }; generated_at: number };
+  gifts: { saved_gifts: { template_id: string; name: string }[]; pending_admin_gifts: number }; storage: { users: number; bytes: number }; generated_at: number };
 const apps = ref<AdminApp[] | null>(null);
 const error = ref('');
 const loading = ref(false);
@@ -76,7 +76,7 @@ onMounted(load);
         <div class="kv-row"><span>People with access</span><span>{{ impact.entitlements.users }} ({{ impact.entitlements.permanent }} permanent)</span></div>
         <div class="kv-row"><span>Live subscriptions</span><span>{{ impact.subscriptions.live }} · {{ impact.subscriptions.ending_at_period_end }} ending</span></div>
         <div class="kv-row"><span>Orders</span><span>{{ impact.orders.paid }} paid · {{ impact.orders.open_checkouts }} open checkouts</span></div>
-        <div class="kv-row"><span>Signup campaigns</span><span>{{ impact.gifts.signup_campaigns.map(c => c.label).join(', ') || 'None' }}</span></div>
+        <div class="kv-row"><span>Saved gifts that include it</span><span>{{ impact.gifts.saved_gifts.map(c => c.name).join(', ') || 'None' }}</span></div>
         <div class="kv-row"><span>Stored data</span><span>{{ impact.storage.users }} people · {{ bytes(impact.storage.bytes) }}</span></div>
         <p class="subtle-text" style="margin-top:8px">Read-only. Changing products or prices never revokes existing access. Generated {{ dateTime(impact.generated_at) }}.</p>
       </div>

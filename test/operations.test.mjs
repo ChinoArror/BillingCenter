@@ -61,7 +61,7 @@ function fixture() {
   const env = {
     AUTH_BROWSER_ORIGIN: accounts, AUTH_SERVER_ORIGIN: accounts,
     BILLING_BFF_KEY: 'isolated-fixture-billing-bff-sealing-key', BILLING_AUTH_SERVICE_TOKEN: 'isolated-fixture-billing-service-token',
-    DB: d1(sqlite), USER_QUOTA: quotaNamespace(),
+    DB: d1(sqlite), USER_QUOTA: quotaNamespace(), GIFT_CODE_KEY: Buffer.alloc(32, 7).toString('base64'),
     AUTH_SERVICE: { async fetch(request) {
       const path = new URL(request.url).pathname;
       const body = await request.json();
@@ -233,51 +233,6 @@ test('admin read APIs expose reconciliation, health, orders, Apps and are scope-
   f.sqlite.close();
 });
 
-test('registration gift campaigns issue one-time codes that AuthCenter reserves at signup and Billing fulfils', async () => {
-  const { fulfillSignupGifts } = await import('../src/signup-gift-service.mjs');
-  const f = fixture();
-  f.env.SIGNUP_GIFTS_ENABLED = 'true';
-  f.env.SIGNUP_GIFT_SERVICE_TOKEN = 'isolated-fixture-signup-gift-token-0123456789';
-  const admin = await f.login('admin');
-  const user = await f.login('user-g');
-  const campaign = { campaign_id: 'launch-2026', label: 'Launch', capacity: 1, enabled: true, lifetime_app_ids: ['notes'], reason: 'Launch campaign' };
-  assert.equal((await admin('/v1/admin/registration-gifts', post({ ...campaign, lifetime_app_ids: ['billing'] }))).status, 400);
-  assert.equal((await admin('/v1/admin/registration-gifts', post({ ...campaign, lifetime_app_ids: ['open'] }))).status, 400);
-  assert.equal((await admin('/v1/admin/registration-gifts', post(campaign))).status, 200);
-  assert.equal((await admin('/v1/admin/registration-gifts', post({ ...campaign, capacity: 2 }))).status, 409, 'update needs expected_version');
-  assert.equal((await admin('/v1/admin/registration-gifts', post({ ...campaign, capacity: 2, expected_version: 1 }))).status, 200);
-  assert.equal((await user('/v1/admin/registration-gifts')).status, 403);
-
-  const now = Math.floor(Date.now() / 1000);
-  const issued = await (await admin('/v1/admin/registration-gifts/launch-2026/codes', post({ count: 2, expires_at: now + 86400, reason: 'Invite batch' }))).json();
-  assert.equal(issued.codes.length, 2);
-  assert.ok(issued.codes.every(code => /^ag_[A-Za-z0-9_-]{24}$/.test(code)));
-  const stored = f.sqlite.prepare('SELECT code_hash FROM signup_gift_codes').all().map(row => row.code_hash);
-  assert.ok(!stored.some(hash => issued.codes.includes(hash)), 'only hashes are stored');
-  const listed = (await (await admin('/v1/admin/registration-gifts/launch-2026/codes')).json()).items;
-  assert.deepEqual(listed.map(item => item.state), ['active', 'active']);
-
-  const service = (path, body) => worker.fetch(new Request('https://billing-signup.internal/' + path, { method: 'POST', body: JSON.stringify(body),
-    headers: { authorization: 'Bearer ' + f.env.SIGNUP_GIFT_SERVICE_TOKEN, 'content-type': 'application/json' } }), f.env);
-  const signup = '0b3f7c1e-1111-4222-8333-944455556666';
-  assert.equal((await service('reserve', { signup_id: signup, code: issued.codes[0] })).status, 200);
-  assert.equal((await service('fact', { signup_id: signup, type: 'committed', user_uuid: signup })).status, 204);
-  assert.equal((await service('reserve', { signup_id: '0b3f7c1e-1111-4222-8333-944455558888', code: issued.codes[0] })).status, 409, 'single use');
-  await fulfillSignupGifts(f.env.DB);
-  assert.equal(f.sqlite.prepare("SELECT count(*) AS n FROM app_entitlements WHERE user_uuid=? AND app_id='notes' AND source='registration_gift'").get(signup).n, 1);
-
-  // Revoked codes can no longer be reserved.
-  const second = listed.find(item => issued.codes[1].endsWith(item.code_hint));
-  const revoked = await admin('/v1/admin/registration-gifts/launch-2026/codes/revoke', post({ code_ids: [second.code_id], reason: 'Leaked' }));
-  assert.equal((await revoked.json()).revoked, 1);
-  assert.equal((await service('reserve', { signup_id: '0b3f7c1e-1111-4222-8333-944455557777', code: issued.codes[1] })).status, 409);
-  const summary = (await (await admin('/v1/admin/registration-gifts')).json()).items[0];
-  assert.deepEqual([summary.version, summary.claimed, summary.fulfilled, summary.active_codes], [2, 1, 1, 0]);
-  const auditFeed = await (await admin('/v1/admin/audit')).json();
-  assert.ok(auditFeed.items.some(item => item.action === 'registration_gift.codes_issue'));
-  f.sqlite.close();
-});
-
 test('billing-sdk meter and reset methods match the real Worker contract', async () => {
   const { BillingClient } = await import('@aryuki-dev/billing-sdk');
   const { ServiceBindingTransport, ApiError } = await import('@aryuki-dev/shared-types');
@@ -423,4 +378,47 @@ test('revoking meter units reclaims at most what is unused on that meter', async
   assert.equal(revoked.components[0].reclaimed.reclaimed, 3);
   const balance = await (await f.call('/v1/meters/balance?app_id=notes&meter_code=exports', { headers: { authorization: 'Bearer user.user-m', 'x-aryuki-service-authorization': appService } })).json();
   assert.deepEqual([balance.used, balance.limit, balance.available], [12, 12, 0], 'usage never ends above the limit');
+});
+
+test('gift codes: a batch for a saved gift, full codes viewable and exportable, each redeemed once, revocable', async () => {
+  const f = fixture();
+  const admin = await f.login('admin');
+  const userA = await f.login('code-user-a');
+  const userB = await f.login('code-user-b');
+  const { template_id: templateId } = await (await admin('/v1/admin/gift-templates', post({ name: 'Code bonus', reason: 'Promotion',
+    components: [{ kind: 'credits', units: 250, expires_in_days: 60 }, { kind: 'lifetime_apps', app_ids: ['notes'] }] }))).json();
+  const created = await admin('/v1/admin/gift-codes', post({ command_key: 'codes-0001', template_id: templateId, count: 3, label: 'Newsletter', reason: 'Newsletter promotion', expires_at: null }));
+  assert.equal(created.status, 201);
+  const { batch_id: batchId } = await created.json();
+  const batch = await (await admin('/v1/admin/gift-codes/' + batchId)).json();
+  assert.equal(batch.codes.length, 3);
+  assert.ok(batch.codes.every(c => /^[A-Z2-9]{4}(-[A-Z2-9]{4}){3}$/.test(c.code)), 'full codes are viewable');
+  assert.equal(f.sqlite.prepare('SELECT count(*) AS n FROM gift_codes WHERE code_cipher LIKE ?').get('%' + batch.codes[0].code.replaceAll('-', '') + '%').n, 0, 'codes are not stored in plain text');
+  const csv = await (await admin(`/v1/admin/gift-codes/${batchId}/export`)).text();
+  assert.equal(csv.trim().split('\r\n').length, 4);
+  assert.ok(csv.includes(batch.codes[0].code));
+  // Redeem: lower case and spaces are accepted; the same person redeeming again is told it is already theirs.
+  const code = batch.codes[0].code;
+  const redeemed = await userA('/v1/me/gift-codes/redeem', post({ code: code.toLowerCase().replaceAll('-', ' ') }));
+  assert.equal(redeemed.status, 201);
+  assert.equal((await redeemed.json()).state, 'redeemed');
+  assert.equal((await (await userA('/v1/me/gift-codes/redeem', post({ code }))).json()).state, 'already_redeemed');
+  assert.equal((await userB('/v1/me/gift-codes/redeem', post({ code }))).status, 409, 'a code works once');
+  assert.equal((await (await userA('/v1/me/usage')).json()).extra_credits.available, 250);
+  const mine = (await (await userA('/v1/me/gift-codes')).json()).items;
+  assert.equal(mine.length, 1);
+  assert.equal(mine[0].label, 'Newsletter');
+  // Guessing is limited.
+  for (let i = 0; i < 10; i++) await userB('/v1/me/gift-codes/redeem', post({ code: 'AAAA-BBBB-CCCC-DDD' + (i % 2 ? 'E' : 'F') }));
+  assert.equal((await userB('/v1/me/gift-codes/redeem', post({ code: batch.codes[1].code }))).status, 429);
+  // Revoking the batch disables unused codes and revokes the redeemed code's gift (unused credits withdrawn).
+  const revoked = await (await admin(`/v1/admin/gift-codes/${batchId}/revoke`, post({ reason: 'Promotion withdrawn' }))).json();
+  assert.equal(revoked.disabled, 2);
+  assert.equal(revoked.gift_revoked, 1);
+  assert.equal((await (await userA('/v1/me/usage')).json()).extra_credits.available, 0);
+  assert.equal(f.sqlite.prepare("SELECT count(*) AS n FROM app_entitlements WHERE user_uuid='code-user-a' AND revoked_at IS NULL").get().n, 0);
+  const listed = (await (await admin('/v1/admin/gift-codes')).json()).items[0];
+  assert.deepEqual([listed.state, listed.redeemed, listed.revoked, listed.available], ['revoked', 1, 2, 0]);
+  // The legacy tables are gone.
+  assert.equal(f.sqlite.prepare("SELECT count(*) AS n FROM sqlite_master WHERE name LIKE 'signup_gift_%'").get().n, 0);
 });
