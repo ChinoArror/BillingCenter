@@ -169,7 +169,7 @@ onMounted(async () => { await load(); apps.value = await loadApps().catch(() => 
     </UiField>
     <UiField label="Tax" hint="How Stripe treats tax for this price. Use the account default unless your accountant advised otherwise." required v-slot="{ id }"><UiSelect :id="id" v-model="form.tax" :options="taxOptions" label="Tax" /></UiField>
     <div class="callout" data-tone="neutral"><Info :size="18" aria-hidden="true" /><div class="callout-body"><span>Completed purchases and existing access never change. Customers in an open checkout keep the price they started with.</span></div></div>
-    <UiField label="Audit reason" hint="Example: “Price review approved on 1 Dec”." required :error="errors.reason" v-slot="{ id, describedby, invalid }"><input :id="id" v-model="form.reason" class="input" maxlength="300" :aria-describedby="describedby" :aria-invalid="invalid"></UiField>
+    <UiField label="Audit reason" hint="Example: “Price review approved on 1 Dec”." required :error="errors.reason" v-slot="{ id, describedby, invalid }"><input :id="id" v-model="form.reason" data-suggest="Approved price update" class="input" maxlength="300" :aria-describedby="describedby" :aria-invalid="invalid"></UiField>
     <template #footer>
       <button v-if="drawer === 'override' && form.app && overrides.some(o => o.app_id === form.app)" type="button" class="btn btn-danger-ghost" :disabled="busy" @click="saveOverride(true)">Use the default instead</button>
       <button type="button" class="btn btn-secondary" :disabled="busy" @click="drawer = ''">Cancel</button>

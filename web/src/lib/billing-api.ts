@@ -25,7 +25,13 @@ import type {
   ResourceState,
   SessionResponse,
   UsageSummary,
+  ImageRatio,
+  StartedCheckout,
+  StartedCheckoutAction,
 } from './api-types';
+
+// Same values as IMAGE_RATIOS in api-types (kept here so this module imports types only).
+const IMAGE_RATIOS = ['1:1', '4:3', '3:2', '16:9', '21:9', '9:16'] as const;
 
 export const ACCOUNT_LOGIN_URL = 'https://accounts.aryuki.com/login';
 
@@ -198,6 +204,11 @@ export function parseAppRoute(pathname: string, hash: string): AppRoute {
   return { kind: 'section', section: 'billing' };
 }
 
+/** A stored aspect ratio, or the 16:9 default for older content and unknown values. */
+export function imageRatio(value: unknown): ImageRatio {
+  return typeof value === 'string' && (IMAGE_RATIOS as readonly string[]).includes(value) ? (value as ImageRatio) : '16:9';
+}
+
 export function splitPlainTextParagraphs(body: string | null | undefined): string[] {
   if (typeof body !== 'string') return [];
   const trimmed = body.trim();
@@ -343,6 +354,7 @@ function parseCatalogItem(entry: unknown, index: number): CatalogItem | null {
     appId: asNonEmptyString(entry.app_id),
     priceCode: asNonEmptyString(entry.price_code),
     listingImageUrl: sanitizeCatalogMediaUrl(entry.listing_image_url),
+    listingImageRatio: imageRatio(entry.listing_image_ratio),
     listingBadge: asNonEmptyString(entry.listing_badge),
     detailAvailable: entry.detail_available === true,
   };
@@ -397,6 +409,7 @@ export function parseProductDetailResponse(payload: unknown): ProductDetailRespo
   }
 
   const rawBody = typeof payload.body === 'string' ? payload.body.trim() : '';
+  const ratios = Array.isArray(payload.image_ratios) ? payload.image_ratios : [];
 
   return {
     product_id: rawProductId,
@@ -404,6 +417,7 @@ export function parseProductDetailResponse(payload: unknown): ProductDetailRespo
     summary: asNonEmptyString(payload.summary),
     body: rawBody.length > 0 ? rawBody : null,
     images,
+    imageRatios: images.map((_, index) => imageRatio(ratios[index])),
     features,
     offers,
   };
@@ -434,10 +448,12 @@ export function parseCatalogPresentation(payload: unknown): CatalogPresentation 
   const safeListingImageUrl = rawImageUrl ? (sanitizeCatalogMediaUrl(rawImageUrl) ?? '') : '';
 
   const detailImages: string[] = [];
-  for (const img of detail.images) {
+  const detailRatios: ImageRatio[] = [];
+  const rawRatios = Array.isArray(detail.image_ratios) ? detail.image_ratios : [];
+  detail.images.forEach((img, index) => {
     const safeUrl = sanitizeCatalogMediaUrl(img);
-    if (safeUrl) detailImages.push(safeUrl);
-  }
+    if (safeUrl) { detailImages.push(safeUrl); detailRatios.push(imageRatio(rawRatios[index])); }
+  });
 
   const detailFeatures: string[] = [];
   for (const feat of detail.features) {
@@ -452,6 +468,7 @@ export function parseCatalogPresentation(payload: unknown): CatalogPresentation 
       title: typeof listing.title === 'string' ? listing.title : '',
       summary: typeof listing.summary === 'string' ? listing.summary : '',
       image_url: safeListingImageUrl,
+      image_ratio: imageRatio(listing.image_ratio),
       badge: typeof listing.badge === 'string' ? listing.badge : '',
       position: listing.position,
     },
@@ -461,6 +478,7 @@ export function parseCatalogPresentation(payload: unknown): CatalogPresentation 
       summary: typeof detail.summary === 'string' ? detail.summary : '',
       body: typeof detail.body === 'string' ? detail.body : '',
       images: detailImages,
+      image_ratios: detailRatios,
       features: detailFeatures,
     },
   };
@@ -561,6 +579,7 @@ export function normalizePresentationForSave(draft: CatalogPresentation): Catalo
       title: draft.listing.title.trim(),
       summary: draft.listing.summary.trim(),
       image_url: draft.listing.image_url.trim(),
+      image_ratio: draft.listing.image_ratio,
       badge: draft.listing.badge.trim(),
       position: Math.trunc(draft.listing.position),
     },
@@ -570,6 +589,7 @@ export function normalizePresentationForSave(draft: CatalogPresentation): Catalo
       summary: draft.detail.summary.trim(),
       body: draft.detail.body.trim(),
       images: draft.detail.images.map((item) => item.trim()).filter((item) => item.length > 0),
+      image_ratios: draft.detail.images.map((item, index) => ({ item: item.trim(), ratio: draft.detail.image_ratios[index] ?? '16:9' })).filter((entry) => entry.item.length > 0).map((entry) => entry.ratio),
       features: draft.detail.features.map((item) => item.trim()).filter((item) => item.length > 0),
     },
   };
@@ -1034,6 +1054,44 @@ export async function logoutSession(
   }
 }
 
+const startedCheckoutMessages: Record<string, string> = {
+  checkout_not_found: 'This checkout has already finished or was closed.',
+  checkout_closed: 'This checkout was closed and can no longer be paid. You can start a new one.',
+  offer_unavailable: 'This item is no longer on sale, so the checkout was closed. No payment was taken.',
+  checkout_reconciliation_required: 'Stripe hasn’t confirmed this checkout yet. Try again in a minute.',
+  checkout_unavailable: 'Online checkout is not available right now.',
+};
+
+/** Checkouts the signed-in customer started and hasn't paid or closed. */
+export async function listStartedCheckouts(fetcher: typeof fetch = fetch): Promise<StartedCheckout[]> {
+  const response = await fetcher('/v1/me/checkouts', { credentials: 'same-origin', cache: 'no-store', headers: { Accept: 'application/json' } }).catch(() => null);
+  if (!response?.ok) return [];
+  const body: unknown = await response.json().catch(() => null);
+  if (!isRecord(body) || !Array.isArray(body.items)) return [];
+  return body.items.filter((item): item is StartedCheckout => isRecord(item) && typeof item.order_id === 'string'
+    && typeof item.unit_amount === 'number' && typeof item.currency === 'string' && ['open', 'starting', 'closing'].includes(item.state as string));
+}
+
+/** Continue (back to Stripe's payment page) or cancel a started checkout. */
+export async function actOnStartedCheckout(orderId: string, action: 'continue' | 'cancel', fetcher: typeof fetch = fetch): Promise<StartedCheckoutAction> {
+  if (!/^[0-9a-f-]{36}$/.test(orderId)) return { kind: 'error', status: 400, message: 'This checkout can’t be found.' };
+  const response = await fetcher('/v1/me/checkouts/' + orderId + '/' + action, {
+    method: 'POST', credentials: 'same-origin', cache: 'no-store', redirect: 'manual', headers: { Accept: 'application/json' },
+  }).catch(() => null);
+  if (!response) return { kind: 'error', status: 0, message: 'Your connection was interrupted. Check your connection and try again.' };
+  const body: unknown = await response.json().catch(() => null);
+  if (!response.ok) {
+    const code = isRecord(body) && typeof body.code === 'string' ? body.code : undefined;
+    return { kind: 'error', status: response.status, code, message: (code && startedCheckoutMessages[code]) ?? 'Something went wrong. Try again in a minute.' };
+  }
+  if (isRecord(body) && typeof body.url === 'string') {
+    const url = validateStripeCheckoutUrl(body.url);
+    return url ? { kind: 'redirect', url } : { kind: 'error', status: 200, message: 'For your safety, the payment page address could not be verified.' };
+  }
+  const state = isRecord(body) ? body.state : null;
+  return state === 'paid' || state === 'closed' || state === 'closing' ? { kind: 'done', state } : { kind: 'error', status: 200, message: 'Something went wrong. Try again in a minute.' };
+}
+
 export async function createCheckoutSession(
   request: CheckoutSessionRequest,
   fetcher: typeof fetch = fetch,
@@ -1124,6 +1182,7 @@ export async function createCheckoutSession(
           message:
             detail ??
             'A checkout for this item is already in progress. Trying again continues the same checkout.',
+          orderId: isRecord(parsedBody) && typeof parsedBody.order_id === 'string' ? parsedBody.order_id : undefined,
         };
       }
 

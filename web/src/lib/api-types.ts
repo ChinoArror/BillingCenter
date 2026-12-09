@@ -43,6 +43,7 @@ export interface CatalogItem {
   appId: string | null;
   priceCode: string | null;
   listingImageUrl: string | null;
+  listingImageRatio: ImageRatio;
   listingBadge: string | null;
   detailAvailable: boolean;
 }
@@ -51,12 +52,17 @@ export interface CatalogResponse {
   items: CatalogItem[];
 }
 
+/** Aspect ratios an administrator can choose for store images. */
+export const IMAGE_RATIOS = ['1:1', '4:3', '3:2', '16:9', '21:9', '9:16'] as const;
+export type ImageRatio = (typeof IMAGE_RATIOS)[number];
+
 export interface ProductDetailResponse {
   product_id: string;
   title: string;
   summary: string | null;
   body: string | null;
   images: string[];
+  imageRatios: ImageRatio[];
   features: string[];
   offers: CatalogItem[];
 }
@@ -66,6 +72,7 @@ export interface CatalogListingPresentation {
   title: string;
   summary: string;
   image_url: string;
+  image_ratio: ImageRatio;
   badge: string;
   position: number;
 }
@@ -76,6 +83,7 @@ export interface CatalogDetailPresentation {
   summary: string;
   body: string;
   images: string[];
+  image_ratios: ImageRatio[];
   features: string[];
 }
 
@@ -226,6 +234,26 @@ export interface CheckoutSessionData {
   url: string;
 }
 
+/** A checkout the customer started and hasn't paid or closed yet. */
+export interface StartedCheckout {
+  order_id: string;
+  product_name: string | null;
+  app_id: string | null;
+  order_kind: 'lifetime' | 'subscription';
+  currency: string;
+  unit_amount: number;
+  interval: 'month' | 'year' | null;
+  /** open: Stripe's payment page is ready; starting: still being confirmed with Stripe; closing: being canceled. */
+  state: 'open' | 'starting' | 'closing';
+  created_at: string;
+}
+
+/** Outcome of continuing or canceling a started checkout. */
+export type StartedCheckoutAction =
+  | { kind: 'redirect'; url: string }
+  | { kind: 'done'; state: 'paid' | 'closed' | 'closing' }
+  | { kind: 'error'; status: number; code?: string; message: string };
+
 export type CheckoutSessionResult =
   | {
       kind: 'ready';
@@ -254,6 +282,8 @@ export type CheckoutSessionResult =
       code?: string;
       requestId?: string;
       operationId: string;
+      /** With code checkout_in_progress: the checkout already started for this App. */
+      orderId?: string;
       message: string;
     }
   | {

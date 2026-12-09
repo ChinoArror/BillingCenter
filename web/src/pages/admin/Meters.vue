@@ -85,7 +85,7 @@ onMounted(async () => { await load(); apps.value = await loadApps().catch(() => 
       <UiField label="Reservations last" hint="How long an App may hold units before committing; unused reservations are released." required v-slot="{ id }"><UiSelect :id="id" v-model="form.reservation_ttl_seconds" :options="ttlOptions" label="Reservation lifetime" /></UiField>
     </div>
     <UiField label="Status" required v-slot="{ id }"><UiSelect :id="id" v-model="form.state" :options="stateOptions" label="Status" /></UiField>
-    <UiField label="Audit reason" hint="Example: “Export Hub launch allowance”." required :error="errors.reason" v-slot="{ id, describedby, invalid }"><input :id="id" v-model="form.reason" class="input" maxlength="300" :aria-describedby="describedby" :aria-invalid="invalid"></UiField>
+    <UiField label="Audit reason" hint="Example: “Export Hub launch allowance”." required :error="errors.reason" v-slot="{ id, describedby, invalid }"><input :id="id" v-model="form.reason" data-suggest="Meter allowance update" class="input" maxlength="300" :aria-describedby="describedby" :aria-invalid="invalid"></UiField>
     <template #footer><button type="button" class="btn btn-secondary" :disabled="busy" @click="open = false">Cancel</button><button type="button" class="btn btn-primary" :disabled="busy" @click="save"><span v-if="busy" class="spinner" aria-hidden="true" />{{ editing ? 'Save new version' : 'Create meter' }}</button></template>
   </UiDrawer>
 </template>

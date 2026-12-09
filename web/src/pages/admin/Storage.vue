@@ -161,7 +161,7 @@ onMounted(async () => {
         <label class="check"><input v-model="editing.allowed_transfer_modes" type="checkbox" value="proxy"><span class="check-copy"><span>Through Billing</span><small>For clients that can’t upload directly; about 96 MB per request.</small></span></label>
         <span v-if="errors.modes" class="field-error">{{ errors.modes }}</span></fieldset>
       <label class="check"><input v-model="editing.allow_empty" type="checkbox"><span class="check-copy"><span>Allow empty (0-byte) files</span></span></label>
-      <UiField label="Audit reason" required :error="errors.reason" v-slot="{ id, describedby, invalid }"><input :id="id" v-model="reason" class="input" maxlength="300" :aria-describedby="describedby" :aria-invalid="invalid"></UiField>
+      <UiField label="Audit reason" required :error="errors.reason" v-slot="{ id, describedby, invalid }"><input :id="id" v-model="reason" data-suggest="Storage policy update" class="input" maxlength="300" :aria-describedby="describedby" :aria-invalid="invalid"></UiField>
     </template>
     <template #footer><button type="button" class="btn btn-secondary" :disabled="busy" @click="editing = null">Cancel</button><button type="button" class="btn btn-primary" :disabled="busy" @click="save"><span v-if="busy" class="spinner" aria-hidden="true" />{{ creating ? 'Create policy' : 'Save new version' }}</button></template>
   </UiDrawer>

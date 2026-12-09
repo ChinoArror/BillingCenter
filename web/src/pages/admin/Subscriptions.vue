@@ -250,7 +250,7 @@ onMounted(async () => { await load(); apps.value = await loadApps().catch(() => 
           <div v-if="form.yearOn" class="kv-row"><span>Annual</span><span>{{ moneyExact(parseAmount(form.year) ?? 0, currency) }}</span></div></template>
       </div>
       <p class="subtle-text">Customers can hold one active subscription per App. Cancellation takes effect at the end of the paid period.</p>
-      <UiField label="Audit reason" hint="Example: “New Plus tier approved for launch”." required :error="errors.reason" v-slot="{ id, describedby, invalid }"><input :id="id" v-model="form.reason" class="input" maxlength="300" :aria-describedby="describedby" :aria-invalid="invalid"></UiField>
+      <UiField label="Audit reason" hint="Example: “New Plus tier approved for launch”." required :error="errors.reason" v-slot="{ id, describedby, invalid }"><input :id="id" v-model="form.reason" data-suggest="New subscription plan approved" class="input" maxlength="300" :aria-describedby="describedby" :aria-invalid="invalid"></UiField>
     </template>
     <template #footer>
       <span class="foot-note">Step {{ step }} of {{ steps.length }}</span>
@@ -265,7 +265,7 @@ onMounted(async () => { await load(); apps.value = await loadApps().catch(() => 
       <UiField :label="'Price (' + currency.toUpperCase() + ')'" required :error="errors.amount" v-slot="{ id, describedby, invalid }"><div class="input-affix" style="max-width:14rem"><span class="affix">{{ currency.toUpperCase() }}</span><input :id="id" v-model="priceForm.amount" class="input" inputmode="decimal" :aria-describedby="describedby" :aria-invalid="invalid"></div></UiField>
       <UiField label="Tax" required v-slot="{ id }"><UiSelect :id="id" v-model="priceForm.tax" :options="taxOptions" label="Tax" /></UiField>
       <label class="switch-row"><span class="switch-row-copy"><strong>Offer this billing period</strong><span>Turn off to stop offering it without deleting its history.</span></span><input v-model="priceForm.enabled" type="checkbox" role="switch" class="switch"></label>
-      <UiField label="Audit reason" required :error="errors.reason" v-slot="{ id, describedby, invalid }"><input :id="id" v-model="priceForm.reason" class="input" maxlength="300" :aria-describedby="describedby" :aria-invalid="invalid"></UiField>
+      <UiField label="Audit reason" required :error="errors.reason" v-slot="{ id, describedby, invalid }"><input :id="id" v-model="priceForm.reason" data-suggest="Approved plan price update" class="input" maxlength="300" :aria-describedby="describedby" :aria-invalid="invalid"></UiField>
       <div v-if="priceDrawer.plan.prices.length" class="stack-sm"><h3 style="font-size:var(--text-md)">Current prices</h3>
         <div v-for="price in priceDrawer.plan.prices" :key="price.interval" class="kv-row"><span>{{ price.interval === 'year' ? 'Annual' : 'Monthly' }} v{{ price.version }}</span><span>{{ moneyExact(price.unit_amount, price.currency) }} · {{ dateTime(price.created_at) }}</span></div></div>
     </template>

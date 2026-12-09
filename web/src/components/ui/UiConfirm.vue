@@ -50,7 +50,7 @@ function onKeydown(event: KeyboardEvent) { if (event.key === 'Enter' && (event.c
         <p id="confirm-message" style="white-space: pre-line">{{ current.message }}</p>
         <label v-if="current.reason" class="field">
           <span class="field-label">{{ current.reasonLabel }} <span class="field-tag">Required · recorded in the audit log</span></span>
-          <textarea ref="reasonInput" v-model="reason" class="textarea" rows="3" maxlength="300" :aria-invalid="!!error" aria-describedby="confirm-error confirm-hint" placeholder="Why is this needed?" />
+          <textarea ref="reasonInput" v-model="reason" :data-suggest="current.suggestion" class="textarea" rows="3" maxlength="300" :aria-invalid="!!error" aria-describedby="confirm-error confirm-hint" />
           <span id="confirm-hint" class="field-hint">Example: “Duplicate charge reported in ticket 4821”. 3–300 characters.</span>
           <span v-if="error" id="confirm-error" class="field-error" role="alert">{{ error }}</span>
         </label>

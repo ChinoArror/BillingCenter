@@ -69,7 +69,7 @@ onMounted(load);
             <input :id="id" v-model="form.storageGb" class="input" inputmode="decimal" :aria-describedby="describedby" :aria-invalid="invalid"></UiField>
         </div>
         <UiField label="Audit reason" required :error="errors.reason" v-slot="{ id, describedby, invalid }">
-          <input :id="id" v-model="form.reason" class="input" maxlength="300" :aria-describedby="describedby" :aria-invalid="invalid"></UiField>
+          <input :id="id" v-model="form.reason" data-suggest="Owner allowance adjusted" class="input" maxlength="300" :aria-describedby="describedby" :aria-invalid="invalid"></UiField>
         <div><button type="button" class="btn btn-primary" :disabled="busy" @click="save"><span v-if="busy" class="spinner" aria-hidden="true" />Save limits</button></div>
       </template>
       <span v-else-if="!failed" class="skeleton" style="height:80px" />

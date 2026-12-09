@@ -2,7 +2,7 @@
 import { computed, onMounted, reactive, ref } from 'vue';
 import { Check, Info, LogIn, PackageOpen, ShoppingBag } from '@lucide/vue';
 import type { CatalogItem } from '../../lib/api-types';
-import { buildProductPath, parseCatalogResponse } from '../../lib/billing-api';
+import { parseCatalogResponse } from '../../lib/billing-api';
 import { useResource } from '../../lib/resource';
 import { identity, loginPath, session, signedOut } from '../../lib/session';
 import { money } from '../../lib/format';
@@ -10,6 +10,8 @@ import StateView from '../../components/ui/StateView.vue';
 import EmptyState from '../../components/ui/EmptyState.vue';
 import AppIdentity from '../../components/AppIdentity.vue';
 import CheckoutDialog from './CheckoutDialog.vue';
+import ProductWindow, { type StoreProduct } from './ProductWindow.vue';
+import StartedCheckouts from '../../components/StartedCheckouts.vue';
 
 // Purchase-oriented catalog: one card per product, lifetime vs monthly/annual pricing, and what the visitor already owns.
 const catalog = useResource<{ items: CatalogItem[] }>(() => '/v1/catalog', { transform: body => parseCatalogResponse(body) ?? { items: [] } });
@@ -17,14 +19,26 @@ type Entitlement = { app_id: string; source: string; permanent: boolean };
 const owned = ref<Map<string, Entitlement[]>>(new Map());
 const interval = reactive<Record<string, 'month' | 'year'>>({});
 const checkout = ref<{ item: CatalogItem; name: string } | null>(null);
+// The product window opened by clicking a card (not its buttons or links).
+const viewing = ref<(StoreProduct & { appId: string; plan: boolean }) | null>(null);
+function openCard(event: MouseEvent, product: StoreProduct & { appId: string }, plan: boolean) {
+  if ((event.target as HTMLElement).closest('a, button, input, label')) return;
+  viewing.value = { ...product, plan };
+}
+// Enter or Space on the focused card (not on a button inside it) opens the product window.
+function onCardKey(event: KeyboardEvent, product: StoreProduct & { appId: string }, plan: boolean) {
+  if (event.target !== event.currentTarget || (event.key !== 'Enter' && event.key !== ' ')) return;
+  event.preventDefault();
+  viewing.value = { ...product, plan };
+}
 const canceled = new URLSearchParams(location.search).get('checkout') === 'canceled';
 // /store?app=<id> (linked from Aryuki Account when an App needs a purchase or plan) shows that App's offers first.
 const focusApp = ref(new URLSearchParams(location.search).get('app'));
 const products = computed(() => {
-  const map = new Map<string, { key: string; name: string; description: string | null; appId: string; kind: string; items: CatalogItem[]; image: string | null; badge: string | null; detail: boolean; productId: string | null }>();
+  const map = new Map<string, StoreProduct & { appId: string; kind: string; badge: string | null }>();
   for (const item of catalog.data.value?.items ?? []) {
     const key = item.productId ?? item.id;
-    const entry = map.get(key) ?? { key, name: item.name, description: item.description, appId: item.appId ?? key, kind: item.kind ?? item.accessModel ?? '', items: [], image: item.listingImageUrl, badge: item.listingBadge, detail: item.detailAvailable, productId: item.productId };
+    const entry = map.get(key) ?? { key, name: item.name, description: item.description, appId: item.appId ?? key, kind: item.kind ?? item.accessModel ?? '', items: [], image: item.listingImageUrl, imageRatio: item.listingImageRatio, badge: item.listingBadge, detail: item.detailAvailable, productId: item.productId };
     entry.items.push(item); map.set(key, entry);
   }
   return [...map.values()];
@@ -69,6 +83,7 @@ onMounted(async () => {
       <p>Buy an App once and keep it, or subscribe to plans that include more. Payment is handled by Stripe, which shows the final amount, including any tax, before you pay.</p>
     </section>
     <div v-if="canceled" class="callout" data-tone="neutral" style="margin-bottom:24px"><Info :size="18" aria-hidden="true" /><div class="callout-body"><strong>Checkout canceled</strong><span>No payment was taken. You can start again whenever you’re ready.</span></div></div>
+    <StartedCheckouts v-if="identity && identity.principal_kind !== 'admin'" :key="'started-' + (checkout ? 1 : 0)" />
     <StateView :state="catalog.state.value" :error="catalog.error.value" :has-data="!!catalog.data.value" label="store" :skeleton-rows="3" @retry="catalog.load">
       <EmptyState v-if="!products.length" :icon="PackageOpen" title="Nothing is on sale right now" description="Apps and plans appear here when they go on sale. Apps you already have are listed in your Billing workspace.">
         <a class="btn btn-secondary" href="/user">Open your Billing</a>
@@ -78,8 +93,9 @@ onMounted(async () => {
         <template v-for="section in [{ id: 'lifetime', title: 'Buy once', note: 'Lifetime access to an App with a one-time payment.', list: lifetime }, { id: 'plans', title: 'Subscription plans', note: 'Billed monthly or yearly. Cancel any time.', list: plans }]" :key="section.id">
           <div v-if="section.list.length" class="store-section-title"><h2>{{ section.title }}</h2><span class="subtle-text">{{ section.note }}</span></div>
           <div v-if="section.list.length" class="catalog">
-            <article v-for="product in section.list" :key="product.key" class="product-card">
-              <a v-if="product.image" class="product-media" :href="product.detail && product.productId ? buildProductPath(product.productId) : undefined"><img :src="product.image" alt="" loading="lazy"></a>
+            <article v-for="product in section.list" :key="product.key" class="product-card" data-clickable tabindex="0" :aria-label="'Details for ' + product.name"
+              @click="openCard($event, product, section.id === 'plans')" @keydown="onCardKey($event, product, section.id === 'plans')">
+              <div v-if="product.image" class="product-media" :style="{ '--card-ratio': product.imageRatio.replace(':', ' / ') }"><img :src="product.image" alt="" loading="lazy"></div>
               <div class="product-body">
                 <div class="row-between" style="align-items:flex-start;flex-wrap:nowrap">
                   <AppIdentity :app-id="product.appId" :name="product.name" :sub="section.id === 'plans' ? 'Subscription' : 'Lifetime access'" />
@@ -90,7 +106,7 @@ onMounted(async () => {
                   <button type="button" :aria-pressed="(interval[product.key] ?? 'month') === 'month'" @click="interval[product.key] = 'month'">Monthly</button>
                   <button type="button" :aria-pressed="interval[product.key] === 'year'" @click="interval[product.key] = 'year'">Yearly<template v-if="yearlySaving(product)"> · save {{ yearlySaving(product) }}%</template></button>
                 </div>
-                <a v-if="product.detail && product.productId" :href="buildProductPath(product.productId)" class="subtle-text">Details and features</a>
+                <button type="button" class="link-button subtle-text" style="justify-self:start" @click="viewing = { ...product, plan: section.id === 'plans' }">Details and features</button>
               </div>
               <div class="product-foot">
                 <span class="price"><strong>{{ money(offer(product).unitAmount, offer(product).currency) }}</strong><small>{{ offer(product).interval ? 'per ' + offer(product).interval : 'one-time' }}</small></span>
@@ -106,5 +122,6 @@ onMounted(async () => {
       </template>
     </StateView>
   </div>
+  <ProductWindow :product="viewing" :owned="viewing ? ownership(viewing.appId, viewing.plan) : null" @close="viewing = null" @buy="item => { checkout = { item, name: viewing!.name }; }" />
   <CheckoutDialog :item="checkout?.item ?? null" :product-name="checkout?.name ?? ''" @close="checkout = null" />
 </template>

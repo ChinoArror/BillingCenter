@@ -156,7 +156,7 @@ onMounted(async () => { await list.load(); apps.value = await loadApps().catch((
       <AppPicker v-model="form.lifetime_app_ids" multiple :apps="apps" :eligible="lifetimeEligible" :input-id="id" :describedby="describedby" :invalid="invalid" />
     </UiField>
     <UiField label="Audit reason" hint="Example: “Launch promotion approved by marketing”." required :error="errors.reason" v-slot="{ id, describedby, invalid }">
-      <input :id="id" v-model="form.reason" class="input" maxlength="300" :aria-describedby="describedby" :aria-invalid="invalid">
+      <input :id="id" v-model="form.reason" data-suggest="Registration gift promotion" class="input" maxlength="300" :aria-describedby="describedby" :aria-invalid="invalid">
     </UiField>
     <template #footer><button type="button" class="btn btn-secondary" :disabled="busy" @click="drawer = false">Cancel</button><button type="button" class="btn btn-primary" :disabled="busy" @click="save"><span v-if="busy" class="spinner" aria-hidden="true" />{{ editing ? 'Save changes' : 'Create campaign' }}</button></template>
   </UiDrawer>
@@ -169,7 +169,7 @@ onMounted(async () => { await list.load(); apps.value = await loadApps().catch((
         <UiField label="How many" hint="1–200 per batch" required :error="issueErrors.count" v-slot="{ id, describedby, invalid }"><input :id="id" v-model.number="issue.count" class="input" type="number" min="1" max="200" :aria-describedby="describedby" :aria-invalid="invalid"></UiField>
         <UiField label="Valid until" hint="Up to one year; ends 23:59 UTC" required :error="issueErrors.expires" v-slot="{ id, invalid }"><UiDatePicker :id="id" v-model="issue.expires" label="Codes valid until" required :invalid="invalid" :min="todayInput(1)" :max="todayInput(365)" /></UiField>
       </div>
-      <UiField label="Audit reason" required :error="issueErrors.reason" v-slot="{ id, describedby, invalid }"><input :id="id" v-model="issue.reason" class="input" maxlength="300" placeholder="Example: Codes for the newsletter" :aria-describedby="describedby" :aria-invalid="invalid"></UiField>
+      <UiField label="Audit reason" required :error="issueErrors.reason" v-slot="{ id, describedby, invalid }"><input :id="id" v-model="issue.reason" data-suggest="Gift codes for a promotion" class="input" maxlength="300" :aria-describedby="describedby" :aria-invalid="invalid"></UiField>
       <div><button type="button" class="btn btn-primary" :disabled="busy" @click="issueCodes"><span v-if="busy" class="spinner" aria-hidden="true" />Create codes</button></div>
     </section>
     <section v-if="issued.length" class="callout" data-tone="success" role="region" aria-label="New codes">

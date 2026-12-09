@@ -207,7 +207,7 @@ onMounted(async () => {
       </div>
       <p class="subtle-text">This is the server’s preview of what will happen. Parts marked “No change” are recorded but don’t alter anything.</p>
       <UiField label="Audit reason" hint="Why this gift is being sent. Example: “Compensation for the 3 Dec outage, ticket 4821”." required :error="errors.reason" v-slot="{ id, describedby, invalid }">
-        <textarea :id="id" v-model="form.reason" class="textarea" rows="3" maxlength="300" :aria-describedby="describedby" :aria-invalid="invalid" />
+        <textarea :id="id" v-model="form.reason" data-suggest="Goodwill gift from Aryuki support" class="textarea" rows="3" maxlength="300" :aria-describedby="describedby" :aria-invalid="invalid" />
       </UiField>
     </template>
     <template #footer>

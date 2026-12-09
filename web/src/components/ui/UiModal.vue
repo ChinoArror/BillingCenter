@@ -3,7 +3,7 @@ import { nextTick, ref, watch } from 'vue';
 import { X } from '@lucide/vue';
 
 // Centered modal dialog for blocking tasks and details. Always viewport-centered (top layer), never inside a card.
-const props = withDefaults(defineProps<{ open: boolean; title: string; description?: string; size?: 'md' | 'lg' }>(), { size: 'md' });
+const props = withDefaults(defineProps<{ open: boolean; title: string; description?: string; size?: 'md' | 'lg' | 'product' }>(), { size: 'md' });
 const emit = defineEmits<{ close: [] }>();
 const dialog = ref<HTMLDialogElement | null>(null);
 const titleId = 'modal-' + Math.random().toString(36).slice(2, 8);

@@ -9,6 +9,7 @@ import EmptyState from '../../components/ui/EmptyState.vue';
 import StatusBadge from '../../components/ui/StatusBadge.vue';
 import UiDrawer from '../../components/ui/UiDrawer.vue';
 import CopyText from '../../components/ui/CopyText.vue';
+import StartedCheckouts from '../../components/StartedCheckouts.vue';
 
 defineProps<{ base: string; uuid: string }>();
 type Order = { order_id: string; price_code: string; product_name: string | null; app_id: string; order_kind: string; quantity: number; currency: string; unit_amount: number;
@@ -44,6 +45,7 @@ onMounted(async () => {
 
 <template>
   <PageHeader title="Transactions" description="Purchases, what you paid and their payment status. Pending payments are never shown as paid." />
+  <StartedCheckouts @changed="orders.load" />
   <div v-if="hasOpen" class="callout"><Info :size="18" aria-hidden="true" /><div class="callout-body"><span>Some payments are still being confirmed by Stripe. Statuses update automatically; please don’t pay twice.</span></div></div>
   <div class="toolbar">
     <label class="search"><span class="sr-only">Search transactions</span><Search :size="16" aria-hidden="true" /><input v-model="query" class="input" type="search" placeholder="Search by item or order number"></label>

@@ -147,7 +147,7 @@ onMounted(async () => { await load(); const wanted = new URLSearchParams(locatio
         <span v-else>Refund {{ moneyExact(amount, order.currency) }}. Once Stripe confirms, access granted by this order ends. Access from other orders or gifts is not affected.</span></div></div>
     </template>
     <UiField label="Audit reason" hint="Example: “Charged twice, ticket 4821”. At least 4 characters." required :error="errors.reason" v-slot="{ id, describedby, invalid }">
-      <textarea :id="id" v-model="reason" class="textarea" rows="2" maxlength="300" :aria-describedby="describedby" :aria-invalid="invalid" />
+      <textarea :id="id" v-model="reason" data-suggest="Refund requested by the customer" class="textarea" rows="2" maxlength="300" :aria-describedby="describedby" :aria-invalid="invalid" />
     </UiField>
     <label class="check"><input v-model="confirmed" type="checkbox" :aria-invalid="!!errors.confirm"><span class="check-copy"><span>I confirm this amount goes back to the customer’s original payment method.</span><small v-if="errors.confirm" style="color:var(--danger)">{{ errors.confirm }}</small></span></label>
     <div v-if="outcome" class="callout" :data-tone="outcome.tone" role="alert"><ShieldAlert :size="18" aria-hidden="true" /><div class="callout-body"><strong>{{ outcome.title }}</strong><span>{{ outcome.text }}</span>

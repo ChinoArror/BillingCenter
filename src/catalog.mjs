@@ -29,13 +29,13 @@ export async function readCatalog(env, productId = null) {
       if (!first) return Response.json({ code: 'catalog_product_not_found' }, { status: 404, headers });
       const detail = presentation(first).detail;
       return Response.json({ product_id: first.product_id, title: detail.title || first.name, summary: detail.summary || first.description || '',
-        body: detail.body, images: detail.images, features: detail.features, offers: results.map(publicOffer) }, { headers });
+        body: detail.body, images: detail.images, image_ratios: detail.images.map((_, i) => detail.image_ratios?.[i] ?? '16:9'), features: detail.features, offers: results.map(publicOffer) }, { headers });
     }
     const items = results.map(row => {
       const { revision, listing, detail } = presentation(row);
       const offer = publicOffer(row);
       return revision ? { ...offer, name: listing.title || offer.name, description: listing.summary || offer.description,
-        listing_image_url: listing.image_url, listing_badge: listing.badge, detail_available: detail.visible } : offer;
+        listing_image_url: listing.image_url, listing_image_ratio: listing.image_ratio ?? '16:9', listing_badge: listing.badge, detail_available: detail.visible } : offer;
     });
     return Response.json({ items }, { headers });
   } catch {

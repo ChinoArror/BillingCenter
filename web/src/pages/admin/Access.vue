@@ -76,7 +76,7 @@ async function save() {
   open.value = false; await load();
 }
 async function revoke(user: string, scope: string) {
-  const why = await askReason(`${personName(user)} loses the ${label(scope)} permission immediately.`, { title: 'Revoke this permission?', confirmLabel: 'Revoke', tone: 'danger' });
+  const why = await askReason(`${personName(user)} loses the ${label(scope)} permission immediately.`, { title: 'Revoke this permission?', confirmLabel: 'Revoke', tone: 'danger', suggestion: 'No longer needs this permission' });
   if (!why) return;
   const failure = await put(user, scope, false, why);
   if (failure) toast(failure, 'error'); else toast('Permission revoked.');
@@ -107,7 +107,7 @@ onMounted(load);
     <fieldset class="stack-sm"><legend>Permissions</legend>
       <label v-for="scope in scopes" :key="scope.id" class="option-card check"><input v-model="chosen" type="checkbox" :value="scope.id"><span class="check-copy"><strong>{{ scope.label }}</strong><small>{{ scope.hint }}</small></span></label>
       <span v-if="errors.scopes" class="field-error" role="alert">{{ errors.scopes }}</span></fieldset>
-    <UiField label="Audit reason" hint="Example: “Joins the support team”." required :error="errors.reason" v-slot="{ id, describedby, invalid }"><input :id="id" v-model="reason" class="input" maxlength="220" :aria-describedby="describedby" :aria-invalid="invalid"></UiField>
+    <UiField label="Audit reason" hint="Example: “Joins the support team”." required :error="errors.reason" v-slot="{ id, describedby, invalid }"><input :id="id" v-model="reason" data-suggest="Permission change approved by the Owner" class="input" maxlength="220" :aria-describedby="describedby" :aria-invalid="invalid"></UiField>
     <template #footer><span class="foot-note">Needs a recent sign-in</span><button type="button" class="btn btn-secondary" :disabled="busy" @click="open = false">Cancel</button><button type="button" class="btn btn-primary" :disabled="busy" @click="save"><span v-if="busy" class="spinner" aria-hidden="true" />Save permissions</button></template>
   </UiDrawer>
 </template>

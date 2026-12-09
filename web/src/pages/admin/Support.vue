@@ -56,7 +56,7 @@ onMounted(load);
       <UiField label="Email" optional :error="errors.email" v-slot="{ id, describedby, invalid }"><input :id="id" v-model="form.email" class="input" type="email" maxlength="254" :aria-describedby="describedby" :aria-invalid="invalid"></UiField>
       <UiField label="Help link" hint="A contact form or help page (https)." optional :error="errors.url" v-slot="{ id, describedby, invalid }"><input :id="id" v-model="form.url" class="input" maxlength="300" :aria-describedby="describedby" :aria-invalid="invalid"></UiField>
       <UiField label="Hours" hint="For example “Weekdays 10:00–18:00 (UTC+8)”." optional v-slot="{ id }"><input :id="id" v-model="form.hours" class="input" maxlength="120"></UiField>
-      <UiField label="Audit reason" required :error="errors.reason" v-slot="{ id, describedby, invalid }"><input :id="id" v-model="form.reason" class="input" maxlength="300" :aria-describedby="describedby" :aria-invalid="invalid"></UiField>
+      <UiField label="Audit reason" required :error="errors.reason" v-slot="{ id, describedby, invalid }"><input :id="id" v-model="form.reason" data-suggest="Support contact details updated" class="input" maxlength="300" :aria-describedby="describedby" :aria-invalid="invalid"></UiField>
       <div class="row-between"><span class="subtle-text">{{ loaded?.updated_at ? 'Last saved ' + dateTime(loaded.updated_at) : 'Not set yet: a generic message is shown.' }}</span>
         <button type="button" class="btn btn-primary" :disabled="busy" @click="save"><span v-if="busy" class="spinner" aria-hidden="true" />Save contact</button></div>
     </div></section>

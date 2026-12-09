@@ -223,7 +223,7 @@ onMounted(async () => { await load(); apps.value = await loadApps().catch(() => 
           <p v-if="legacyCosts" class="callout" data-tone="warning"><AlertTriangle :size="16" aria-hidden="true" /><span>Some aliases or limits already have cost values that were entered without a currency. They are shown as “unit not confirmed”. After you set the currency, check each value and re-enter it as an amount in that currency.</span></p>
           <form v-if="isOwner && !costCurrency" class="form-grid" @submit.prevent="saveCurrency">
             <UiField label="Currency (ISO 4217)" hint="For example USD." required v-slot="{ id, describedby }"><input :id="id" v-model="currencyForm.currency" class="input mono" maxlength="3" autocapitalize="characters" :aria-describedby="describedby" style="max-width:8rem"></UiField>
-            <UiField label="Audit reason" hint="Example: “Provider invoices in USD”." required v-slot="{ id, describedby }"><input :id="id" v-model="currencyForm.reason" class="input" maxlength="300" :aria-describedby="describedby"></UiField>
+            <UiField label="Audit reason" hint="Example: “Provider invoices in USD”." required v-slot="{ id, describedby }"><input :id="id" v-model="currencyForm.reason" data-suggest="Provider invoice currency updated" class="input" maxlength="300" :aria-describedby="describedby"></UiField>
             <div><button type="submit" class="btn btn-primary" :disabled="busy">Set currency</button></div>
           </form>
           <p v-if="currencyError" class="field-error" role="alert">{{ currencyError }}</p>
@@ -277,7 +277,7 @@ onMounted(async () => { await load(); apps.value = await loadApps().catch(() => 
       <UiField v-if="alias.restrict_plans" label="Plans" optional v-slot="{ id }"><EntityPicker v-model="alias.plan_ids" multiple :search="searchPlans" :resolved="planOptions" :input-id="id" placeholder="Search plans" /></UiField>
       <label class="switch-row" style="padding:0"><span class="switch-row-copy"><strong>Enabled</strong><span>Disabled aliases refuse new requests.</span></span><input v-model="alias.enabled" type="checkbox" role="switch" class="switch"></label>
     </section>
-    <UiField label="Audit reason" required :error="errors.reason" v-slot="{ id, describedby, invalid }"><input :id="id" v-model="alias.reason" class="input" maxlength="300" placeholder="Example: Move gemini-a to the faster model" :aria-describedby="describedby" :aria-invalid="invalid"></UiField>
+    <UiField label="Audit reason" required :error="errors.reason" v-slot="{ id, describedby, invalid }"><input :id="id" v-model="alias.reason" data-suggest="Point the alias to the preferred model" class="input" maxlength="300" :aria-describedby="describedby" :aria-invalid="invalid"></UiField>
     <template #footer><button type="button" class="btn btn-secondary" :disabled="busy" @click="aliasOpen = false">Cancel</button><button type="button" class="btn btn-primary" :disabled="busy" @click="saveAlias"><span v-if="busy" class="spinner" aria-hidden="true" />Save alias</button></template>
   </UiDrawer>
 
@@ -292,7 +292,7 @@ onMounted(async () => { await load(); apps.value = await loadApps().catch(() => 
       <UiField label="Daily token cap" hint="Leave empty for no cap." optional v-slot="{ id }"><input :id="id" v-model.number="limitForm.daily_token_cap" class="input" type="number" min="1"></UiField>
       <UiField :label="costCurrency ? `Daily cost cap (${costCurrency})` : 'Daily cost cap (unit not confirmed)'" :hint="costCurrency ? 'Estimated provider cost per day across all aliases of this model, for example 50. Empty = no cap.' : 'Set the provider cost currency on the Usage tab first.'" optional v-slot="{ id, describedby }"><input :id="id" v-model="limitForm.cost_cap_amount" class="input" type="number" min="0" :step="costCurrency ? '0.01' : '1'" :disabled="!costCurrency" :aria-describedby="describedby"></UiField>
     </div>
-    <UiField label="Audit reason" required :error="errors.reason" v-slot="{ id, describedby, invalid }"><input :id="id" v-model="limitForm.reason" class="input" maxlength="300" :aria-describedby="describedby" :aria-invalid="invalid"></UiField>
+    <UiField label="Audit reason" required :error="errors.reason" v-slot="{ id, describedby, invalid }"><input :id="id" v-model="limitForm.reason" data-suggest="Model usage limit adjusted" class="input" maxlength="300" :aria-describedby="describedby" :aria-invalid="invalid"></UiField>
     <template #footer><button type="button" class="btn btn-secondary" :disabled="busy" @click="limitOpen = false">Cancel</button><button type="button" class="btn btn-primary" :disabled="busy" @click="saveLimit"><span v-if="busy" class="spinner" aria-hidden="true" />Save limits</button></template>
   </UiDrawer>
 </template>

@@ -97,7 +97,7 @@ async function submit() {
 }
 async function revoke(cardId: string) {
   if (!summary.value) return;
-  const reason = await askReason('The card can no longer be used. This cannot be undone.', { title: 'Revoke this reset card?', confirmLabel: 'Revoke card', tone: 'danger' });
+  const reason = await askReason('The card can no longer be used. This cannot be undone.', { title: 'Revoke this reset card?', confirmLabel: 'Revoke card', tone: 'danger', suggestion: 'Reset card issued by mistake' });
   if (!reason) return;
   const result = await adminSend(`/v1/admin/users/${encodeURIComponent(summary.value.user_uuid)}/reset-cards/revoke`, 'POST', { card_id: cardId, reason });
   if (result.ok) toast('Reset card revoked.'); else toast(describeError(result.code), 'error');
@@ -213,7 +213,7 @@ onMounted(async () => {
           <input :id="id" v-model.number="form.count" class="input" type="number" min="1" max="50" :aria-describedby="describedby" style="max-width:8rem">
         </UiField>
         <UiField label="Audit reason" hint="Recorded in the audit log. Example: “Outage on 3 Dec affected AI requests”." required :error="formError" v-slot="{ id, describedby, invalid }">
-          <input :id="id" v-model="form.reason" class="input" maxlength="300" :aria-describedby="describedby" :aria-invalid="invalid">
+          <input :id="id" v-model="form.reason" :data-suggest="action === 'reset' ? 'Usage reset as a courtesy after a service issue' : 'Reset cards issued as a courtesy'" class="input" maxlength="300" :aria-describedby="describedby" :aria-invalid="invalid">
         </UiField>
         <p class="subtle-text">{{ action === 'reset' ? 'If the customer has no recorded usage, nothing changes and the request is logged as “no change”.' : 'The customer can use cards from their Reset cards page.' }} Extra AI credits are never affected.</p>
         <div class="row"><button type="button" class="btn btn-primary" :disabled="busy" @click="submit"><span v-if="busy" class="spinner" aria-hidden="true" />{{ action === 'reset' ? 'Apply reset' : 'Issue cards' }}</button><button type="button" class="btn btn-ghost" :disabled="busy" @click="action = ''">Cancel</button></div>

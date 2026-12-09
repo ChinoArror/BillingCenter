@@ -103,6 +103,13 @@ export async function startCheckout(env, stripe, userUuid, input, publicOrigin) 
   if (typeof priceCode !== 'string' || !validCode.test(priceCode) || typeof operation !== 'string'
       || !validOperation.test(operation) || quantity !== 1) return apiError('invalid_checkout_request', 400);
   const db = env.DB;
+  if (!await orderByOperation(env, userUuid, operation)) {
+    const started = await db.prepare(`SELECT o.order_id FROM orders o JOIN prices r ON r.price_code = ? AND r.stripe_account = o.stripe_account
+        AND r.stripe_mode = o.stripe_mode JOIN products p ON p.product_id = r.product_id
+      WHERE o.user_uuid = ? AND o.stripe_account = ? AND o.stripe_mode = ? AND o.app_id = p.app_id AND ${unsettled}
+      ORDER BY o.created_at DESC LIMIT 1`).bind(priceCode, userUuid, env.STRIPE_ACCOUNT_ID, env.STRIPE_WEBHOOK_MODE).first();
+    if (started) return Response.json({ code: 'checkout_in_progress', order_id: started.order_id }, { status: 409, headers: noStore });
+  }
   const fingerprint = JSON.stringify([priceCode, quantity, publicOrigin]);
   const orderId = crypto.randomUUID();
   const timestamp = now();
@@ -252,7 +259,135 @@ export async function reconcileCheckoutOrders(env,stripe) {
   }
 }
 
+// A checkout the customer started and hasn't paid or closed: it can be continued or canceled.
+const unsettled = `o.payment_status = 'unpaid' AND o.checkout_state IN ('pending','dispatching','unknown','open','held')`;
+
+// The Stripe session behind an order, read from Stripe with its line items, or null when Stripe has none for it.
+async function locateSession(stripe, order) {
+  const found = order.stripe_session_id ? await stripe.getSession(order.stripe_session_id) : await stripe.findCheckoutSession(order);
+  if (!found) return null;
+  if (!hasAssociation(found, order)) throw new Error('Mismatched Checkout association');
+  const item = found.line_items ? found : await stripe.getSession(found.id);
+  if (!hasAssociation(item, order)) throw new Error('Mismatched Checkout association');
+  return item;
+}
+
+function checkoutView(order) {
+  return { order_id: order.order_id, product_name: order.product_name, app_id: order.app_id, order_kind: order.order_kind,
+    currency: order.currency, unit_amount: order.unit_amount, interval: order.billing_interval ?? null,
+    state: order.checkout_state === 'open' && order.checkout_url ? 'open' : order.checkout_state === 'held' ? 'closing' : 'starting',
+    created_at: new Date(order.created_at * 1000).toISOString() };
+}
+
+const selectStarted = `SELECT o.*, (SELECT name FROM products p WHERE p.product_id = o.product_id) AS product_name,
+  (SELECT billing_interval FROM prices r WHERE r.price_code = o.price_code AND r.version = o.price_version
+    AND r.stripe_account = o.stripe_account AND r.stripe_mode = o.stripe_mode) AS billing_interval
+  FROM orders o WHERE o.user_uuid = ? AND o.stripe_account = ? AND o.stripe_mode = ? AND ${unsettled}`;
+
+// Brings an order that never reported back (start failed or was interrupted) up to date with Stripe. Returns the
+// order's resulting state: 'open' (with its URL stored), 'closed', 'paid', or 'unresolved' when Stripe can't tell yet.
+async function settleStarted(env, stripe, order) {
+  const db = env.DB;
+  if (order.checkout_state === 'pending') {
+    // No Stripe session is ever created before 'dispatching', so a pending order can simply be closed.
+    const closed = await db.prepare(`UPDATE orders SET checkout_state = 'expired', updated_at = ? WHERE order_id = ? AND checkout_state = 'pending'
+      RETURNING order_id`).bind(now(), order.order_id).first();
+    return closed ? 'closed' : 'unresolved';
+  }
+  if (order.checkout_state === 'open') return order.checkout_url ? 'open' : 'unresolved';
+  if (!['dispatching', 'unknown'].includes(order.checkout_state)) return 'unresolved';
+  let item;
+  try { item = await locateSession(stripe, order); } catch { return 'unresolved'; }
+  if (!item) {
+    // Stripe lists no session for this order. A session created seconds ago may not be listed yet, so only close it
+    // once the start is at least a minute old. Nobody received a payment link for it either way.
+    if (now() - order.updated_at < 60) return 'unresolved';
+    const closed = await db.prepare(`UPDATE orders SET checkout_state = 'expired', updated_at = ? WHERE order_id = ?
+      AND checkout_state IN ('dispatching','unknown') AND stripe_session_id IS NULL AND payment_status = 'unpaid' RETURNING order_id`)
+      .bind(now(), order.order_id).first();
+    return closed ? 'closed' : 'unresolved';
+  }
+  if (item.status === 'complete' || item.status === 'expired') {
+    try { await settleCheckoutEvent(env, stripe, { stripe_object_id: item.id }); } catch { return 'unresolved'; }
+    return item.status === 'complete' ? 'paid' : 'closed';
+  }
+  if (item.status !== 'open') return 'unresolved';
+  const url = hostedUrl(item.url);
+  const opened = url && hasQuote(item, order) && hasOrderLine(item, order) && await db.prepare(`UPDATE orders SET stripe_session_id = ?,
+    checkout_url = ?, checkout_state = 'open', updated_at = ? WHERE order_id = ? AND payment_status = 'unpaid'
+    AND checkout_state IN ('dispatching','unknown') AND ${purchasable} AND (stripe_session_id IS NULL OR stripe_session_id = ?) RETURNING order_id`)
+    .bind(item.id, url, now(), order.order_id, item.id).first();
+  if (opened) { order.checkout_url = url; order.checkout_state = 'open'; return 'open'; }
+  // The session no longer matches what's on sale: close it so it can't be paid.
+  const held = await db.prepare(`UPDATE orders SET stripe_session_id = ?, checkout_state = 'held', checkout_url = NULL, updated_at = ?
+    WHERE order_id = ? AND payment_status = 'unpaid' AND checkout_state IN ('dispatching','unknown')
+    AND (stripe_session_id IS NULL OR stripe_session_id = ?) RETURNING order_id`).bind(item.id, now(), order.order_id, item.id).first();
+  if (held) await closeHeld(env, stripe, order.order_id, item.id);
+  return 'closed';
+}
+
+async function startedOrder(env, userUuid, orderId) {
+  return env.DB.prepare(selectStarted + ' AND o.order_id = ?').bind(userUuid, env.STRIPE_ACCOUNT_ID, env.STRIPE_WEBHOOK_MODE, orderId).first();
+}
+
+// GET /v1/me/checkouts, POST /v1/me/checkouts/<order>/continue and /cancel.
+async function startedCheckouts(path, request, env, userUuid) {
+  const stripe = stripeClient(env);
+  if (path === '/v1/me/checkouts') {
+    const { results } = await env.DB.prepare(selectStarted + ' ORDER BY o.created_at DESC LIMIT 10')
+      .bind(userUuid, env.STRIPE_ACCOUNT_ID ?? '', env.STRIPE_WEBHOOK_MODE ?? '').all();
+    return json({ items: results.map(checkoutView) });
+  }
+  const [, orderId, action] = /^\/v1\/me\/checkouts\/([0-9a-f-]{36})\/(continue|cancel)$/.exec(path) ?? [];
+  const order = orderId && await startedOrder(env, userUuid, orderId);
+  if (!order) return apiError('checkout_not_found', 404);
+  if (!stripe) return apiError('checkout_unavailable', 503);
+  if (action === 'continue') {
+    if (order.checkout_state === 'held') return apiError('checkout_closed', 409);
+    if (order.checkout_state === 'open' && order.checkout_url) {
+      // Re-check that the offer is still on sale before sending the customer back to pay.
+      const sale = await env.DB.prepare(`SELECT checkout_url FROM orders WHERE order_id = ? AND checkout_state = 'open' AND ${purchasable}`).bind(order.order_id).first();
+      if (sale?.checkout_url) return json({ order_id: order.order_id, url: sale.checkout_url });
+      await env.DB.prepare("UPDATE orders SET checkout_state = 'held', checkout_url = NULL, updated_at = ? WHERE order_id = ? AND checkout_state = 'open'").bind(now(), order.order_id).run();
+      await closeHeld(env, stripe, order.order_id, order.stripe_session_id);
+      return apiError('offer_unavailable', 409);
+    }
+    const state = await settleStarted(env, stripe, order);
+    if (state === 'open') return json({ order_id: order.order_id, url: order.checkout_url });
+    if (state === 'paid') return json({ order_id: order.order_id, state: 'paid' });
+    if (state === 'closed') return json({ order_id: order.order_id, state: 'closed' });
+    return apiError('checkout_reconciliation_required', 503);
+  }
+  // Cancel: close the Stripe session so it can no longer be paid.
+  if (order.checkout_state === 'open') {
+    await env.DB.prepare("UPDATE orders SET checkout_state = 'held', checkout_url = NULL, updated_at = ? WHERE order_id = ? AND checkout_state = 'open'").bind(now(), order.order_id).run();
+    order.checkout_state = 'held';
+  }
+  if (order.checkout_state !== 'held') {
+    const state = await settleStarted(env, stripe, order);
+    if (state === 'paid') return json({ order_id: order.order_id, state: 'paid' });
+    if (state === 'closed') return json({ order_id: order.order_id, state: 'closed' });
+    if (state !== 'open') return apiError('checkout_reconciliation_required', 503);
+    await env.DB.prepare("UPDATE orders SET checkout_state = 'held', checkout_url = NULL, updated_at = ? WHERE order_id = ? AND checkout_state = 'open'").bind(now(), order.order_id).run();
+  }
+  const current = await env.DB.prepare('SELECT stripe_session_id FROM orders WHERE order_id = ?').bind(order.order_id).first();
+  if (current?.stripe_session_id) await closeHeld(env, stripe, order.order_id, current.stripe_session_id);
+  const after = await env.DB.prepare('SELECT checkout_state, payment_status FROM orders WHERE order_id = ?').bind(order.order_id).first();
+  if (after?.payment_status && after.payment_status !== 'unpaid') return json({ order_id: order.order_id, state: 'paid' });
+  // 'held' means Stripe didn't confirm the close yet; the scheduled reconciler keeps trying and it can't be paid from here.
+  return json({ order_id: order.order_id, state: after?.checkout_state === 'expired' ? 'closed' : 'closing' });
+}
+
 export async function commerceRoute(path, request, env, ingress) {
+  const started = path === '/v1/me/checkouts' || /^\/v1\/me\/checkouts\/[0-9a-f-]{36}\/(continue|cancel)$/.test(path);
+  if (started) {
+    if (request.method !== (path === '/v1/me/checkouts' ? 'GET' : 'POST')) return apiError('method_not_allowed', 405);
+    if (request.method === 'POST' && !validWriteOrigin(request, ingress)) return apiError('invalid_origin', 403);
+    const principal = await accountPrincipal(request, env, ingress);
+    if (principal instanceof Response) return principal;
+    if (principal.userUuid === 'admin') return apiError('personal_account_required', 403);
+    try { return await startedCheckouts(path, request, env, principal.userUuid); } catch { return apiError('commerce_unavailable', 503); }
+  }
   if (!['/v1/checkout/session','/v1/me/orders'].includes(path)) return null;
   const checkout = path === '/v1/checkout/session';
   if (request.method !== (checkout ? 'POST' : 'GET')) return apiError('method_not_allowed', 405);

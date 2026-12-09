@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed, onMounted, ref } from 'vue';
 import { ExternalLink, ImagePlus, Package } from '@lucide/vue';
-import type { AdminCatalogProduct, CatalogPresentation } from '../../lib/api-types';
+import { IMAGE_RATIOS, type AdminCatalogProduct, type CatalogPresentation, type ImageRatio } from '../../lib/api-types';
 import { BILLING_ENDPOINTS, CATALOG_LIMITS, buildProductPath, normalizePresentationForSave, parseAdminCatalogProductsResponse, saveAdminCatalogProduct, uploadCatalogMedia } from '../../lib/billing-api';
 import { useResource } from '../../lib/resource';
 import { toast } from '../../lib/toast';
@@ -11,6 +11,8 @@ import EmptyState from '../../components/ui/EmptyState.vue';
 import StatusBadge from '../../components/ui/StatusBadge.vue';
 import UiDrawer from '../../components/ui/UiDrawer.vue';
 import UiField from '../../components/ui/UiField.vue';
+import UiSelect from '../../components/ui/UiSelect.vue';
+import ProductDetailBody from '../../components/ProductDetailBody.vue';
 
 // How products look in the store. Prices and sale state are managed under Prices and Subscription plans.
 const list = useResource<{ items: AdminCatalogProduct[] }>(() => BILLING_ENDPOINTS.adminCatalogProducts, { transform: body => parseAdminCatalogProductsResponse(body) ?? { items: [] } });
@@ -18,6 +20,15 @@ const editing = ref<AdminCatalogProduct | null>(null);
 const draft = ref<CatalogPresentation | null>(null);
 const features = ref('');
 const tab = ref<'card' | 'detail'>('card');
+const previewAs = ref<'desktop' | 'mobile'>('desktop');
+const previewFeatures = computed(() => features.value.split('\n').map(f => f.trim()).filter(Boolean));
+const ratioOptions = IMAGE_RATIOS.map(value => ({ value, label: { '1:1': 'Square (1:1)', '4:3': 'Standard (4:3)', '3:2': 'Photo (3:2)', '16:9': 'Wide (16:9)', '21:9': 'Banner (21:9)', '9:16': 'Portrait (9:16)' }[value] }));
+const ratioCss = (ratio: ImageRatio) => ratio.replace(':', ' / ');
+function removeImage(index: number) {
+  if (!draft.value) return;
+  draft.value.detail.images = draft.value.detail.images.filter((_, i) => i !== index);
+  draft.value.detail.image_ratios = draft.value.detail.image_ratios.filter((_, i) => i !== index);
+}
 const busy = ref(false);
 const error = ref('');
 const original = ref('');
@@ -36,7 +47,8 @@ async function upload(event: Event, place: 'listing' | 'gallery') {
   const result = await uploadCatalogMedia(file);
   busy.value = false; input.value = '';
   if (result.kind !== 'ready') { toast(result.message, 'error'); return; }
-  if (place === 'listing') draft.value.listing.image_url = result.url; else draft.value.detail.images = [...draft.value.detail.images, result.url];
+  if (place === 'listing') draft.value.listing.image_url = result.url;
+  else { draft.value.detail.images = [...draft.value.detail.images, result.url]; draft.value.detail.image_ratios = [...draft.value.detail.image_ratios, '16:9']; }
   toast('Image uploaded. Save to publish it.');
 }
 async function save() {
@@ -84,27 +96,41 @@ onMounted(list.load);
           <UiField label="Badge" hint="Short label such as “New”. Leave empty for none." optional v-slot="{ id }"><input :id="id" v-model="draft.listing.badge" class="input" :maxlength="CATALOG_LIMITS.listingBadge"></UiField>
           <UiField label="Sort position" hint="Lower numbers appear first." optional v-slot="{ id }"><input :id="id" v-model.number="draft.listing.position" class="input" type="number" :min="CATALOG_LIMITS.listingPositionMin" :max="CATALOG_LIMITS.listingPositionMax"></UiField>
         </div>
-        <UiField label="Card image" hint="PNG, JPEG, WebP or GIF up to 3 MB. Shown at 16:9." optional v-slot="{ id }">
+        <UiField label="Card image" hint="PNG, JPEG, WebP or GIF up to 3 MB. Choose the shape it is shown in below." optional v-slot="{ id }">
           <div class="row"><label class="btn btn-secondary btn-sm" :for="id"><ImagePlus :size="14" aria-hidden="true" />{{ draft.listing.image_url ? 'Replace image' : 'Upload image' }}</label>
             <input :id="id" type="file" class="sr-only" accept="image/png,image/jpeg,image/webp,image/gif" @change="upload($event, 'listing')">
             <button v-if="draft.listing.image_url" type="button" class="btn btn-ghost btn-sm" @click="draft.listing.image_url = ''">Remove</button></div>
         </UiField>
+        <UiField v-if="draft.listing.image_url" label="Card image shape" hint="The image is cropped to this aspect ratio on the store card." v-slot="{ id }"><UiSelect :id="id" v-model="draft.listing.image_ratio" :options="ratioOptions" label="Card image shape" /></UiField>
         <section class="stack-sm"><h3 style="font-size:var(--text-md)">Preview</h3>
-          <article class="product-card" style="max-width:22rem"><div v-if="draft.listing.image_url" class="product-media"><img :src="draft.listing.image_url" alt=""></div>
+          <article class="product-card" style="max-width:22rem"><div v-if="draft.listing.image_url" class="product-media" :style="{ '--card-ratio': ratioCss(draft.listing.image_ratio) }"><img :src="draft.listing.image_url" alt=""></div>
             <div class="product-body"><div class="row-between"><strong>{{ draft.listing.title || editing?.name }}</strong><span v-if="draft.listing.badge" class="badge" data-tone="accent">{{ draft.listing.badge }}</span></div><p>{{ draft.listing.summary || 'No summary yet.' }}</p></div></article></section>
       </template>
       <template v-else>
         <label class="switch-row" style="padding-top:0"><span class="switch-row-copy"><strong>Publish a detail page</strong><span>Adds a “Details” page linked from the store card.</span></span><input v-model="draft.detail.visible" type="checkbox" role="switch" class="switch"></label>
         <UiField label="Page title" optional v-slot="{ id }"><input :id="id" v-model="draft.detail.title" class="input" :maxlength="CATALOG_LIMITS.detailTitle"></UiField>
         <UiField label="Summary" optional v-slot="{ id }"><textarea :id="id" v-model="draft.detail.summary" class="textarea" rows="2" :maxlength="CATALOG_LIMITS.detailSummary" /></UiField>
-        <UiField label="Description" :hint="'Plain text. Separate paragraphs with an empty line. ' + draft.detail.body.length + '/' + CATALOG_LIMITS.detailBody" optional v-slot="{ id, describedby }"><textarea :id="id" v-model="draft.detail.body" class="textarea" rows="8" :maxlength="CATALOG_LIMITS.detailBody" :aria-describedby="describedby" /></UiField>
+        <UiField label="Description" :hint="'Formatting: ## Heading · ### Smaller heading · - list item · 1. numbered item · **bold** · *italic* · [link](https://…) · empty line = new paragraph. ' + draft.detail.body.length + '/' + CATALOG_LIMITS.detailBody" optional v-slot="{ id, describedby }"><textarea :id="id" v-model="draft.detail.body" class="textarea" rows="8" :maxlength="CATALOG_LIMITS.detailBody" :aria-describedby="describedby" /></UiField>
         <UiField label="What’s included" :hint="'One feature per line, up to ' + CATALOG_LIMITS.detailFeaturesMax + '.'" optional v-slot="{ id }"><textarea :id="id" v-model="features" class="textarea" rows="4" /></UiField>
-        <UiField label="Gallery" :hint="'Up to ' + CATALOG_LIMITS.detailImagesMax + ' images.'" optional v-slot="{ id }">
-          <div class="row"><img v-for="(image, index) in draft.detail.images" :key="image" :src="image" alt="" style="width:96px;height:54px;object-fit:cover;border-radius:6px;border:1px solid var(--border)" :title="'Image ' + (index + 1)">
-            <label v-if="draft.detail.images.length < CATALOG_LIMITS.detailImagesMax" class="btn btn-secondary btn-sm" :for="id"><ImagePlus :size="14" aria-hidden="true" />Add image</label>
-            <input :id="id" type="file" class="sr-only" accept="image/png,image/jpeg,image/webp,image/gif" @change="upload($event, 'gallery')">
-            <button v-if="draft.detail.images.length" type="button" class="btn btn-ghost btn-sm" @click="draft.detail.images = draft.detail.images.slice(0, -1)">Remove last</button></div>
+        <UiField label="Gallery" :hint="'Up to ' + CATALOG_LIMITS.detailImagesMax + ' images. Choose a shape for each.'" optional v-slot="{ id }">
+          <div class="stack-sm">
+            <div v-for="(image, index) in draft.detail.images" :key="image" class="row gallery-row">
+              <img :src="image" alt="" class="gallery-thumb" :style="{ aspectRatio: ratioCss(draft.detail.image_ratios[index] ?? '16:9') }">
+              <UiSelect :model-value="draft.detail.image_ratios[index] ?? '16:9'" :options="ratioOptions" :label="'Shape of image ' + (index + 1)" style="width:12rem" @update:model-value="value => { draft!.detail.image_ratios[index] = value as ImageRatio; }" />
+              <button type="button" class="btn btn-ghost btn-sm" :aria-label="'Remove image ' + (index + 1)" @click="removeImage(index)">Remove</button>
+            </div>
+            <div><label v-if="draft.detail.images.length < CATALOG_LIMITS.detailImagesMax" class="btn btn-secondary btn-sm" :for="id"><ImagePlus :size="14" aria-hidden="true" />Add image</label>
+              <input :id="id" type="file" class="sr-only" accept="image/png,image/jpeg,image/webp,image/gif" @change="upload($event, 'gallery')"></div>
+          </div>
         </UiField>
+        <section class="stack-sm" aria-label="Detail preview">
+          <div class="row-between"><h3 style="font-size:var(--text-md)">Preview</h3>
+            <div class="segmented" role="group" aria-label="Preview size"><button type="button" :aria-pressed="previewAs === 'desktop'" @click="previewAs = 'desktop'">Desktop window</button><button type="button" :aria-pressed="previewAs === 'mobile'" @click="previewAs = 'mobile'">Phone</button></div></div>
+          <div class="detail-preview" :data-size="previewAs">
+            <ProductDetailBody :title="draft.detail.title || editing?.name || ''" :summary="draft.detail.summary" :body="draft.detail.body" :images="draft.detail.images"
+              :image-ratios="draft.detail.image_ratios" :features="previewFeatures" :heading-level="2" />
+          </div>
+        </section>
       </template>
     </template>
     <template #footer><button type="button" class="btn btn-secondary" :disabled="busy" @click="editing = null">Cancel</button><button type="button" class="btn btn-primary" :disabled="busy || !dirty" @click="save"><span v-if="busy" class="spinner" aria-hidden="true" />Save presentation</button></template>

@@ -1,14 +1,15 @@
 <script setup lang="ts">
 import { computed, onMounted, ref } from 'vue';
-import { ArrowLeft, Check, LogIn, PackageX, ShoppingBag } from '@lucide/vue';
+import { ArrowLeft, LogIn, PackageX, ShoppingBag } from '@lucide/vue';
 import type { CatalogItem, ProductDetailResponse } from '../../lib/api-types';
-import { buildProductDetailEndpoint, parseProductDetailResponse, splitPlainTextParagraphs } from '../../lib/billing-api';
+import { buildProductDetailEndpoint, parseProductDetailResponse } from '../../lib/billing-api';
 import { useResource } from '../../lib/resource';
 import { hasScope, identity, loginPath, signedOut } from '../../lib/session';
 import { money } from '../../lib/format';
 import StateView from '../../components/ui/StateView.vue';
 import EmptyState from '../../components/ui/EmptyState.vue';
 import CheckoutDialog from './CheckoutDialog.vue';
+import ProductDetailBody from '../../components/ProductDetailBody.vue';
 
 const props = defineProps<{ productId: string }>();
 const detail = useResource<ProductDetailResponse>(() => buildProductDetailEndpoint(props.productId), { transform: body => parseProductDetailResponse(body) as ProductDetailResponse });
@@ -23,13 +24,8 @@ onMounted(detail.load);
     <nav class="crumbs" aria-label="Breadcrumb" style="padding-top:24px"><a href="/store"><ArrowLeft :size="13" aria-hidden="true" style="display:inline;vertical-align:-2px" /> Store</a></nav>
     <StateView v-if="detail.state.value !== 'error'" :state="detail.state.value" :error="detail.error.value" :has-data="!!detail.data.value" label="product" @retry="detail.load">
       <div v-if="detail.data.value" class="product-detail">
-        <article class="stack-lg">
-          <header class="stack-sm"><h1 style="font-size:var(--text-3xl)">{{ detail.data.value.title }}</h1><p v-if="detail.data.value.summary" class="muted" style="font-size:var(--text-lg)">{{ detail.data.value.summary }}</p></header>
-          <img v-for="image in detail.data.value.images.slice(0, 1)" :key="image" :src="image" alt="" style="border-radius:16px;border:1px solid var(--border)">
-          <div class="stack prose"><p v-for="(paragraph, index) in splitPlainTextParagraphs(detail.data.value.body)" :key="index">{{ paragraph }}</p></div>
-          <section v-if="detail.data.value.features.length" class="stack-sm"><h2 style="font-size:var(--text-lg)">What’s included</h2>
-            <ul class="feature-list"><li v-for="feature in detail.data.value.features" :key="feature"><Check :size="16" aria-hidden="true" />{{ feature }}</li></ul></section>
-        </article>
+        <ProductDetailBody :title="detail.data.value.title" :summary="detail.data.value.summary" :body="detail.data.value.body" :images="detail.data.value.images"
+          :image-ratios="detail.data.value.imageRatios" :features="detail.data.value.features" />
         <aside class="buy-box" aria-label="Purchase">
           <template v-if="offer">
             <div v-if="detail.data.value.offers.length > 1" class="segmented" role="group" aria-label="Choose a billing period">

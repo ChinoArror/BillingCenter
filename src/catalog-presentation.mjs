@@ -14,8 +14,8 @@ export function presentation(row) {
   const listing = row.listing_json ? JSON.parse(row.listing_json) : {};
   const detail = row.detail_json ? JSON.parse(row.detail_json) : {};
   return { revision: row.revision ?? 0,
-    listing: { visible: true, title: '', summary: '', image_url: '', badge: '', position: 0, ...listing },
-    detail: { visible: true, title: '', summary: '', body: '', images: [], features: [], ...detail } };
+    listing: { visible: true, title: '', summary: '', image_url: '', image_ratio: '16:9', badge: '', position: 0, ...listing },
+    detail: { visible: true, title: '', summary: '', body: '', images: [], image_ratios: [], features: [], ...detail } };
 }
 
 function text(value, size) {
@@ -23,9 +23,20 @@ function text(value, size) {
   return value.trim();
 }
 
+// Aspect ratios an administrator can choose for the card image and each gallery image.
+export const imageRatios = ['1:1', '4:3', '3:2', '16:9', '21:9', '9:16'];
+const ratio = value => (value === undefined || value === null || value === '' ? '16:9' : imageRatios.includes(value) ? value : (() => { throw new Error('Invalid image ratio'); })());
+
 function media(value) {
   if (value === '' || (typeof value === 'string' && publicMediaPath.test(value))) return value;
   throw new Error('Invalid presentation media');
+}
+
+// Gallery images with one ratio each (image_ratios runs parallel to images; older content has no ratios).
+function galleryOf(detail) {
+  if (detail.image_ratios !== undefined && (!Array.isArray(detail.image_ratios) || detail.image_ratios.length > 8)) throw new Error('Invalid image ratios');
+  const items = detail.images.map((url, index) => ({ url: media(url), ratio: ratio(detail.image_ratios?.[index]) })).filter(item => item.url);
+  return { images: items.map(item => item.url), image_ratios: items.map(item => item.ratio) };
 }
 
 function content(body) {
@@ -35,9 +46,9 @@ function content(body) {
       || !Array.isArray(detail.images) || detail.images.length > 8 || !Array.isArray(detail.features) || detail.features.length > 16) return null;
   try {
     return { revision, listing: { visible: listing.visible, title: text(listing.title, 120), summary: text(listing.summary, 320),
-      image_url: media(listing.image_url), badge: text(listing.badge, 40), position: listing.position },
+      image_url: media(listing.image_url), image_ratio: ratio(listing.image_ratio), badge: text(listing.badge, 40), position: listing.position },
     detail: { visible: detail.visible, title: text(detail.title, 160), summary: text(detail.summary, 640), body: text(detail.body, 12000),
-      images: detail.images.map(media).filter(Boolean), features: detail.features.map(value => text(value, 240)).filter(Boolean) } };
+      ...galleryOf(detail), features: detail.features.map(value => text(value, 240)).filter(Boolean) } };
   } catch { return null; }
 }
 
