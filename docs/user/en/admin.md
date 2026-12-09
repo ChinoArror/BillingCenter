@@ -63,6 +63,32 @@ Some refunds ask you to confirm your identity again with Aryuki Account before t
 > [!IMPORTANT]
 > Billing never invents prices, taxes or currencies. Enter only amounts that have been approved. Prices are stored in the smallest currency unit.
 
+## Extras with a purchase, AI plans and storage {#extras-and-plans}
+
+### Give extras with a lifetime App {#purchase-extras}
+Billing doesn't add extras to a lifetime purchase automatically yet. Until it does, give them as a gift once the purchase is paid:
+
+1. Open **Orders** and confirm the order shows **Paid** (Transactions shows the same to the customer).
+2. Open **Gifts** › **Send a gift** and choose the buyer as **Recipient**.
+3. Under **What to give**, add what comes with the App: **Storage** (amount and **Storage until**), **AI credits** (amount and **Credits expire on**) or reset cards.
+4. Use an audit reason that names the order, for example “Launch bonus with order 1234”, then send.
+
+A refund doesn't remove these gifts automatically. When you refund such an order, also review the gifts you sent with it. Products with included extras, granted with the payment and reversed by a full refund, are planned.
+
+### Sell a subscription with an AI allowance {#ai-plan}
+Subscription plans belong to an App that uses the subscription access model. Before you start, make sure an AI alias is enabled ([Set up and test AI](#ai-setup)).
+
+1. Open **Subscription plans** and create a plan.
+2. **App:** choose the **Subscription App**.
+3. **Details:** **Plan name**, **Plan code**, **Description**, **Features** and **Grace period (days)**. Turn on **Include a 5-hour and weekly AI allowance** and enter the **5-hour allowance (units)** and **Weekly allowance (units)** (usage units; see the AI models page for how tokens convert).
+4. **Prices:** turn on **Offer this billing period** for **Monthly** and/or **Annual** and enter the approved price and **Tax** setting.
+5. **Review:** check the summary, add an audit reason and save. The plan starts as a draft; select **Put on sale** when it's complete.
+
+Subscribers get the allowance for each paid period, and their receipts come from payment@billing.aryuki.com. If a person ends up with two active plans that include an AI allowance, Billing doesn’t add them up: it keeps the allowance last applied and marks a conflict for an administrator to resolve.
+
+### Storage {#storage-plans}
+Storage subscriptions aren't available yet. Today a person's storage comes from the App's storage policy (**Storage**) and from storage gifts with an end date. Account-wide AI and storage subscriptions are planned.
+
 ## Meters, AI models and storage {#resources}
 
 - **Meters** count work an App does, such as exports or projects. Each meter has a code, a unit and a per-person limit.

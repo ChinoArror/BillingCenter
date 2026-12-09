@@ -36,16 +36,44 @@ const explain: Record<string, string> = {
   refund_pending: 'A refund is being processed by Stripe.',
 };
 const hasOpen = computed(() => (orders.data.value?.items ?? []).some(order => ['pending', 'unknown', 'refund_pending'].includes(order.status)));
+// Returning from Stripe (?checkout=done&order=…): confirm the order with Stripe now and say what happened. Stripe's own
+// notification can lag, so this checks a few times before falling back to "we'll update automatically".
+const returned = ref<{ state: 'checking' | 'pending' | 'paid' | 'fulfilled' | 'closed'; name: string | null } | null>(null);
+async function confirmReturn(orderId: string) {
+  returned.value = { state: 'checking', name: null };
+  for (let attempt = 0; attempt < 8; attempt++) {
+    const response = await fetch(`/v1/me/checkouts/${orderId}/refresh`, { method: 'POST', credentials: 'same-origin', headers: { Accept: 'application/json' } }).catch(() => null);
+    const body = response?.ok ? await response.json().catch(() => null) : null;
+    if (body?.state && body.state !== 'pending') { returned.value = { state: body.state, name: body.product_name ?? null }; await orders.load(); return; }
+    returned.value = { state: 'pending', name: body?.product_name ?? returned.value?.name ?? null };
+    await new Promise(resolve => setTimeout(resolve, attempt < 3 ? 2000 : 5000));
+  }
+  await orders.load();
+}
 onMounted(async () => {
   await orders.load();
-  const wanted = new URLSearchParams(location.search).get('order');
+  const params = new URLSearchParams(location.search);
+  const wanted = params.get('order');
+  if (wanted && params.get('checkout') === 'done' && /^[0-9a-f-]{36}$/.test(wanted)) { void confirmReturn(wanted); return; }
   if (wanted) selected.value = orders.data.value?.items.find(order => order.order_id === wanted) ?? null;
 });
 </script>
 
 <template>
   <PageHeader title="Transactions" description="Purchases, what you paid and their payment status. Pending payments are never shown as paid." />
-  <StartedCheckouts @changed="orders.load" />
+  <div v-if="returned" class="callout" :data-tone="returned.state === 'closed' ? 'neutral' : returned.state === 'paid' || returned.state === 'fulfilled' ? 'success' : 'info'" role="status" style="margin-bottom:16px">
+    <span v-if="returned.state === 'checking' || returned.state === 'pending'" class="spinner" aria-hidden="true" />
+    <div class="callout-body">
+      <template v-if="returned.state === 'checking' || returned.state === 'pending'"><strong>Payment received. Confirming with Stripe…</strong>
+        <span>This usually takes a few seconds and at most a few minutes. Don’t pay again; this page updates by itself.</span></template>
+      <template v-else-if="returned.state === 'fulfilled'"><strong>Payment confirmed{{ returned.name ? ': ' + returned.name + ' is ready' : '' }}</strong>
+        <span>A receipt is on its way to the email address on your account.</span></template>
+      <template v-else-if="returned.state === 'paid'"><strong>Payment confirmed</strong>
+        <span>Your access is being set up and appears shortly. A receipt is on its way to the email address on your account.</span></template>
+      <template v-else><strong>This checkout was closed</strong><span>No payment was taken. You can start again from the store.</span></template>
+    </div>
+  </div>
+  <StartedCheckouts v-if="!returned || returned.state === 'closed' || returned.state === 'fulfilled' || returned.state === 'paid'" :key="returned?.state ?? 'none'" @changed="orders.load" />
   <div v-if="hasOpen" class="callout"><Info :size="18" aria-hidden="true" /><div class="callout-body"><span>Some payments are still being confirmed by Stripe. Statuses update automatically; please don’t pay twice.</span></div></div>
   <div class="toolbar">
     <label class="search"><span class="sr-only">Search transactions</span><Search :size="16" aria-hidden="true" /><input v-model="query" class="input" type="search" placeholder="Search by item or order number"></label>

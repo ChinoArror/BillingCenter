@@ -10,7 +10,7 @@ import { requestRefund,drainRefundCommands } from '../src/stripe/refund-commands
 function fixture() {
   const sqlite = new DatabaseSync(':memory:');
   sqlite.exec('PRAGMA foreign_keys=ON');
-  for (const file of ['0001_billing_core.sql', '0002_stripe_events.sql', '0003_catalog.sql', '0005_checkout.sql', '0013_stripe_refund_ledger.sql', '0016_stripe_disputes.sql', '0017_admin_refund_requests.sql']) {
+  for (const file of ['0001_billing_core.sql', '0002_stripe_events.sql', '0003_catalog.sql', '0005_checkout.sql', '0013_stripe_refund_ledger.sql', '0016_stripe_disputes.sql', '0017_admin_refund_requests.sql', '0028_receipts.sql']) {
     sqlite.exec(readFileSync(new URL('../migrations/' + file, import.meta.url), 'utf8'));
   }
   // V2.4 0020 adds columns to tables this subset fixture owns; statements for tables outside the subset are skipped.

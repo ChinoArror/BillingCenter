@@ -2,6 +2,7 @@ import { accountPrincipal, apiError, noStore, validWriteOrigin } from '../accoun
 import { readJsonBody } from '../json-body.mjs';
 import { stripeClient } from './adapter.mjs';
 import { checkoutCurrency } from './currency.mjs';
+import { accountEmail, drainReceipts, orderReceiptStatement } from '../receipts.mjs';
 
 const validCode = /^[A-Za-z0-9_-]{1,128}$/;
 const validOperation = /^[A-Za-z0-9_-]{12,128}$/;
@@ -38,24 +39,39 @@ async function customer(env, stripe, userUuid) {
   const db = env.DB;
   const id = crypto.randomUUID();
   const created = await db.prepare(`INSERT INTO billing_accounts (id, stripe_account, stripe_mode, user_uuid, state, created_at)
-    VALUES (?, ?, ?, ?, 'dispatching', ?) ON CONFLICT(stripe_account,stripe_mode,user_uuid) DO NOTHING RETURNING id`)
+    VALUES (?, ?, ?, ?, 'dispatching', ?) ON CONFLICT(stripe_account,stripe_mode,user_uuid) DO NOTHING RETURNING id, created_at`)
     .bind(id, env.STRIPE_ACCOUNT_ID, env.STRIPE_WEBHOOK_MODE, userUuid, now()).first();
-  if (!created) {
-    const row = await db.prepare(`SELECT stripe_customer_id FROM billing_accounts
-      WHERE stripe_account = ? AND stripe_mode = ? AND user_uuid = ? AND state = 'confirmed'`)
-      .bind(env.STRIPE_ACCOUNT_ID, env.STRIPE_WEBHOOK_MODE, userUuid).first();
-    return row?.stripe_customer_id ?? null;
+  const row = created ? { id, state: 'dispatching', created_at: now(), stripe_customer_id: null, customer_email: null }
+    : await db.prepare(`SELECT id, state, created_at, stripe_customer_id, customer_email FROM billing_accounts
+      WHERE stripe_account = ? AND stripe_mode = ? AND user_uuid = ?`).bind(env.STRIPE_ACCOUNT_ID, env.STRIPE_WEBHOOK_MODE, userUuid).first();
+  if (!row) return null;
+  let customerId = row.state === 'confirmed' ? row.stripe_customer_id : null;
+  // Create, or recover a creation that failed or never reported back (a Stripe outage must not block purchases for good).
+  const recoverable = created || row.state === 'unknown' || (row.state === 'dispatching' && now() - row.created_at > 120);
+  if (!customerId && recoverable) {
+    try {
+      let item = now() - row.created_at < 23 * 3600 ? await stripe.createCustomer(row.id) : await stripe.findCustomer(row.id);
+      if (!item) item = await stripe.createCustomer(row.id);
+      if (item.object !== 'customer' || !stripeModeMatches(item, env.STRIPE_WEBHOOK_MODE)
+          || !/^cus_[A-Za-z0-9_]+$/.test(item.id) || item.metadata?.aryuki_customer_id !== row.id) throw new Error('Invalid customer association');
+      const confirmed = await db.prepare(`UPDATE billing_accounts SET state = 'confirmed', stripe_customer_id = ?, customer_email = CASE WHEN ? THEN customer_email ELSE NULL END
+        WHERE id = ? AND state IN ('dispatching','unknown') RETURNING stripe_customer_id`).bind(item.id, item.email ? 1 : 0, row.id).first();
+      customerId = confirmed?.stripe_customer_id ?? null;
+    } catch {
+      await db.prepare("UPDATE billing_accounts SET state = 'unknown' WHERE id = ? AND state = 'dispatching'").bind(row.id).run();
+      return null;
+    }
   }
-  try {
-    const item = await stripe.createCustomer(id);
-    if (item.object !== 'customer' || !stripeModeMatches(item, env.STRIPE_WEBHOOK_MODE)
-        || !/^cus_[A-Za-z0-9_]+$/.test(item.id) || item.metadata?.aryuki_customer_id !== id) throw new Error('Invalid customer association');
-    await db.prepare("UPDATE billing_accounts SET state = 'confirmed', stripe_customer_id = ? WHERE id = ? AND state = 'dispatching'").bind(item.id, id).run();
-    return item.id;
-  } catch {
-    await db.prepare("UPDATE billing_accounts SET state = 'unknown' WHERE id = ? AND state = 'dispatching'").bind(id).run();
-    return null;
+  if (!customerId) return null;
+  // The account's verified email goes on the Stripe customer so Checkout shows it pre-filled; kept in step when it changes.
+  const email = await accountEmail(env, userUuid);
+  if (email && row.customer_email !== email) {
+    try {
+      const updated = await stripe.updateCustomerEmail(customerId, email);
+      if (updated?.id === customerId) await db.prepare('UPDATE billing_accounts SET customer_email = ? WHERE id = ?').bind(email, row.id).run();
+    } catch { /* Checkout still works: the customer types an email and the receipt goes there too. */ }
   }
+  return customerId;
 }
 
 function hasAssociation(item, order) {
@@ -219,6 +235,7 @@ export async function settleCheckoutEvent(env, stripe, event) {
       SELECT 1 FROM app_entitlements WHERE entitlement_id = orders.order_id AND source = 'stripe_lifetime'
     ) THEN 'fulfilled' ELSE 'manual_review' END, updated_at = ?
     WHERE order_id = ? AND payment_status = 'paid'`).bind(now(), orderId),
+    orderReceiptStatement(db, orderId, session.customer_details?.email),
   ]);
 }
 
@@ -330,7 +347,31 @@ async function startedOrder(env, userUuid, orderId) {
   return env.DB.prepare(selectStarted + ' AND o.order_id = ?').bind(userUuid, env.STRIPE_ACCOUNT_ID, env.STRIPE_WEBHOOK_MODE, orderId).first();
 }
 
-// GET /v1/me/checkouts, POST /v1/me/checkouts/<order>/continue and /cancel.
+// Settles an open order from Stripe right away when its session is complete or expired. Returns 'paid', 'closed' or null.
+async function sessionOutcome(env, stripe, order) {
+  let item;
+  try { item = await locateSession(stripe, order); } catch { return null; }
+  if (!item || (item.status !== 'complete' && item.status !== 'expired')) return null;
+  try { await settleCheckoutEvent(env, stripe, { stripe_object_id: item.id }); } catch { return null; }
+  return item.status === 'complete' && item.payment_status === 'paid' ? 'paid' : item.status === 'expired' ? 'closed' : null;
+}
+
+// After Stripe sends the customer back: bring the order up to date now instead of waiting for Stripe's event.
+async function refreshOrder(env, stripe, userUuid, orderId) {
+  const select = () => env.DB.prepare(`SELECT * FROM orders WHERE order_id = ? AND user_uuid = ? AND stripe_account = ? AND stripe_mode = ?`)
+    .bind(orderId, userUuid, env.STRIPE_ACCOUNT_ID, env.STRIPE_WEBHOOK_MODE).first();
+  const order = orderId && await select();
+  if (!order) return apiError('checkout_not_found', 404);
+  if (order.payment_status === 'unpaid' && order.checkout_state === 'open' && order.stripe_session_id) await sessionOutcome(env, stripe, order);
+  else if (order.payment_status === 'unpaid' && ['dispatching', 'unknown'].includes(order.checkout_state)) await settleStarted(env, stripe, order);
+  if (order.order_kind === 'lifetime') await drainReceipts(env, stripe, 3).catch(() => 0);
+  const after = await select();
+  const state = after.payment_status === 'paid' ? (after.fulfillment_status === 'fulfilled' ? 'fulfilled' : 'paid')
+    : after.checkout_state === 'expired' || after.payment_status === 'failed' ? 'closed' : 'pending';
+  return json({ order_id: after.order_id, state, product_name: after.product_id ? (await env.DB.prepare('SELECT name FROM products WHERE product_id = ?').bind(after.product_id).first())?.name ?? null : null });
+}
+
+// GET /v1/me/checkouts, POST /v1/me/checkouts/<order>/continue, /cancel and /refresh.
 async function startedCheckouts(path, request, env, userUuid) {
   const stripe = stripeClient(env);
   if (path === '/v1/me/checkouts') {
@@ -338,12 +379,19 @@ async function startedCheckouts(path, request, env, userUuid) {
       .bind(userUuid, env.STRIPE_ACCOUNT_ID ?? '', env.STRIPE_WEBHOOK_MODE ?? '').all();
     return json({ items: results.map(checkoutView) });
   }
-  const [, orderId, action] = /^\/v1\/me\/checkouts\/([0-9a-f-]{36})\/(continue|cancel)$/.exec(path) ?? [];
+  const [, orderId, action] = /^\/v1\/me\/checkouts\/([0-9a-f-]{36})\/(continue|cancel|refresh)$/.exec(path) ?? [];
+  if (action === 'refresh') return refreshOrder(env, stripe, userUuid, orderId);
   const order = orderId && await startedOrder(env, userUuid, orderId);
   if (!order) return apiError('checkout_not_found', 404);
   if (!stripe) return apiError('checkout_unavailable', 503);
   if (action === 'continue') {
     if (order.checkout_state === 'held') return apiError('checkout_closed', 409);
+    if (order.checkout_state === 'open' && order.checkout_url && order.stripe_session_id) {
+      // Already paid or expired on Stripe (its event may still be on the way): settle it instead of sending the customer
+      // to Stripe's "You're all done here" page.
+      const done = await sessionOutcome(env, stripe, order);
+      if (done) return json({ order_id: order.order_id, state: done });
+    }
     if (order.checkout_state === 'open' && order.checkout_url) {
       // Re-check that the offer is still on sale before sending the customer back to pay.
       const sale = await env.DB.prepare(`SELECT checkout_url FROM orders WHERE order_id = ? AND checkout_state = 'open' AND ${purchasable}`).bind(order.order_id).first();
@@ -379,7 +427,7 @@ async function startedCheckouts(path, request, env, userUuid) {
 }
 
 export async function commerceRoute(path, request, env, ingress) {
-  const started = path === '/v1/me/checkouts' || /^\/v1\/me\/checkouts\/[0-9a-f-]{36}\/(continue|cancel)$/.test(path);
+  const started = path === '/v1/me/checkouts' || /^\/v1\/me\/checkouts\/[0-9a-f-]{36}\/(continue|cancel|refresh)$/.test(path);
   if (started) {
     if (request.method !== (path === '/v1/me/checkouts' ? 'GET' : 'POST')) return apiError('method_not_allowed', 405);
     if (request.method === 'POST' && !validWriteOrigin(request, ingress)) return apiError('invalid_origin', 403);

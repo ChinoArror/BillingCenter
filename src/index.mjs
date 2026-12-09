@@ -1,6 +1,7 @@
 import { drainEmailOutbox } from './email-outbox.mjs';
 import { resumeAiAllowances } from './ai-allowance.mjs';
 import { receiveStripeWebhook } from './stripe/webhook.mjs';
+import { drainReceipts } from './receipts.mjs';
 import { rejectIngress, resolveIngress } from './ingress.mjs';
 import { readCatalog } from './catalog.mjs';
 import { accountOrigin, accountPrincipal, accountRoute, billingAdminScopes, noStore, workspacePath } from './account-session.mjs';
@@ -37,7 +38,7 @@ const publicDocs = /^(\/(?:dev|user)\/docs)(?:\/(en|ja|zh))?(?:\/([a-z-]+\.html|
 const appAsset = /^\/app\/(?:assets\/[\w.-]+\.(?:js|css)|theme-init\.js|favicon\.svg)$/;
 
 export default {
-  async fetch(request, env) {
+  async fetch(request, env, ctx) {
     const url = new URL(request.url);
     if (url.protocol === 'https:' && url.host === signupBindingHost) return signupGiftService(request, env);
     if (url.protocol === 'https:' && url.host === storageBindingHost && env.ENVIRONMENT !== 'production') return privateStorage(request, env);
@@ -89,7 +90,10 @@ export default {
     }
     if (url.pathname === '/v1/webhooks/stripe' && request.method === 'POST') {
       if (ingress.kind === 'china') return rejectIngress();
-      return receiveStripeWebhook(request, env);
+      const received = await receiveStripeWebhook(request, env);
+      // Process the stored event now (orders settle within seconds); the scheduled run remains the safety net.
+      if (received.status === 200) ctx?.waitUntil?.(afterStripeEvent(env));
+      return received;
     }
     if (url.pathname === '/healthz' && request.method === 'GET') {
       return health(env);
@@ -177,6 +181,7 @@ export default {
   async scheduled(_event, env) {
     const stripe=stripeClient(env);
     await drainStripeInbox(env,stripe);
+    await drainReceipts(env,stripe);
     await reconcileCheckoutOrders(env,stripe);
     await drainRefundCommands(env,stripe);
     if (env.SIGNUP_GIFT_SERVICE_TOKEN) await fulfillSignupGifts(env.DB);
@@ -196,6 +201,13 @@ export default {
     }
   },
 };
+async function afterStripeEvent(env) {
+  try {
+    const stripe = stripeClient(env);
+    await drainStripeInbox(env, stripe);
+    await drainReceipts(env, stripe);
+  } catch { /* The scheduled run retries. */ }
+}
 async function health(env) {
   const headers = { 'cache-control': 'no-store', 'x-robots-tag': 'noindex' };
   try {

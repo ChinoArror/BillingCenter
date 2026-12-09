@@ -34,7 +34,16 @@ export function stripeClient(env) {
     },
     async createCustomer(id) {
       await confirmAccount();
+      // Parameters never change for an ID, so a retry with the same idempotency key is safe (the email is set separately).
       return send('customers', { 'metadata[aryuki_service]': 'billing', 'metadata[aryuki_customer_id]': id }, 'aryuki-customer-v1-' + id);
+    },
+    async findCustomer(id) {
+      // After Stripe's 24-hour idempotency window: look the customer up by Billing's account ID instead.
+      await confirmAccount();
+      const query = `metadata['aryuki_customer_id']:'${String(id).replace(/[^A-Za-z0-9-]/g, '')}'`;
+      const list = await send('customers/search?' + new URLSearchParams({ query, limit: '2' }));
+      if (!Array.isArray(list.data) || list.data.length > 1) throw new Error('Ambiguous customer search');
+      return list.data[0] ?? null;
     },
     async createSession(order, publicOrigin) {
       await confirmAccount();
@@ -45,7 +54,7 @@ export function stripeClient(env) {
           'metadata[aryuki_service]': 'billing', 'metadata[aryuki_order_id]': order.order_id,
           'subscription_data[metadata][aryuki_service]': 'billing', 'subscription_data[metadata][aryuki_order_id]': order.order_id,
           'subscription_data[metadata][aryuki_plan_id]': order.plan_id,
-          success_url: publicOrigin + '/user?view=subscriptions', cancel_url: publicOrigin + '/store?checkout=canceled',
+          success_url: publicOrigin + '/user/' + encodeURIComponent(order.user_uuid) + '/transactions?checkout=done&order=' + order.order_id, cancel_url: publicOrigin + '/store?checkout=canceled',
         }, 'aryuki-subscription-checkout-v1-' + order.order_id);
       }
       return send('checkout/sessions', {
@@ -54,7 +63,7 @@ export function stripeClient(env) {
         'metadata[aryuki_service]': 'billing', 'metadata[aryuki_order_id]': order.order_id,
         'payment_intent_data[metadata][aryuki_service]': 'billing', 'payment_intent_data[metadata][aryuki_order_id]': order.order_id,
         'adaptive_pricing[enabled]': 'false',
-        success_url: publicOrigin + '/user?view=transactions', cancel_url: publicOrigin + '/store?checkout=canceled',
+        success_url: publicOrigin + '/user/' + encodeURIComponent(order.user_uuid) + '/transactions?checkout=done&order=' + order.order_id, cancel_url: publicOrigin + '/store?checkout=canceled',
       }, 'aryuki-checkout-v1-' + order.order_id);
     },
     async getSession(id) {
@@ -119,6 +128,16 @@ export function stripeClient(env) {
       if (!/^du_[A-Za-z0-9_]{1,125}$/.test(id ?? '')) throw new Error('Invalid dispute ID');
       await confirmAccount();
       return send('disputes/' + id);
+    },
+    async getPaymentIntent(id) {
+      if (!/^pi_[A-Za-z0-9_]{1,125}$/.test(id ?? '')) throw new Error('Invalid payment intent ID');
+      await confirmAccount();
+      return send('payment_intents/' + id);
+    },
+    async updateCustomerEmail(id, email) {
+      if (!/^cus_[A-Za-z0-9_]+$/.test(id ?? '') || typeof email !== 'string') throw new Error('Invalid customer update');
+      await confirmAccount();
+      return send('customers/' + id, { email });
     },
     async getCharge(id) {
       if (!/^ch_[A-Za-z0-9_]{1,125}$/.test(id ?? '')) throw new Error('Invalid charge ID');
