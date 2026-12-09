@@ -40,6 +40,7 @@ type Rule = { rule_id: string; name: string; template_name: string | null; templ
   starts_at: number | null; ends_at: number | null; plan_name: string | null; product_name: string | null; created_at: number };
 const rules = useResource<{ items: Rule[] }>(() => '/v1/admin/gift-rules');
 const plans = ref<{ plan_id: string; name: string; app_id: string; state: string }[]>([]);
+const packs = ref<{ product_id: string; name: string; state: string }[]>([]);
 // /dash/gift-codes (the Gift codes menu item) opens the Codes tab; the page component is shared with /dash/gifts.
 const props = defineProps<{ area?: string }>();
 watch(() => props.area, area => { if (area === 'gift-codes' || area === 'registration-gifts') tab.value = 'codes'; else if (area === 'gifts' && tab.value === 'codes') tab.value = 'sent'; });
@@ -65,7 +66,7 @@ const blank = () => ({ recipients: [] as string[], parts: { apps: false, credits
   appIds: [] as string[], credits: null as number | null, creditsExpiry: noExpiry(), storageAmount: null as number | null, storageUnit: 'GB', storageExpiry: noExpiry(),
   cardKind: 'session', cardCount: 1, cardExpiry: noExpiry(), resetKind: 'session', meterKey: '', meterQuantity: null as number | null, meterExpiry: noExpiry(),
   reason: '', saveAs: false, name: '', delivery: 'now' as 'now' | 'codes' | 'auto', codeCount: 10 as number | null, codeLabel: '', codeExpiry: '',
-  triggerKind: 'app_purchase' as Rule['trigger_kind'], triggerApp: '', triggerPlan: '', subscriptionMode: 'first' as 'first' | 'every', maxDeliveries: 100 as number | null,
+  triggerKind: 'app_purchase' as Rule['trigger_kind'], triggerApp: '', triggerPlan: '', triggerProduct: '', subscriptionMode: 'first' as 'first' | 'every', maxDeliveries: 100 as number | null,
   startsOn: '', endsOn: '', ruleName: '' });
 const form = ref(blank());
 const initial = ref('');
@@ -84,7 +85,11 @@ const steps = computed(() => mode.value === 'save' ? ['What to give', 'Name and 
 const asCodes = computed(() => mode.value === 'send' && form.value.delivery === 'codes');
 const asRule = computed(() => mode.value === 'send' && form.value.delivery === 'auto');
 const triggerOptions = [{ value: 'app_purchase', label: 'An App purchase', hint: 'When someone buys a chosen lifetime App' }, { value: 'registration', label: 'A new account', hint: 'When an account becomes active (within a few minutes)' },
-  { value: 'subscription', label: 'A subscription payment', hint: 'When someone pays for a chosen plan' }];
+  { value: 'subscription', label: 'A subscription payment', hint: 'When someone pays for a chosen plan' },
+  { value: 'product_purchase', label: 'A custom product purchase', hint: 'When someone buys a chosen custom product' }];
+const packOptions = computed(() => packs.value.map(pack => ({ value: pack.product_id, label: pack.name })));
+const triggerTarget = () => form.value.triggerKind === 'app_purchase' ? form.value.triggerApp : form.value.triggerKind === 'subscription' ? form.value.triggerPlan
+  : form.value.triggerKind === 'product_purchase' ? form.value.triggerProduct : null;
 const lifetimeOptions = computed(() => apps.value.filter(app => app.access_model === 'lifetime' && app.status === 'active' && app.app_id !== 'billing').map(app => ({ value: app.app_id, label: app.display_name ?? app.app_id })));
 const planOptions = computed(() => plans.value.filter(plan => plan.state !== 'retired').map(plan => ({ value: plan.plan_id, label: plan.name, hint: appName(apps.value, plan.app_id) })));
 function triggerText(rule: Pick<Rule, 'trigger_kind' | 'trigger_target' | 'subscription_mode' | 'plan_name' | 'product_name'>) {
@@ -176,6 +181,7 @@ async function next() {
   if (asRule.value && step.value === 2) {
     if (form.value.triggerKind === 'app_purchase' && !form.value.triggerApp) e.triggerApp = 'Choose the App whose purchase gives the gift.';
     if (form.value.triggerKind === 'subscription' && !form.value.triggerPlan) e.triggerPlan = 'Choose the plan.';
+    if (form.value.triggerKind === 'product_purchase' && !form.value.triggerProduct) e.triggerProduct = 'Choose the custom product.';
     if (!(Number.isSafeInteger(form.value.maxDeliveries) && (form.value.maxDeliveries ?? 0) >= 1 && (form.value.maxDeliveries ?? 0) <= 1_000_000)) e.maxDeliveries = 'Enter a whole number from 1 to 1,000,000.';
     if (form.value.endsOn && form.value.startsOn && form.value.endsOn <= form.value.startsOn) e.endsOn = 'The end must be after the start.';
   }
@@ -188,7 +194,7 @@ async function next() {
   // Codes need a saved gift: contents typed here are saved under a name on the review step.
   if ((asCodes.value || asRule.value) && step.value === 2) {
     if (!template.value) form.value.saveAs = true;
-    if (asRule.value && !form.value.ruleName.trim()) form.value.ruleName = (template.value?.name ?? (form.value.name || 'Gift')) + ' · ' + triggerText({ trigger_kind: form.value.triggerKind, trigger_target: form.value.triggerKind === 'app_purchase' ? form.value.triggerApp : form.value.triggerPlan, subscription_mode: form.value.subscriptionMode, plan_name: plans.value.find(p => p.plan_id === form.value.triggerPlan)?.name ?? null, product_name: null });
+    if (asRule.value && !form.value.ruleName.trim()) form.value.ruleName = (template.value?.name ?? (form.value.name || 'Gift')) + ' · ' + triggerText({ trigger_kind: form.value.triggerKind, trigger_target: triggerTarget(), subscription_mode: form.value.subscriptionMode, plan_name: plans.value.find(p => p.plan_id === form.value.triggerPlan)?.name ?? null, product_name: packs.value.find(p => p.product_id === form.value.triggerProduct)?.name ?? null });
     preview.value = null; step.value++; return;
   }
   if (mode.value === 'send' && step.value === 2) {
@@ -235,7 +241,7 @@ async function finish() {
     if (!form.value.ruleName.trim()) { busy.value = false; errors.value = { ruleName: 'Give the automatic gift a name.' }; return; }
     const startsAt = form.value.startsOn ? Math.floor(Date.parse(form.value.startsOn + 'T00:00:00Z') / 1000) : null;
     const made = await adminSend<{ rule_id: string }>('/v1/admin/gift-rules', 'POST', { name: form.value.ruleName.trim(), template_id: source.template_id,
-      trigger_kind: form.value.triggerKind, trigger_target: form.value.triggerKind === 'app_purchase' ? form.value.triggerApp : form.value.triggerKind === 'subscription' ? form.value.triggerPlan : null,
+      trigger_kind: form.value.triggerKind, trigger_target: triggerTarget(),
       subscription_mode: form.value.triggerKind === 'subscription' ? form.value.subscriptionMode : null, max_deliveries: form.value.maxDeliveries,
       starts_at: startsAt, ends_at: dateInputToEpoch(form.value.endsOn), reason: form.value.reason.trim() });
     busy.value = false;
@@ -400,6 +406,7 @@ async function retry(id: string) {
 onMounted(async () => {
   await Promise.all([list.load(), library.load(), batches.load(), rules.load()]);
   adminGet<{ items: { plan_id: string; name: string; app_id: string; state: string }[] }>('/v1/admin/subscription-plans').then(result => { if (result.ok) plans.value = result.data.items; });
+  adminGet<{ items: { product_id: string; name: string; state: string }[] }>('/v1/admin/custom-products').then(result => { if (result.ok) packs.value = result.data.items; });
   resolvePeople((list.data.value?.items ?? []).map(row => row.target_uuid));
   const [appList, meterList] = await Promise.allSettled([loadApps(), canWrite.value ? loadMeters() : Promise.resolve([])]);
   if (appList.status === 'fulfilled') apps.value = appList.value;
@@ -668,6 +675,7 @@ onMounted(async () => {
       </fieldset>
       <template v-if="form.delivery === 'auto'">
         <UiField label="When" required v-slot="{ id }"><UiSelect :id="id" v-model="form.triggerKind" :options="triggerOptions" label="When" /></UiField>
+        <UiField v-if="form.triggerKind === 'product_purchase'" label="Custom product" required :error="errors.triggerProduct" v-slot="{ id }"><UiSelect :id="id" v-model="form.triggerProduct" :options="packOptions" placeholder="Choose a custom product" label="Custom product" /></UiField>
         <UiField v-if="form.triggerKind === 'app_purchase'" label="App" required :error="errors.triggerApp" v-slot="{ id }"><UiSelect :id="id" v-model="form.triggerApp" :options="lifetimeOptions" placeholder="Choose a lifetime App" label="App" /></UiField>
         <div v-if="form.triggerKind === 'subscription'" class="form-grid">
           <UiField label="Plan" required :error="errors.triggerPlan" v-slot="{ id }"><UiSelect :id="id" v-model="form.triggerPlan" :options="planOptions" placeholder="Choose a plan" label="Plan" /></UiField>
@@ -693,7 +701,7 @@ onMounted(async () => {
     <template v-else>
       <div class="subtle-box stack-sm">
         <template v-if="asRule">
-          <div class="kv-row"><span>When</span><strong>{{ triggerText({ trigger_kind: form.triggerKind, trigger_target: form.triggerKind === 'app_purchase' ? form.triggerApp : form.triggerPlan, subscription_mode: form.subscriptionMode, plan_name: plans.find(p => p.plan_id === form.triggerPlan)?.name ?? null, product_name: null }) }}</strong></div>
+          <div class="kv-row"><span>When</span><strong>{{ triggerText({ trigger_kind: form.triggerKind, trigger_target: form.triggerKind === 'app_purchase' ? form.triggerApp : form.triggerKind === 'product_purchase' ? form.triggerProduct : form.triggerPlan, subscription_mode: form.subscriptionMode, plan_name: plans.find(p => p.plan_id === form.triggerPlan)?.name ?? null, product_name: packs.find(p => p.product_id === form.triggerProduct)?.name ?? null }) }}</strong></div>
           <div class="kv-row"><span>Maximum gifts</span><span>{{ count(form.maxDeliveries ?? 0) }}</span></div>
           <div class="kv-row"><span>Dates</span><span>{{ form.startsOn ? 'From ' + form.startsOn : 'From now' }} · {{ form.endsOn ? 'until ' + form.endsOn : 'no end date' }}</span></div>
         </template>

@@ -78,7 +78,16 @@ Give the extras automatically with every purchase of the App:
 2. Under **How to give**, choose **Automatically**, set **When** to **An App purchase**, choose the **App**, and set **Maximum gifts** (and optional dates).
 3. Review, name the saved gift, add an audit reason and select **Turn on**.
 
-Each paid purchase of that App then gives the extras once, right after Stripe confirms the payment. A **full refund** of the order withdraws them (unused amounts are reclaimed; what was used stays used). Manage it on the **Automatic** tab: pause, resume, raise the maximum or end it. Products sold only as a gift (for example a storage pack) are a separate, upcoming option.
+Each paid purchase of that App then gives the extras once, right after Stripe confirms the payment. A **full refund** of the order withdraws them (unused amounts are reclaimed; what was used stays used). Manage it on the **Automatic** tab: pause, resume, raise the maximum or end it. To sell extras on their own, use a custom product (below).
+
+### Sell a custom product {#custom-products}
+A custom product sells a saved gift on its own, for example “50 GB storage for a year” or a credit bundle, with no App.
+
+1. Create the contents under **Gifts** › **Saved gifts** (for example **Extra storage**, 50 GB, 365 days after it’s given).
+2. Open **Products** › **Custom products** › **New custom product**: **Name**, **Gives** (the saved gift), **Price (HKD)** and **Tax**, an audit reason, then **Create and put on sale**. The price is set up on Stripe right away (a recent sign-in is required). If Stripe hasn’t confirmed it, the product shows **Setting up**; open it and save again to retry.
+3. Optionally write its store card and detail page with **Edit presentation** in the list below.
+
+The store lists it under **Packs and extras** with what it includes. Each paid purchase gives the saved gift once (its version at the time of purchase); it can be bought again. A full refund withdraws what is still unused. **Edit** changes the gift or price for later purchases; **Take off sale** hides it. Automatic gifts can also trigger on a custom product purchase.
 
 ### Sell a subscription with an AI allowance {#ai-plan}
 Subscription plans belong to an App that uses the subscription access model. Before you start, make sure an AI alias is enabled ([Set up and test AI](#ai-setup)).
@@ -92,7 +101,7 @@ Subscription plans belong to an App that uses the subscription access model. Bef
 Subscribers get the allowance for each paid period, and their receipts come from payment@billing.aryuki.com. If a person ends up with two active plans that include an AI allowance, Billing doesn’t add them up: it keeps the allowance last applied and marks a conflict for an administrator to resolve.
 
 ### Storage {#storage-plans}
-Storage subscriptions aren't available yet. Today a person's storage comes from the App's storage policy (**Storage**) and from storage gifts with an end date. Account-wide AI and storage subscriptions are planned.
+Storage subscriptions aren't available yet. A person's storage comes from the App's storage policy (**Storage**), from storage gifts and from custom products such as a storage pack (see above). Account-wide AI and storage subscriptions are planned.
 
 ## Meters, AI models and storage {#resources}
 

@@ -14,7 +14,7 @@ function fixture() {
     sqlite.exec(readFileSync(new URL('../migrations/' + file, import.meta.url), 'utf8'));
   }
   // Gift tables (refunds revoke gifts an order triggered); statements for tables outside the subset are skipped.
-  for (const file of ['0018_operations_gifts_meters.sql', '0029_gift_library.sql', '0030_gift_revocation.sql', '0032_gift_rules.sql']) {
+  for (const file of ['0018_operations_gifts_meters.sql', '0029_gift_library.sql', '0030_gift_revocation.sql', '0032_gift_rules.sql', '0033_custom_products.sql']) {
     for (const statement of readFileSync(new URL('../migrations/' + file, import.meta.url), 'utf8').split(/;\s*\n/)) {
       try { if (statement.trim()) sqlite.exec(statement); } catch (error) { if (!/no such table|already exists/.test(String(error.message))) throw error; }
     }
@@ -23,7 +23,7 @@ function fixture() {
   for (const statement of readFileSync(new URL('../migrations/0020_subscriptions_pricing_ai_models.sql', import.meta.url), 'utf8').split(/;\s*\n/)) {
     try { sqlite.exec(statement); } catch (error) { if (!/no such table/.test(String(error.message))) throw error; }
   }
-  sqlite.exec(`INSERT INTO registered_apps VALUES ('demo',1,'lifetime','active');
+  sqlite.exec(`INSERT OR IGNORE INTO registered_apps VALUES ('demo',1,'lifetime','active');
     INSERT INTO products (product_id,app_id,name,description,kind,generation,state,stripe_account,stripe_mode,stripe_product_id) VALUES ('product','demo','Private fixture',NULL,'lifetime_access',1,'live','acct_fixture','test','prod_fixture');
     INSERT INTO prices (price_code,version,product_id,product_generation,currency,unit_amount,billing_interval,stripe_account,stripe_mode,stripe_price_id,active) VALUES ('buy',1,'product',1,'hkd',950,NULL,'acct_fixture','test','price_fixture',1);
     INSERT INTO prices (price_code,version,product_id,product_generation,currency,unit_amount,billing_interval,stripe_account,stripe_mode,stripe_price_id,active) VALUES ('wrong-currency',1,'product',1,'usd',950,NULL,'acct_fixture','test','price_usd',1);`);
@@ -214,4 +214,32 @@ test('a lost Stripe response does not create another session the next day, and r
     assert.equal(retiring.session().status,'expired');
     assert.equal((await retiring.start('other-operation-2')).status,409);
   } finally { retiring.sqlite.close(); }
+});
+
+test('a custom product sells a saved gift: the paid order gives the gift (no App purchase), records its version, and a full refund withdraws it', async () => {
+  const f = fixture();
+  const { revokeOrderGifts } = await import('../src/gift-rules.mjs');
+  f.sqlite.exec(`INSERT INTO gift_templates (template_id,name,current_version,created_by) VALUES ('gt_00000000000000000000000000000001','Pack',2,'admin');
+    INSERT INTO gift_template_versions (template_id,version,components_json,created_by) VALUES ('gt_00000000000000000000000000000001',2,'[{"kind":"lifetime_apps","app_ids":["demo"]}]','admin');
+    INSERT INTO products (product_id,app_id,name,kind,generation,state,stripe_account,stripe_mode,stripe_product_id,sale_enabled) VALUES ('bundle_pack','billing','Demo pack','gift_bundle',1,'live','acct_fixture','test','prod_pack',1);
+    INSERT INTO prices (price_code,version,product_id,product_generation,currency,unit_amount,billing_interval,stripe_account,stripe_mode,stripe_price_id,active) VALUES ('pack-buy',1,'bundle_pack',1,'hkd',950,NULL,'acct_fixture','test','price_pack',1);
+    INSERT INTO custom_products (product_id,gift_template_id,created_by) VALUES ('bundle_pack','gt_00000000000000000000000000000001','admin');`);
+  const started = await f.start('pack-operation-1', 'pack-buy');
+  assert.equal(started.status, 200);
+  const order = f.sqlite.prepare("SELECT order_id, app_id, order_kind, gift_template_id, gift_template_version FROM orders WHERE price_code='pack-buy'").get();
+  assert.deepEqual([order.app_id, order.order_kind, order.gift_template_version], ['billing', 'lifetime', 2]);
+  f.session().status = 'complete'; f.session().payment_status = 'paid'; f.session().line_items.data[0].price.id = 'price_pack';
+  await f.settle();
+  const paid = f.sqlite.prepare('SELECT payment_status, fulfillment_status FROM orders WHERE order_id=?').get(order.order_id);
+  assert.deepEqual([paid.payment_status, paid.fulfillment_status], ['paid', 'fulfilled']);
+  const access = f.sqlite.prepare("SELECT app_id, source FROM app_entitlements WHERE user_uuid='user-a' AND revoked_at IS NULL").all();
+  assert.deepEqual(access.map(row => [row.app_id, row.source]), [['demo', 'gift_product']], 'the pack gives its gift, not a purchase of an App');
+  const gift = f.sqlite.prepare("SELECT gift_id, origin_ref, template_version FROM admin_gifts WHERE source='gift_product'").get();
+  assert.deepEqual([gift.origin_ref, gift.template_version], ['order:' + order.order_id, 2]);
+  assert.equal(f.sqlite.prepare("SELECT kind FROM gift_trigger_events WHERE event_key=?").get('order:' + order.order_id).kind, 'product_purchase');
+  // Settling again changes nothing; a full refund withdraws the gift.
+  await f.settle();
+  assert.equal(f.sqlite.prepare("SELECT count(*) AS n FROM admin_gifts WHERE source='gift_product'").get().n, 1);
+  assert.equal(await revokeOrderGifts(f.env, order.order_id), 1);
+  assert.equal(f.sqlite.prepare("SELECT count(*) AS n FROM app_entitlements WHERE user_uuid='user-a' AND revoked_at IS NULL").get().n, 0);
 });

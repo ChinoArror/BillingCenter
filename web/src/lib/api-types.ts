@@ -46,6 +46,8 @@ export interface CatalogItem {
   listingImageRatio: ImageRatio;
   listingBadge: string | null;
   detailAvailable: boolean;
+  /** Custom products: what the purchase gives (the saved gift's contents). */
+  includes: import('./gift-parts').GiftPart[] | null;
 }
 
 export interface CatalogResponse {

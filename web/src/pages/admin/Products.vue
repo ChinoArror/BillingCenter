@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed, onMounted, ref } from 'vue';
-import { ExternalLink, ImagePlus, Package } from '@lucide/vue';
+import { ExternalLink, Gift, ImagePlus, Package, Plus } from '@lucide/vue';
 import { IMAGE_RATIOS, type AdminCatalogProduct, type CatalogPresentation, type ImageRatio } from '../../lib/api-types';
 import { BILLING_ENDPOINTS, CATALOG_LIMITS, buildProductPath, normalizePresentationForSave, parseAdminCatalogProductsResponse, saveAdminCatalogProduct, uploadCatalogMedia } from '../../lib/billing-api';
 import { useResource } from '../../lib/resource';
@@ -13,6 +13,64 @@ import UiDrawer from '../../components/ui/UiDrawer.vue';
 import UiField from '../../components/ui/UiField.vue';
 import UiSelect from '../../components/ui/UiSelect.vue';
 import ProductDetailBody from '../../components/ProductDetailBody.vue';
+import UiModal from '../../components/ui/UiModal.vue';
+import { adminGet, adminSend, describeError } from '../../lib/admin-api';
+import { askReason } from '../../lib/confirm';
+import { hasScope } from '../../lib/session';
+import { count, money } from '../../lib/format';
+import { describeGiftPart, type GiftPart } from '../../lib/gift-parts';
+
+// Custom products sell a saved gift (for example a storage pack) instead of App access.
+type CustomProduct = { product_id: string; name: string; state: string; sale_enabled: number; gift_template_id: string; template_name: string | null; template_version: number | null;
+  tax_behavior: string; pending_amount: number | null; unit_amount: number | null; currency: string | null; sold: number };
+type SavedGift = { template_id: string; name: string; current_version: number; state: string; components: GiftPart[] };
+const custom = useResource<{ items: CustomProduct[] }>(() => '/v1/admin/custom-products');
+const savedGifts = ref<SavedGift[]>([]);
+const canEditCatalog = computed(() => hasScope('catalog:write'));
+const taxOptions = [{ value: 'unspecified', label: 'Use the Stripe account default' }, { value: 'inclusive', label: 'Tax included in the price' }, { value: 'exclusive', label: 'Tax added at checkout' }];
+const giftOptions = computed(() => savedGifts.value.filter(item => item.state === 'active').map(item => ({ value: item.template_id, label: item.name, hint: item.components.map(part => describeGiftPart(part)).join(' · ') })));
+const customForm = ref<{ editing: CustomProduct | null; name: string; templateId: string; amount: string; tax: string; reason: string; error: string } | null>(null);
+const customBusy = ref(false);
+function openCustom(item: CustomProduct | null = null) {
+  customForm.value = { editing: item, name: item?.name ?? '', templateId: item?.gift_template_id ?? '', amount: item?.unit_amount ? String(item.unit_amount / 100) : '',
+    tax: item?.tax_behavior ?? 'unspecified', reason: '', error: '' };
+}
+async function saveCustom() {
+  const f = customForm.value;
+  if (!f) return;
+  const minor = Math.round(Number(f.amount) * 100);
+  if (!f.editing && !f.name.trim()) { f.error = 'Give the product a name.'; return; }
+  if (!f.templateId) { f.error = 'Choose the saved gift it sells.'; return; }
+  if (!Number.isFinite(minor) || minor < 100) { f.error = 'Enter a price of at least HK$1.'; return; }
+  if (f.reason.trim().length < 3) { f.error = 'Enter an audit reason of at least 3 characters.'; return; }
+  customBusy.value = true; f.error = '';
+  let result;
+  if (!f.editing) {
+    result = await adminSend<{ product_id: string; state?: string; error?: string }>('/v1/admin/custom-products', 'POST', { name: f.name.trim(), template_id: f.templateId, amount: minor, tax_behavior: f.tax, reason: f.reason.trim() });
+  } else {
+    result = { ok: true } as Awaited<ReturnType<typeof adminSend>>;
+    if (f.templateId !== f.editing.gift_template_id) result = await adminSend(`/v1/admin/custom-products/${f.editing.product_id}/gift`, 'POST', { template_id: f.templateId, reason: f.reason.trim() });
+    if (result.ok && (minor !== f.editing.unit_amount || f.tax !== f.editing.tax_behavior || f.editing.pending_amount)) {
+      result = await adminSend(`/v1/admin/custom-products/${f.editing.product_id}/price`, 'POST', { amount: minor, tax_behavior: f.tax, reason: f.reason.trim() });
+    }
+  }
+  customBusy.value = false;
+  if (!result.ok) { f.error = describeError(result.code); return; }
+  const pending = (result.data as { error?: string } | undefined)?.error;
+  toast(pending ? 'Saved. Stripe hasn’t confirmed the price yet; open it again later and save to retry.' : f.editing ? 'Custom product updated.' : 'Custom product created and on sale.', pending ? 'info' : 'success');
+  customForm.value = null;
+  await Promise.all([custom.load(), list.load()]);
+}
+async function toggleSale(item: CustomProduct) {
+  const on = !item.sale_enabled;
+  const reason = await askReason(on ? 'It appears in the store again and can be bought.' : 'It disappears from the store. People who bought it keep what it gave them.',
+    { title: on ? `Put “${item.name}” on sale?` : `Take “${item.name}” off sale?`, confirmLabel: on ? 'Put on sale' : 'Take off sale', suggestion: on ? 'Pack available again' : 'Pack paused' });
+  if (!reason) return;
+  const result = await adminSend(`/v1/admin/custom-products/${item.product_id}/sale`, 'POST', { enabled: on, reason });
+  if (!result.ok) { toast(describeError(result.code), 'error'); return; }
+  toast(on ? 'On sale.' : 'Taken off sale.');
+  await custom.load();
+}
 
 // How products look in the store. Prices and sale state are managed under Prices and Subscription plans.
 const list = useResource<{ items: AdminCatalogProduct[] }>(() => BILLING_ENDPOINTS.adminCatalogProducts, { transform: body => parseAdminCatalogProductsResponse(body) ?? { items: [] } });
@@ -62,13 +120,54 @@ async function save() {
   editing.value = null;
   await list.load();
 }
-onMounted(list.load);
+onMounted(async () => {
+  await Promise.all([list.load(), custom.load()]);
+  const gifts = await adminGet<{ items: SavedGift[] }>('/v1/admin/gift-templates');
+  if (gifts.ok) savedGifts.value = gifts.data.items;
+});
 </script>
 
 <template>
   <PageHeader title="Products" description="How each product appears in the store: card text, images and the optional detail page. Prices and availability are set under Prices and Subscription plans.">
     <a class="btn btn-secondary btn-sm" href="/store">Open the store <ExternalLink :size="13" aria-hidden="true" /></a>
   </PageHeader>
+  <section class="panel" aria-label="Custom products" style="margin-bottom:24px">
+    <div class="panel-head"><div><h2>Custom products</h2><p>Sell a saved gift on its own, for example a storage pack or a credit bundle. Payment gives the gift; a full refund withdraws what is still unused.</p></div>
+      <button v-if="canEditCatalog" type="button" class="btn btn-primary btn-sm" @click="openCustom()"><Plus :size="14" aria-hidden="true" />New custom product</button></div>
+    <StateView :state="custom.state.value" :error="custom.error.value" :has-data="!!custom.data.value" label="custom products" @retry="custom.load">
+      <EmptyState v-if="!custom.data.value?.items.length" :icon="Gift" title="No custom products yet" description="Create a saved gift under Gifts first (what the product gives), then sell it here at a price you set." />
+      <div v-else class="table-wrap"><table class="table">
+        <thead><tr><th>Product</th><th>Gives</th><th>Price</th><th>Sold</th><th>Status</th><th class="actions"><span class="sr-only">Actions</span></th></tr></thead>
+        <tbody><tr v-for="item in custom.data.value.items" :key="item.product_id">
+          <td><div class="cell-main"><strong>{{ item.name }}</strong><span class="mono subtle-text">{{ item.product_id }}</span></div></td>
+          <td>{{ item.template_name ?? '—' }} <span class="subtle-text">v{{ item.template_version }}</span></td>
+          <td class="tabular">{{ item.unit_amount ? money(item.unit_amount, item.currency) : '—' }}<span v-if="item.pending_amount" class="subtle-text" style="display:block">{{ money(item.pending_amount, 'hkd') }} waiting for Stripe</span></td>
+          <td class="tabular">{{ count(item.sold) }}</td>
+          <td><StatusBadge :status="item.state !== 'live' ? 'pending' : item.sale_enabled ? 'active' : 'paused'" :label="item.state !== 'live' ? 'Setting up' : item.sale_enabled ? 'On sale' : 'Off sale'" /></td>
+          <td class="actions"><span v-if="canEditCatalog" class="row" style="justify-content:flex-end;flex-wrap:nowrap">
+            <button type="button" class="btn btn-secondary btn-sm" :aria-label="'Edit ' + item.name" @click="openCustom(item)">Edit</button>
+            <button v-if="item.state === 'live'" type="button" class="btn btn-ghost btn-sm" :aria-label="(item.sale_enabled ? 'Take off sale ' : 'Put on sale ') + item.name" @click="toggleSale(item)">{{ item.sale_enabled ? 'Take off sale' : 'Put on sale' }}</button>
+          </span></td>
+        </tr></tbody></table></div>
+    </StateView>
+  </section>
+
+  <UiModal :open="!!customForm" :title="customForm?.editing ? 'Edit ' + customForm.editing.name : 'New custom product'" description="The price is in HKD and is set up on Stripe when you save. Write its store description afterwards with Edit presentation below." @close="!customBusy && (customForm = null)">
+    <template v-if="customForm">
+      <UiField v-if="!customForm.editing" label="Name" hint="Shown in the store, for example “50 GB storage pack”." required v-slot="{ id }"><input :id="id" v-model="customForm.name" class="input" maxlength="80"></UiField>
+      <UiField label="Gives" hint="A saved gift from Gifts › Saved gifts. Each purchase gives its current version." required v-slot="{ id }"><UiSelect :id="id" v-model="customForm.templateId" :options="giftOptions" placeholder="Choose a saved gift" label="Gives" /></UiField>
+      <div class="form-grid">
+        <UiField label="Price (HKD)" hint="Enter only an approved price." required v-slot="{ id }"><input :id="id" v-model="customForm.amount" class="input" inputmode="decimal" placeholder="For example 38"></UiField>
+        <UiField label="Tax" required v-slot="{ id }"><UiSelect :id="id" v-model="customForm.tax" :options="taxOptions" label="Tax" /></UiField>
+      </div>
+      <UiField label="Audit reason" required :error="customForm.error" v-slot="{ id, describedby, invalid }"><textarea :id="id" v-model="customForm.reason" data-suggest="Approved custom product" class="textarea" rows="2" maxlength="300" :aria-describedby="describedby" :aria-invalid="invalid" /></UiField>
+    </template>
+    <template #footer>
+      <button type="button" class="btn btn-secondary" :disabled="customBusy" @click="customForm = null">Cancel</button>
+      <button type="button" class="btn btn-primary" :disabled="customBusy" @click="saveCustom"><span v-if="customBusy" class="spinner" aria-hidden="true" />{{ customForm?.editing ? 'Save' : 'Create and put on sale' }}</button>
+    </template>
+  </UiModal>
+
   <StateView :state="list.state.value" :error="list.error.value" :has-data="!!list.data.value" label="products" @retry="list.load">
     <EmptyState v-if="!list.data.value?.items.length" :icon="Package" title="No products to present yet" description="Products are created when lifetime Apps are registered or subscription plans are added. Then you can describe them here." />
     <div v-else class="table-wrap"><table class="table">

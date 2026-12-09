@@ -20,6 +20,12 @@ function fixture() {
   for (const statement of readFileSync(new URL('../migrations/0020_subscriptions_pricing_ai_models.sql', import.meta.url), 'utf8').split(/;\s*\n/)) {
     try { sqlite.exec(statement); } catch (error) { if (!/no such table/.test(String(error.message))) throw error; }
   }
+  for (const statement of readFileSync(new URL('../migrations/0029_gift_library.sql', import.meta.url), 'utf8').split(/;\s*\n/)) {
+    try { sqlite.exec(statement); } catch (error) { if (!/no such table|already exists|UNIQUE/.test(String(error.message))) throw error; }
+  }
+  for (const statement of readFileSync(new URL('../migrations/0033_custom_products.sql', import.meta.url), 'utf8').split(/;\s*\n/)) {
+    try { sqlite.exec(statement); } catch (error) { if (!/no such table|already exists|UNIQUE/.test(String(error.message))) throw error; }
+  }
   let revoked = false;
   const calls = [];
   const env = {
@@ -86,7 +92,7 @@ test('Billing login validates callback state, keeps provider tokens out of cooki
     const cookie = callback.headers.getSetCookie().find(v=>v.startsWith('__Host-billing_session=')).split(';')[0];
     assert.doesNotMatch(cookie,/fixture-access|fixture-refresh/);
     assert.equal((await f.call(path,{headers:{cookie:browser}})).status,400);
-    f.sqlite.exec(`INSERT INTO registered_apps VALUES ('permanent',1,'subscription','active'),('free',1,'free','active');
+    f.sqlite.exec(`INSERT OR IGNORE INTO registered_apps VALUES ('permanent',1,'subscription','active'),('free',1,'free','active');
       INSERT INTO app_entitlements (entitlement_id,user_uuid,app_id,source,source_event_id,permanent)
       VALUES ('mine','user-a','permanent','legacy_access','migration-a',1),('theirs','user-b','permanent','purchase','order-b',1);`);
     const entitlements = await f.call('/v1/me/entitlements?user_uuid=user-b',{headers:{cookie}});

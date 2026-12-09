@@ -357,6 +357,7 @@ function parseCatalogItem(entry: unknown, index: number): CatalogItem | null {
     listingImageRatio: imageRatio(entry.listing_image_ratio),
     listingBadge: asNonEmptyString(entry.listing_badge),
     detailAvailable: entry.detail_available === true,
+    includes: Array.isArray(entry.includes) ? (entry.includes.filter((part: unknown) => isRecord(part) && typeof part.kind === 'string') as CatalogItem['includes']) : null,
   };
 }
 

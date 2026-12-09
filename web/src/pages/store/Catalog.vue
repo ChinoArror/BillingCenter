@@ -44,7 +44,8 @@ const products = computed(() => {
   return [...map.values()];
 });
 const focused = computed(() => focusApp.value && products.value.some(product => product.appId === focusApp.value) ? products.value.filter(product => product.appId === focusApp.value) : products.value);
-const lifetime = computed(() => focused.value.filter(product => !product.items.some(item => item.interval)));
+const packs = computed(() => focused.value.filter(product => product.kind === 'gift_bundle'));
+const lifetime = computed(() => focused.value.filter(product => product.kind !== 'gift_bundle' && !product.items.some(item => item.interval)));
 const plans = computed(() => focused.value.filter(product => product.items.some(item => item.interval)));
 function offer(product: (typeof products.value)[number]) {
   if (!product.items.some(item => item.interval)) return product.items[0];
@@ -90,7 +91,7 @@ onMounted(async () => {
       </EmptyState>
       <template v-else>
         <p v-if="focusApp && focused.length !== products.length" class="callout" data-tone="info"><span>Showing offers for {{ focused[0]?.name }}.</span> <a href="/store" @click.prevent="focusApp = null">Show all Apps</a></p>
-        <template v-for="section in [{ id: 'lifetime', title: 'Buy once', note: 'Lifetime access to an App with a one-time payment.', list: lifetime }, { id: 'plans', title: 'Subscription plans', note: 'Billed monthly or yearly. Cancel any time.', list: plans }]" :key="section.id">
+        <template v-for="section in [{ id: 'lifetime', title: 'Buy once', note: 'Lifetime access to an App with a one-time payment.', list: lifetime }, { id: 'plans', title: 'Subscription plans', note: 'Billed monthly or yearly. Cancel any time.', list: plans }, { id: 'packs', title: 'Packs and extras', note: 'One-time purchases that add AI credits, storage and more to your account.', list: packs }]" :key="section.id">
           <div v-if="section.list.length" class="store-section-title"><h2>{{ section.title }}</h2><span class="subtle-text">{{ section.note }}</span></div>
           <div v-if="section.list.length" class="catalog">
             <article v-for="product in section.list" :key="product.key" class="product-card" data-clickable tabindex="0" :aria-label="'Details for ' + product.name"
@@ -98,7 +99,7 @@ onMounted(async () => {
               <div v-if="product.image" class="product-media" :style="{ '--card-ratio': product.imageRatio.replace(':', ' / ') }"><img :src="product.image" alt="" loading="lazy"></div>
               <div class="product-body">
                 <div class="row-between" style="align-items:flex-start;flex-wrap:nowrap">
-                  <AppIdentity :app-id="product.appId" :name="product.name" :sub="section.id === 'plans' ? 'Subscription' : 'Lifetime access'" />
+                  <AppIdentity :app-id="product.appId" :name="product.name" :sub="section.id === 'plans' ? 'Subscription' : section.id === 'packs' ? 'One-time pack' : 'Lifetime access'" />
                   <span v-if="product.badge" class="badge" data-tone="accent">{{ product.badge }}</span>
                 </div>
                 <p v-if="product.description">{{ product.description }}</p>

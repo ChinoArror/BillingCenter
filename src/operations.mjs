@@ -11,6 +11,7 @@ import { listTemplates, saveTemplate, sendGift, setTemplateState } from './gift-
 import { previewRevocation, revokeGift } from './gift-revoke.mjs';
 import { giftCodesAdmin } from './gift-codes.mjs';
 import { giftRulesAdmin } from './gift-rules.mjs';
+import { customProductsAdmin } from './gift-products.mjs';
 
 const json = (value, status = 200) => Response.json(value, { status, headers: noStore });
 const uuidPattern = /^[A-Za-z0-9_-]{1,100}$/;
@@ -370,7 +371,7 @@ async function apps(env) {
       -- A registration that names a storage policy Billing doesn't have yet: the App waits for that policy to activate.
       CASE WHEN a.storage_enabled=1 THEN NULL ELSE COALESCE(a.pending_storage_policy_id, (SELECT json_extract(c.config_json,'$.policy_id') FROM billing_app_version_commands c
         WHERE c.app_id=a.app_id ORDER BY c.revision DESC LIMIT 1)) END AS pending_storage_policy_id
-    FROM registered_apps a ORDER BY a.app_id LIMIT 500`).bind().all();
+    FROM registered_apps a WHERE a.app_id <> 'billing' ORDER BY a.app_id LIMIT 500`).bind().all();
   return json({ items: results.map(row => ({ ...row, pending_tasks: row.pending_tasks ? row.pending_tasks.split(',') : [] })) });
 }
 
@@ -417,6 +418,13 @@ export async function operationsAdmin(path, request, env, ingress) {
       if (path === '/v1/admin/gifts/send') return sendGift(env, principal, body);
       if (templateMatch[1]) return setTemplateState(env, principal, templateMatch[1], templateMatch[2], body);
       return saveTemplate(env, principal, body);
+    }
+    // Custom products: listing needs operations:read; creating and changing them (prices) needs catalog:write and a recent sign-in.
+    if (path === '/v1/admin/custom-products' || path.startsWith('/v1/admin/custom-products/')) {
+      const principal = await requireScope(request, env, ingress, request.method === 'GET' ? 'operations:read' : 'catalog:write');
+      if (principal instanceof Response) return principal;
+      if (request.method === 'POST') { const stale = requireRecentLogin(principal); if (stale) return stale; }
+      return customProductsAdmin(path, request, env, principal);
     }
     // Automatic gifts: listing needs operations:read; creating and changing rules need grants:write.
     if (path === '/v1/admin/gift-rules' || path.startsWith('/v1/admin/gift-rules/')) {

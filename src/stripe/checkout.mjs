@@ -4,6 +4,7 @@ import { stripeClient } from './adapter.mjs';
 import { checkoutCurrency } from './currency.mjs';
 import { accountEmail, drainReceipts, orderReceiptStatement } from '../receipts.mjs';
 import { triggerEventStatement } from '../gift-rules.mjs';
+import { deliverBundle } from '../gift-products.mjs';
 
 const validCode = /^[A-Za-z0-9_-]{1,128}$/;
 const validOperation = /^[A-Za-z0-9_-]{12,128}$/;
@@ -17,13 +18,18 @@ export const eligibleSubscription = `p.kind = 'subscription_plan' AND p.state = 
   AND r.currency = '${checkoutCurrency}' AND p.generation = r.product_generation
   AND p.stripe_account = r.stripe_account AND p.stripe_mode = r.stripe_mode
   AND EXISTS (SELECT 1 FROM subscription_plans s WHERE s.product_id = p.product_id AND s.state = 'active')`;
+// Custom products (a saved gift for sale, no App): live, on sale, an active one-time price and an active saved gift.
+const eligibleBundle = `p.kind = 'gift_bundle' AND p.state = 'live' AND p.sale_enabled = 1 AND r.active = 1 AND r.billing_interval IS NULL
+  AND r.unit_amount > 0 AND r.currency = '${checkoutCurrency}' AND p.generation = r.product_generation
+  AND p.stripe_account = r.stripe_account AND p.stripe_mode = r.stripe_mode
+  AND EXISTS (SELECT 1 FROM custom_products cp JOIN gift_templates t ON t.template_id = cp.gift_template_id WHERE cp.product_id = p.product_id AND t.state = 'active')`;
 const activeSubscription = `SELECT 1 FROM subscriptions s WHERE s.user_uuid = ? AND s.app_id = p.app_id
   AND s.status IN ('active','trialing','past_due','incomplete')`;
 const purchasable = `EXISTS (SELECT 1 FROM prices r JOIN products p ON p.product_id = r.product_id
   JOIN registered_apps a ON a.app_id = p.app_id WHERE r.price_code = orders.price_code AND r.version = orders.price_version
   AND r.stripe_account = orders.stripe_account AND r.stripe_mode = orders.stripe_mode
   AND p.product_id = orders.product_id AND p.generation = orders.product_generation
-  AND ((orders.order_kind = 'lifetime' AND ${eligible}) OR (orders.order_kind = 'subscription' AND ${eligibleSubscription})))`;
+  AND ((orders.order_kind = 'lifetime' AND (${eligible} OR ${eligibleBundle})) OR (orders.order_kind = 'subscription' AND ${eligibleSubscription})))`;
 const json = value => Response.json(value, { headers: noStore });
 const now = () => Math.floor(Date.now() / 1000);
 
@@ -132,16 +138,20 @@ export async function startCheckout(env, stripe, userUuid, input, publicOrigin) 
   const timestamp = now();
   await db.prepare(`INSERT INTO orders (order_id, stripe_account, stripe_mode, user_uuid, operation_id, request_fingerprint,
     product_id, product_generation, price_code, price_version, stripe_price_id, app_id, quantity, currency, unit_amount,
-    checkout_state, created_at, updated_at, order_kind, plan_id)
+    checkout_state, created_at, updated_at, order_kind, plan_id, gift_template_id, gift_template_version)
     SELECT ?, r.stripe_account, r.stripe_mode, ?, ?, ?, p.product_id, p.generation, r.price_code, r.version,
       r.stripe_price_id, a.app_id, 1, r.currency, r.unit_amount, 'pending', ?, ?,
       CASE WHEN r.billing_interval IS NULL THEN 'lifetime' ELSE 'subscription' END,
-      (SELECT s.plan_id FROM subscription_plans s WHERE s.product_id = p.product_id)
+      (SELECT s.plan_id FROM subscription_plans s WHERE s.product_id = p.product_id),
+      -- Custom products: the saved gift and the version this order buys.
+      (SELECT cp.gift_template_id FROM custom_products cp WHERE cp.product_id = p.product_id AND p.kind = 'gift_bundle'),
+      (SELECT t.current_version FROM custom_products cp JOIN gift_templates t ON t.template_id = cp.gift_template_id WHERE cp.product_id = p.product_id AND p.kind = 'gift_bundle')
     FROM prices r JOIN products p ON p.product_id = r.product_id JOIN registered_apps a ON a.app_id = p.app_id
     WHERE r.price_code = ? AND r.stripe_account = ? AND r.stripe_mode = ?
       AND ((r.billing_interval IS NULL AND ${eligible}
           AND NOT EXISTS (SELECT 1 FROM app_entitlements WHERE user_uuid = ? AND app_id = p.app_id AND permanent = 1 AND revoked_at IS NULL))
-        OR (r.billing_interval IS NOT NULL AND ${eligibleSubscription} AND NOT EXISTS (${activeSubscription})))
+        OR (r.billing_interval IS NOT NULL AND ${eligibleSubscription} AND NOT EXISTS (${activeSubscription}))
+        OR (r.billing_interval IS NULL AND ${eligibleBundle}))
     ON CONFLICT DO NOTHING`)
     .bind(orderId, userUuid, operation, fingerprint, timestamp, timestamp, priceCode, env.STRIPE_ACCOUNT_ID, env.STRIPE_WEBHOOK_MODE, userUuid, userUuid).run();
   const order = await orderByOperation(env, userUuid, operation);
@@ -219,6 +229,19 @@ export async function settleCheckoutEvent(env, stripe, event) {
   if (!hasQuote(session, order) || !/^pi_[A-Za-z0-9_]{1,125}$/.test(paymentIntent ?? '')
       || (order.stripe_payment_intent_id && order.stripe_payment_intent_id !== paymentIntent)
       || !hasOrderLine(session,order)) throw new Error('Unexpected Checkout settlement totals');
+  if (order.gift_template_id) {
+    // A custom product: record the payment (no App access), the receipt and the trigger, then give its saved gift.
+    await db.batch([
+      db.prepare(`UPDATE orders SET stripe_session_id = ?, stripe_payment_intent_id = ?, checkout_state = 'complete', checkout_url = NULL,
+        payment_status = 'paid', updated_at = ? WHERE order_id = ? AND (stripe_session_id IS NULL OR stripe_session_id = ?)
+          AND (stripe_payment_intent_id IS NULL OR stripe_payment_intent_id = ?)`)
+        .bind(session.id, paymentIntent, now(), orderId, session.id, paymentIntent),
+      orderReceiptStatement(db, orderId, session.customer_details?.email),
+      triggerEventStatement(db, { key: 'order:' + orderId, kind: 'product_purchase', target: order.product_id, userUuid: order.user_uuid, orderId }),
+    ]);
+    try { await deliverBundle(env, orderId); } catch { /* The scheduled run retries the delivery. */ }
+    return;
+  }
   await db.batch([
     db.prepare(`UPDATE orders SET stripe_session_id = ?, stripe_payment_intent_id = ?, checkout_state = 'complete', checkout_url = NULL,
       payment_status = 'paid', updated_at = ? WHERE order_id = ? AND (stripe_session_id IS NULL OR stripe_session_id = ?)

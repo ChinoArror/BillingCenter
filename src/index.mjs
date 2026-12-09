@@ -4,6 +4,7 @@ import { receiveStripeWebhook } from './stripe/webhook.mjs';
 import { drainReceipts } from './receipts.mjs';
 import { retryRevocations } from './gift-revoke.mjs';
 import { processTriggerEvents } from './gift-rules.mjs';
+import { retryBundleDeliveries } from './gift-products.mjs';
 import { rejectIngress, resolveIngress } from './ingress.mjs';
 import { readCatalog } from './catalog.mjs';
 import { accountOrigin, accountPrincipal, accountRoute, billingAdminScopes, noStore, workspacePath } from './account-session.mjs';
@@ -195,6 +196,7 @@ export default {
       await retryRevocations(env);
       await retryCodeDeliveries(env);
       await processTriggerEvents(env);
+      await retryBundleDeliveries(env);
       await runRetirementJobs(env);
       await resumeProvisioning(env);
       await resumePlanSync(env);

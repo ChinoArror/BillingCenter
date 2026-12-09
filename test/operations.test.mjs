@@ -53,7 +53,7 @@ function fixture() {
   const sqlite = new DatabaseSync(':memory:');
   const dir = new URL('../migrations/', import.meta.url);
   for (const file of readdirSync(dir).filter(name => name.endsWith('.sql')).sort()) sqlite.exec(readFileSync(new URL(file, dir), 'utf8'));
-  sqlite.exec(`INSERT INTO registered_apps (app_id,registry_version,access_model,status) VALUES
+  sqlite.exec(`INSERT OR IGNORE INTO registered_apps (app_id,registry_version,access_model,status) VALUES
     ('notes',1,'lifetime','active'),('render',1,'lifetime','active'),('billing',1,'free','active'),('open',1,'free','active')`);
   sqlite.exec("INSERT INTO billing_platform_owner (user_uuid) VALUES ('admin')");
   const sessions = new Map(); // access token -> subject

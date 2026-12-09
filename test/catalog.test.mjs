@@ -14,6 +14,12 @@ test('the public catalog only exposes current-generation prices for active produ
     for (const statement of readFileSync(new URL('../migrations/0020_subscriptions_pricing_ai_models.sql', import.meta.url), 'utf8').split(/;\s*\n/)) {
       try { db.exec(statement); } catch (error) { if (!/no such table/.test(String(error.message))) throw error; }
     }
+    for (const statement of readFileSync(new URL('../migrations/0029_gift_library.sql', import.meta.url), 'utf8').split(/;\s*\n/)) {
+      try { db.exec(statement); } catch (error) { if (!/no such table|already exists|UNIQUE/.test(String(error.message))) throw error; }
+    }
+    for (const statement of readFileSync(new URL('../migrations/0033_custom_products.sql', import.meta.url), 'utf8').split(/;\s*\n/)) {
+      try { db.exec(statement); } catch (error) { if (!/no such table|already exists|UNIQUE/.test(String(error.message))) throw error; }
+    }
     db.exec(`
       INSERT INTO registered_apps VALUES ('app',1,'lifetime','active');
       INSERT INTO products (product_id,app_id,name,description,kind,generation,state,stripe_account,stripe_mode,stripe_product_id) VALUES ('p','app','A fixture','A description','lifetime_access',2,'live','acct_catalog','live','prod_fixture');
