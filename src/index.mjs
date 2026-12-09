@@ -2,6 +2,7 @@ import { drainEmailOutbox } from './email-outbox.mjs';
 import { resumeAiAllowances } from './ai-allowance.mjs';
 import { receiveStripeWebhook } from './stripe/webhook.mjs';
 import { drainReceipts } from './receipts.mjs';
+import { retryRevocations } from './gift-revoke.mjs';
 import { rejectIngress, resolveIngress } from './ingress.mjs';
 import { readCatalog } from './catalog.mjs';
 import { accountOrigin, accountPrincipal, accountRoute, billingAdminScopes, noStore, workspacePath } from './account-session.mjs';
@@ -193,6 +194,7 @@ export default {
       ]);
       await scanQuotaOutboxes(env);
       await retryPendingGifts(env);
+      await retryRevocations(env);
       await runRetirementJobs(env);
       await resumeProvisioning(env);
       await resumePlanSync(env);

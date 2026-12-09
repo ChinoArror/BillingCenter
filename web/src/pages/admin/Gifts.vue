@@ -2,7 +2,7 @@
 import { useFieldErrors } from '../../lib/forms';
 import { computed, onMounted, ref } from 'vue';
 import { Archive, Gift, HardDrive, LayoutGrid, Pencil, Plus, RefreshCcw, RotateCcw, Send, Sparkles, Gauge, Users, Zap } from '@lucide/vue';
-import { adminSend, commandKey, describeError } from '../../lib/admin-api';
+import { adminGet, adminSend, commandKey, describeError } from '../../lib/admin-api';
 import { hasScope } from '../../lib/session';
 import { count, dateInputToEpoch, dateOnly, dateTime, resetKindHelp, resetKindLabels } from '../../lib/format';
 import { personName, resolvePeople } from '../../lib/people';
@@ -14,6 +14,7 @@ import StateView from '../../components/ui/StateView.vue';
 import EmptyState from '../../components/ui/EmptyState.vue';
 import StatusBadge from '../../components/ui/StatusBadge.vue';
 import UiDrawer from '../../components/ui/UiDrawer.vue';
+import UiModal from '../../components/ui/UiModal.vue';
 import UiField from '../../components/ui/UiField.vue';
 import UiSelect from '../../components/ui/UiSelect.vue';
 import UserPicker from '../../components/ui/UserPicker.vue';
@@ -23,7 +24,7 @@ import ExpiryInput, { type Expiry } from '../../components/ExpiryInput.vue';
 // Gifts: what to give (optionally saved as a reusable, versioned gift), then how to give it. "Send now" delivers to one
 // or several people; every recipient gets an ordinary gift, applied once by the same engine as purchases.
 type GiftRow = { gift_id: string; target_uuid: string; operator: string; reason: string; state: string; created_at: number; kinds: string[];
-  template_name: string | null; template_version: number | null; send_size: number | null };
+  template_name: string | null; template_version: number | null; send_size: number | null; send_id: string | null; revoked_at: number | null };
 type Component = Record<string, unknown> & { kind: string; state?: string };
 type Template = { template_id: string; name: string; current_version: number; state: 'active' | 'archived'; updated_at: number; delivered: number; components: Component[] };
 const list = useResource<{ items: GiftRow[] }>(() => '/v1/admin/gifts');
@@ -206,6 +207,54 @@ async function setState(item: Template, action: 'archive' | 'restore') {
   else toast(describeError(result.code), 'error');
   await library.load();
 }
+// Revoking: the server previews what each part loses now; confirming needs a reason (and a recent sign-in).
+type RevokePart = Component & { action: 'reclaim' | 'cancel' | 'nothing' | 'keep' | 'done'; effect?: Record<string, any> };
+const revoking = ref<GiftRow | null>(null);
+const revokePreview = ref<RevokePart[] | null>(null);
+const revokeReason = ref('');
+const revokeAll = ref(false);
+const revokeError = ref('');
+const revokeBusy = ref(false);
+async function startRevoke(gift: GiftRow) {
+  revoking.value = gift; revokePreview.value = null; revokeReason.value = ''; revokeAll.value = false; revokeError.value = '';
+  const result = await adminGet<{ components: RevokePart[] }>(`/v1/admin/gifts/${gift.gift_id}/revoke`);
+  if (!result.ok) { revokeError.value = describeError(result.code); return; }
+  revokePreview.value = result.data.components;
+}
+function effectText(part: RevokePart) {
+  const e = part.effect ?? {};
+  if (part.action === 'cancel') return 'Not delivered yet: delivery is cancelled.';
+  if (part.action === 'nothing') return 'Changed nothing when it was given, so there is nothing to reclaim.';
+  if (part.action === 'done') return 'Already revoked.';
+  if (part.action === 'keep') return 'Already applied; a usage reset can’t be undone.';
+  switch (part.kind) {
+    case 'lifetime_apps': return e.apps?.length ? e.apps.map((app: { app_id: string; keeps_access: boolean }) => app.keeps_access
+      ? `${appName(apps.value, app.app_id)}: keeps access (owned another way)` : `Access to ${appName(apps.value, app.app_id)} ends`).join('; ') : 'Nothing to reclaim.';
+    case 'credits': return e.expired ? 'Already expired; nothing left to reclaim.'
+      : `${count(e.reclaimed)} unused credits withdrawn; ${count(e.used)} used stay used${e.in_use ? `; ${count(e.in_use)} held by a request in progress are forfeited when it finishes` : ''}.`;
+    case 'storage': return !e.ended ? 'Already ended; nothing to reclaim.'
+      : `The ${storageText(e.bytes)} grant ends: limit ${storageText(e.limit_before)} → ${storageText(e.limit_after)}${e.used_bytes !== null && e.used_bytes !== undefined ? `, using ${storageText(e.used_bytes)}` : ''}.`;
+    case 'reset_cards': return `${e.cancelled} unused card${e.cancelled === 1 ? '' : 's'} cancelled; ${e.used} already used.`;
+    case 'meter': return e.expired ? 'Already expired; nothing to reclaim.' : `${count(e.reclaimed)} unused units reclaimed; ${count(e.kept)} already used stay used.`;
+    default: return '';
+  }
+}
+const overLimit = computed(() => revokePreview.value?.some(part => part.kind === 'storage' && part.effect?.over_limit));
+async function confirmRevoke() {
+  const gift = revoking.value;
+  if (!gift || revokeBusy.value) return;
+  if (revokeReason.value.trim().length < 3) { revokeError.value = 'Enter an audit reason of at least 3 characters.'; return; }
+  revokeBusy.value = true; revokeError.value = '';
+  const path = revokeAll.value && gift.send_id ? `/v1/admin/gift-sends/${gift.send_id}/revoke` : `/v1/admin/gifts/${gift.gift_id}/revoke`;
+  const result = await adminSend<{ state?: string; revoked?: number; total?: number }>(path, 'POST', { reason: revokeReason.value.trim() });
+  revokeBusy.value = false;
+  if (!result.ok) { revokeError.value = describeError(result.code); return; }
+  if (revokeAll.value) toast(result.data.revoked === result.data.total ? `Revoked for all ${result.data.total} people.` : `Revoked for ${result.data.revoked} of ${result.data.total} people; the rest finish automatically.`, result.data.revoked === result.data.total ? 'success' : 'info');
+  else toast(result.data.state === 'revoked' ? `Gift revoked for ${personName(gift.target_uuid)}. Unused amounts were reclaimed.` : 'Revocation started; it finishes automatically.', result.data.state === 'revoked' ? 'success' : 'info');
+  revoking.value = null;
+  await list.load();
+}
+
 async function retry(id: string) {
   const result = await adminSend('/v1/admin/gifts/' + id + '/retry', 'POST', {});
   if (result.ok) toast('Retry finished.'); else toast(describeError(result.code), 'error');
@@ -256,8 +305,11 @@ onMounted(async () => {
           </div></td>
           <td class="truncate" style="max-width:16rem" :title="gift.reason">{{ gift.reason }}</td>
           <td>{{ personName(gift.operator) }}</td><td class="nowrap subtle-text">{{ dateTime(gift.created_at) }}</td>
-          <td><StatusBadge :status="gift.state" /></td>
-          <td class="actions"><button v-if="canWrite && gift.state !== 'fulfilled'" type="button" class="btn btn-secondary btn-sm" @click="retry(gift.gift_id)">Retry</button></td>
+          <td><StatusBadge :status="gift.state" /><span v-if="gift.revoked_at" class="subtle-text" style="display:block">{{ dateTime(gift.revoked_at) }}</span></td>
+          <td class="actions"><span class="row" style="justify-content:flex-end;flex-wrap:nowrap">
+            <button v-if="canWrite && (gift.state === 'pending' || gift.state === 'partial_failure')" type="button" class="btn btn-secondary btn-sm" @click="retry(gift.gift_id)">Retry</button>
+            <button v-if="canWrite && gift.state !== 'revoked'" type="button" class="btn btn-ghost btn-sm" :aria-label="'Revoke gift for ' + personName(gift.target_uuid)" @click="startRevoke(gift)">{{ gift.state === 'revoking' ? 'Finish revoking' : 'Revoke' }}</button>
+          </span></td>
         </tr></tbody></table></div>
     </StateView>
   </template>
@@ -286,6 +338,26 @@ onMounted(async () => {
         </tr></tbody></table></div>
     </StateView>
   </template>
+
+  <UiModal :open="!!revoking" :title="'Revoke gift for ' + (revoking ? personName(revoking.target_uuid) : '')" description="Unused amounts are reclaimed. What the person already used stays used." @close="!revokeBusy && (revoking = null)">
+    <template v-if="revoking">
+      <span v-if="!revokePreview && !revokeError" class="skeleton" style="height:96px" aria-label="Loading what will be reclaimed" />
+      <div v-if="revokePreview" class="subtle-box stack-sm" aria-label="What revoking does now">
+        <div v-for="part in revokePreview" :key="part.ordinal as number" class="stack-xs revoke-part">
+          <strong>{{ kindLabels[part.kind] }}</strong><span class="subtle-text">{{ describe(part) }}</span><span>{{ effectText(part) }}</span>
+        </div>
+      </div>
+      <p v-if="overLimit" class="callout" data-tone="warning" role="note">After this, they use more storage than their limit. New uploads are blocked until they are under it; nothing is deleted.</p>
+      <label v-if="(revoking.send_size ?? 0) > 1 && revoking.send_id" class="check"><input v-model="revokeAll" type="checkbox"><span class="check-copy"><strong>Revoke for all {{ revoking.send_size }} people in this send</strong><small>Each person’s unused amounts are reclaimed the same way.</small></span></label>
+      <UiField label="Audit reason" required :error="revokeError" v-slot="{ id, describedby, invalid }">
+        <textarea :id="id" v-model="revokeReason" data-suggest="Gift given by mistake" class="textarea" rows="2" maxlength="300" :aria-describedby="describedby" :aria-invalid="invalid" />
+      </UiField>
+    </template>
+    <template #footer>
+      <button type="button" class="btn btn-secondary" :disabled="revokeBusy" @click="revoking = null">Cancel</button>
+      <button type="button" class="btn btn-danger" :disabled="revokeBusy || !revokePreview" @click="confirmRevoke"><span v-if="revokeBusy" class="spinner" aria-hidden="true" />{{ revokeAll ? 'Revoke for ' + revoking?.send_size + ' people' : 'Revoke gift' }}</button>
+    </template>
+  </UiModal>
 
   <UiDrawer :open="open" size="lg" :title="mode === 'save' ? (template ? 'Edit saved gift' : 'New saved gift') : template ? 'Send “' + template.name + '”' : 'Send a gift'"
     :description="mode === 'save' ? 'Choose what the gift contains. Saving creates a new version; gifts already given keep theirs.' : 'Choose what to give, who receives it, then review before sending.'"

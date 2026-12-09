@@ -2,7 +2,7 @@
 // Every mutation runs inside the caller's transactionSync and emits a durable outbox event,
 // so D1 projections can be rebuilt from the sequence without losing history.
 
-export const resetMeterOperations = ['reset-issue','reset-revoke','reset-list','reset-redeem','reset-direct',
+export const resetMeterOperations = ['reset-issue','reset-revoke','reset-list','reset-redeem','reset-direct','meter-revoke',
   'meter-grant','meter-reserve','meter-commit','meter-release','meter-summary'];
 
 export const resetMeterTables = [
@@ -116,7 +116,7 @@ function direct(db, body, now) {
 }
 
 function meterAvailable(db, app, meter, included, now) {
-  const granted = db.first(`SELECT COALESCE(sum(quantity),0) AS total FROM meter_grants
+  const granted = db.first(`SELECT COALESCE(sum(quantity - reclaimed),0) AS total FROM meter_grants
     WHERE app = ? AND meter = ? AND (expires_at IS NULL OR expires_at > ?)`, app, meter, now).total;
   const state = db.first('SELECT used, reserved FROM meter_state WHERE app = ? AND meter = ?', app, meter) ?? { used: 0, reserved: 0 };
   const limit = granted + included;
@@ -217,6 +217,31 @@ function meterSummary(db, body, now) {
   return json({ items });
 }
 
+// Gift revocation: reclaims a meter grant's units, at most what the person has left unused on that meter, so usage never
+// ends above the limit. preview: true reports without changing anything. Units already used stay used.
+function meterRevoke(db, body, now) {
+  const grant = typeof body.id === 'string' && validId.test(body.id) && db.first('SELECT * FROM meter_grants WHERE id = ?', body.id);
+  if (!grant) return json({ state: 'not_found', reclaimed: 0 });
+  if (grant.revoked_at !== null) return json({ state: 'revoked', duplicate: true, granted: grant.quantity, reclaimed: grant.reclaimed });
+  if (!qty(body.included)) return fail('invalid_meter_revoke');
+  const balance = meterAvailable(db, grant.app, grant.meter, body.included, now);
+  const live = grant.expires_at === null || grant.expires_at > now;
+  const reclaimed = live ? Math.min(grant.quantity, balance.available) : 0;
+  if (body.preview === true) return json({ state: 'preview', granted: grant.quantity, reclaimed, kept: grant.quantity - reclaimed, expired: !live });
+  db.run('UPDATE meter_grants SET reclaimed = ?, revoked_at = ? WHERE id = ? AND revoked_at IS NULL', reclaimed, now, grant.id);
+  db.emit('meter-revoke:' + grant.id, 'meter_grant_revoked', { app: grant.app, meter: grant.meter, grant_id: grant.id, reclaimed }, now);
+  return json({ state: 'revoked', duplicate: false, granted: grant.quantity, reclaimed });
+}
+
+/** Columns added after the first release (applied once per quota object). */
+export function extendGiftTables(db) {
+  const meter = new Set(db.all('PRAGMA table_info(meter_grants)').map(column => column.name));
+  if (!meter.has('reclaimed')) db.run('ALTER TABLE meter_grants ADD COLUMN reclaimed INTEGER NOT NULL DEFAULT 0');
+  if (!meter.has('revoked_at')) db.run('ALTER TABLE meter_grants ADD COLUMN revoked_at INTEGER');
+  const lots = new Set(db.all('PRAGMA table_info(credit_lots)').map(column => column.name));
+  if (!lots.has('revoked_at')) db.run('ALTER TABLE credit_lots ADD COLUMN revoked_at INTEGER');
+}
+
 export function resetMeterOperation(db, operation, body, now) {
   switch (operation) {
     case 'reset-issue': return issue(db, body, now);
@@ -225,6 +250,7 @@ export function resetMeterOperation(db, operation, body, now) {
     case 'reset-redeem': return redeem(db, body, now);
     case 'reset-direct': return direct(db, body, now);
     case 'meter-grant': return meterGrant(db, body, now);
+    case 'meter-revoke': return meterRevoke(db, body, now);
     case 'meter-reserve': return meterReserve(db, body, now);
     case 'meter-commit': return meterCommit(db, body, now);
     case 'meter-release': return meterRelease(db, body, now);

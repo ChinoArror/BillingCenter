@@ -8,6 +8,7 @@ import { trackQuotaSubject, projectQuota } from './quota/project.mjs';
 import { storageLimit } from './storage-control.mjs';
 import { createGift, fulfillGift, normalizeComponents, readGift } from './gifts.mjs';
 import { listTemplates, saveTemplate, sendGift, setTemplateState } from './gift-library.mjs';
+import { previewRevocation, revokeGift } from './gift-revoke.mjs';
 
 const json = (value, status = 200) => Response.json(value, { status, headers: noStore });
 const uuidPattern = /^[A-Za-z0-9_-]{1,100}$/;
@@ -204,7 +205,7 @@ async function userSummary(env, userUuid) {
 async function listGifts(env, params) {
   const target = params.get('user_uuid');
   if (target !== null && !uuidPattern.test(target)) return apiError('invalid_user', 400);
-  const { results } = await env.DB.prepare(`SELECT g.gift_id,g.target_uuid,g.operator,g.reason,g.source,g.state,g.created_at,g.send_id,g.template_version,
+  const { results } = await env.DB.prepare(`SELECT g.gift_id,g.target_uuid,g.operator,g.reason,g.source,g.state,g.created_at,g.send_id,g.template_version,g.revoked_at,g.origin_ref,
       (SELECT name FROM gift_templates t WHERE t.template_id=g.template_id) AS template_name,
       (SELECT recipient_count FROM gift_sends s WHERE s.send_id=g.send_id) AS send_size,
       (SELECT group_concat(kind) FROM admin_gift_components c WHERE c.gift_id=g.gift_id) AS kinds
@@ -414,6 +415,33 @@ export async function operationsAdmin(path, request, env, ingress) {
       if (path === '/v1/admin/gifts/send') return sendGift(env, principal, body);
       if (templateMatch[1]) return setTemplateState(env, principal, templateMatch[1], templateMatch[2], body);
       return saveTemplate(env, principal, body);
+    }
+    // Revoking: preview (GET) and revoke (POST) one gift, or every gift of a send.
+    const revokeMatch = /^\/v1\/admin\/(gifts\/(gift_[a-f0-9]{32})|gift-sends\/(send_[a-f0-9]{32}))\/revoke$/.exec(path);
+    if (revokeMatch) {
+      if (request.method === 'GET' && revokeMatch[2]) {
+        const principal = await requireScope(request, env, ingress, 'grants:write');
+        if (principal instanceof Response) return principal;
+        const preview = await previewRevocation(env, revokeMatch[2]);
+        return preview ? json(preview) : apiError('gift_not_found', 404);
+      }
+      if (request.method !== 'POST') return apiError('method_not_allowed', 405);
+      const principal = await requireScope(request, env, ingress, 'grants:write');
+      if (principal instanceof Response) return principal;
+      const stale = requireRecentLogin(principal); if (stale) return stale;
+      const body = await readJsonBody(request, 2048);
+      if (!validReason(body?.reason)) return apiError('reason_required', 400);
+      if (revokeMatch[2]) {
+        const gift = await revokeGift(env, revokeMatch[2], { actor: principal.userUuid, reason: body.reason.trim() });
+        return gift ? json(gift) : apiError('gift_not_found', 404);
+      }
+      const { results } = await env.DB.prepare("SELECT gift_id, target_uuid FROM admin_gifts WHERE send_id = ? AND state <> 'revoked'").bind(revokeMatch[3]).all();
+      const outcomes = [];
+      for (const row of results) {
+        try { const gift = await revokeGift(env, row.gift_id, { actor: principal.userUuid, reason: body.reason.trim() }); outcomes.push({ gift_id: row.gift_id, user_uuid: row.target_uuid, state: gift?.state }); }
+        catch { outcomes.push({ gift_id: row.gift_id, user_uuid: row.target_uuid, state: 'revoking' }); }
+      }
+      return json({ send_id: revokeMatch[3], revoked: outcomes.filter(item => item.state === 'revoked').length, total: outcomes.length, results: outcomes });
     }
     const giftMatch = /^\/v1\/admin\/gifts(?:\/(gift_[a-f0-9]{32})(\/retry)?)?$/.exec(path);
     if (giftMatch) {

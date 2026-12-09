@@ -452,3 +452,4 @@ p a:not(.btn), .panel-foot a:not(.btn), .callout a:not(.btn), .subtle-text a:not
 .choice-card[data-selected="true"] { border-color: var(--accent); background: color-mix(in srgb, var(--accent) 6%, transparent); }
 .stack-xs { display: grid; gap: 2px; }
 .gift-contents { margin: 0; padding-left: 1em; list-style: disc; }
+.revoke-part + .revoke-part { border-top: 1px solid var(--border); padding-top: 8px; }

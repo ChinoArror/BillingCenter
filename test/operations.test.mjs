@@ -359,3 +359,68 @@ test('saved gifts are versioned and one send delivers the same gift to several p
   assert.equal((await admin('/v1/admin/gifts/send', post({ recipients: ['user-a'], send_key: 'send-key-0004', reason: 'Bad', components: [{ kind: 'credits', units: 10, expires_in_days: 0 }] }))).status, 400);
   assert.equal((await admin('/v1/admin/gifts/send', post({ recipients: Array.from({ length: 101 }, (_, i) => 'user-' + i), send_key: 'send-key-0005', reason: 'Too many', components: [{ kind: 'credits', units: 1 }] }))).status, 400);
 });
+
+test('revoking a gift reclaims only what is unused, keeps access from a purchase, forfeits credits held by a request in progress', async () => {
+  const f = fixture();
+  const admin = await f.login('admin');
+  const user = await f.login('user-r');
+  const quota = async (route, body) => (await f.env.USER_QUOTA.get('user-r').fetch(new Request('https://quota.internal/' + route, { method: 'POST', body: JSON.stringify(body) }))).json();
+  // The person also bought "render", so revoking the gift must not end that access.
+  f.sqlite.exec("INSERT INTO app_entitlements (entitlement_id,user_uuid,app_id,source,source_event_id,permanent) VALUES ('order-1','user-r','render','stripe_lifetime','order-1',1)");
+  const created = await (await admin('/v1/admin/gifts', post({ user_uuid: 'user-r', command_key: 'gift-revoke-0001', reason: 'Bundle',
+    components: [{ kind: 'lifetime_apps', app_ids: ['notes', 'render'] }, { kind: 'credits', units: 500 }, { kind: 'storage', bytes: 1048576 },
+      { kind: 'reset_cards', reset_kind: 'session', count: 2 }, { kind: 'immediate_reset', reset_kind: 'session' }] }))).json();
+  assert.equal(created.state, 'fulfilled');
+  // Use 60 credits, and hold 50 in a request that is still running.
+  assert.equal((await quota('opt-in', { enabled: true })).allow_extra_usage, true);
+  assert.equal((await quota('admit', { id: 'req-done-0001', units: 100 })).state ?? 'reserved', 'reserved');
+  await quota('settle', { id: 'req-done-0001', actual: 60 });
+  await quota('admit', { id: 'req-open-0001', units: 50 });
+  const preview = await (await admin(`/v1/admin/gifts/${created.gift_id}/revoke`)).json();
+  const byKind = Object.fromEntries(preview.components.map(item => [item.kind, item]));
+  assert.deepEqual(byKind.lifetime_apps.effect.apps, [{ app_id: 'notes', keeps_access: false }], 'render was owned by purchase, so the gift gave only notes');
+  assert.equal(byKind.credits.effect.reclaimed, 390);
+  assert.equal(byKind.credits.effect.used, 60);
+  assert.equal(byKind.credits.effect.in_use, 50);
+  assert.equal(byKind.storage.effect.limit_after, byKind.storage.effect.limit_before - 1048576);
+  assert.equal(byKind.reset_cards.effect.cancelled, 2);
+  assert.ok(['keep', 'nothing'].includes(byKind.immediate_reset.action), 'a usage reset is never undone');
+  assert.equal(f.sqlite.prepare("SELECT state FROM admin_gifts").get().state, 'fulfilled', 'preview changes nothing');
+  // Reason required; then revoke.
+  assert.equal((await admin(`/v1/admin/gifts/${created.gift_id}/revoke`, post({}))).status, 400);
+  const revoked = await (await admin(`/v1/admin/gifts/${created.gift_id}/revoke`, post({ reason: 'Refunded bundle' }))).json();
+  assert.equal(revoked.state, 'revoked');
+  assert.ok(revoked.components.every(item => item.state === 'revoked'));
+  assert.equal(f.sqlite.prepare("SELECT count(*) AS n FROM app_entitlements WHERE user_uuid='user-r' AND revoked_at IS NULL").get().n, 1, 'only the purchased App remains');
+  assert.equal(f.sqlite.prepare("SELECT count(*) AS n FROM storage_capacity_grants WHERE user_uuid='user-r' AND revoked_at IS NULL").get().n, 0);
+  // The running request settles using 20 of its 50: the unused 30 does not come back.
+  await quota('settle', { id: 'req-open-0001', actual: 20 });
+  const usage = await (await user('/v1/me/usage')).json();
+  assert.equal(usage.extra_credits.available, 0);
+  assert.equal(usage.reset_cards.available, 0);
+  // Repeating changes nothing; retrying delivery of a revoked gift does nothing; the person is told.
+  assert.equal((await (await admin(`/v1/admin/gifts/${created.gift_id}/revoke`, post({ reason: 'Again' }))).json()).duplicate, true);
+  assert.equal((await (await admin(`/v1/admin/gifts/${created.gift_id}/retry`, post({}))).json()).state, 'revoked');
+  assert.equal(f.sqlite.prepare("SELECT count(*) AS n FROM billing_notifications WHERE user_uuid='user-r' AND source_event_id LIKE 'gift-revoked:%'").get().n, 1);
+  assert.equal(f.sqlite.prepare("SELECT count(*) AS n FROM billing_admin_audit WHERE action='gift.revoke'").get().n, 1);
+});
+
+test('revoking meter units reclaims at most what is unused on that meter', async () => {
+  const f = fixture();
+  const admin = await f.login('admin');
+  await admin('/v1/admin/meters', { method: 'PUT', body: JSON.stringify({ app_id: 'notes', meter_code: 'exports', display_name: 'PDF exports', unit: 'export',
+    meter_kind: 'consumable', included_quantity: 5, reservation_ttl_seconds: 600, state: 'active', reason: 'Initial meter' }), headers: { 'content-type': 'application/json' } });
+  const gift = await (await admin('/v1/admin/gifts', post({ user_uuid: 'user-m', command_key: 'gift-meter-0001', reason: 'Exports',
+    components: [{ kind: 'meter', app_id: 'notes', meter_code: 'exports', quantity: 10 }] }))).json();
+  const app = (path, body, key) => f.call(path, { method: 'POST', body: JSON.stringify(body), headers: { authorization: 'Bearer user.user-m',
+    'x-aryuki-service-authorization': appService, 'content-type': 'application/json', 'idempotency-key': key } });
+  // Limit 5 included + 10 gifted = 15; use 12, leaving 3 unused.
+  assert.equal((await app('/v1/meters/reserve', { app_id: 'notes', meter_code: 'exports', operation_id: 'meter-op-0001', quantity: 12 }, 'meter-op-0001')).status, 200);
+  assert.equal((await app('/v1/meters/commit', { app_id: 'notes', meter_code: 'exports', operation_id: 'meter-op-0001', actual_quantity: 12 }, 'meter-op-0001')).status, 200);
+  const preview = await (await admin(`/v1/admin/gifts/${gift.gift_id}/revoke`)).json();
+  assert.deepEqual([preview.components[0].effect.reclaimed, preview.components[0].effect.kept], [3, 7]);
+  const revoked = await (await admin(`/v1/admin/gifts/${gift.gift_id}/revoke`, post({ reason: 'Mistake' }))).json();
+  assert.equal(revoked.components[0].reclaimed.reclaimed, 3);
+  const balance = await (await f.call('/v1/meters/balance?app_id=notes&meter_code=exports', { headers: { authorization: 'Bearer user.user-m', 'x-aryuki-service-authorization': appService } })).json();
+  assert.deepEqual([balance.used, balance.limit, balance.available], [12, 12, 0], 'usage never ends above the limit');
+});

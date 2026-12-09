@@ -1,8 +1,8 @@
-import { availableResetCards, resetMeterOperation, resetMeterOperations, resetMeterTables } from './resets-meters.mjs';
+import { availableResetCards, extendGiftTables, resetMeterOperation, resetMeterOperations, resetMeterTables } from './resets-meters.mjs';
 import { executeMeter, extendStorageTables, meteringOperations, storageOperation, storageOperations, storageTables, storageUsage } from './storage.mjs';
 
 const ttl = { session: 18_000, weekly: 604_800 };
-const operations = new Set(['snapshot', 'plan', 'credits', 'opt-in', 'admit', 'settle', 'outbox', 'ack', ...storageOperations, ...meteringOperations, ...resetMeterOperations]);
+const operations = new Set(['snapshot', 'plan', 'credits', 'credits-revoke', 'opt-in', 'admit', 'settle', 'outbox', 'ack', ...storageOperations, ...meteringOperations, ...resetMeterOperations]);
 const validId = /^[A-Za-z0-9_.:-]{1,160}$/;
 const units = value => Number.isSafeInteger(value) && value >= 0 && value <= 1_000_000_000_000;
 const result = (body, status = 200) => Response.json(body, { status, headers: { 'cache-control': 'no-store' } });
@@ -33,6 +33,7 @@ export class UserQuota {
     this.storage.transactionSync(() => {
       for (const statement of ddl) this.run(statement);
       extendStorageTables(this);
+      extendGiftTables(this);
     });
   }
 
@@ -96,6 +97,22 @@ export class UserQuota {
     this.run('INSERT INTO credit_lots (id,granted,available,expires_at,created_at) VALUES (?,?,?,?,?)', id, quantity, quantity, expiry, now);
     this.emit('credit:' + id, 'credits_granted', { lot_id: id, units: quantity, expires_at: expiry }, now);
     return result({ state: 'applied' });
+  }
+
+  // Gift revocation: forfeits what is left of a credit lot. Credits already used stay used; credits held by a request in
+  // progress are forfeited when it settles. preview: true reports without changing anything.
+  revokeCredits(body, now) {
+    if (typeof body.id !== 'string' || !validId.test(body.id)) return reject('invalid_credit_revoke');
+    const lot = this.first('SELECT * FROM credit_lots WHERE id=?', body.id);
+    if (!lot) return result({ state: 'not_found', reclaimed: 0 });
+    const live = lot.expires_at === null || lot.expires_at > now;
+    const used = lot.granted - lot.available - lot.reserved;
+    if (lot.revoked_at !== null) return result({ state: 'revoked', duplicate: true, granted: lot.granted, used });
+    const view = { granted: lot.granted, used, in_use: lot.reserved, reclaimed: live ? lot.available : 0, expired: !live };
+    if (body.preview === true) return result({ state: 'preview', ...view });
+    this.run('UPDATE credit_lots SET available = 0, revoked_at = ? WHERE id = ? AND revoked_at IS NULL', now, lot.id);
+    this.emit('credit-revoke:' + lot.id, 'credits_revoked', { lot_id: lot.id, reclaimed: view.reclaimed, in_use: lot.reserved }, now);
+    return result({ state: 'revoked', duplicate: false, ...view });
   }
 
   admit(body, now) {
@@ -164,7 +181,8 @@ export class UserQuota {
     const allocations = this.all('SELECT * FROM credit_allocations WHERE request_id=? ORDER BY ordinal', id);
     for (const lot of allocations) {
       const charged = Math.min(unallocated, lot.units);
-      this.run('UPDATE credit_lots SET reserved = reserved - ?, available = available + ? WHERE id=?', lot.units, lot.units - charged, lot.lot_id);
+      // The unused part returns to the lot, unless the lot was revoked meanwhile (then it is forfeited).
+      this.run('UPDATE credit_lots SET reserved = reserved - ?, available = available + CASE WHEN revoked_at IS NULL THEN ? ELSE 0 END WHERE id=?', lot.units, lot.units - charged, lot.lot_id);
       unallocated -= charged;
     }
     if (unallocated !== 0) throw new Error('Credit reservation inconsistent');
@@ -186,6 +204,7 @@ export class UserQuota {
           case 'snapshot': return this.snapshot(now,body.storage_limit_bytes);
           case 'plan': return this.setPlan(body, now);
           case 'credits': return this.addCredits(body, now);
+          case 'credits-revoke': return this.revokeCredits(body, now);
           case 'admit': return this.admit(body, now);
           case 'settle': return this.settle(body, now);
           case 'outbox': return result({ events: this.all('SELECT * FROM quota_outbox ORDER BY seq LIMIT 32') });

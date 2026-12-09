@@ -160,6 +160,8 @@ async function applyComponent(env, gift, ordinal, component) {
 export async function fulfillGift(env, giftId) {
   const gift = await env.DB.prepare('SELECT * FROM admin_gifts WHERE gift_id=?').bind(giftId).first();
   if (!gift) return null;
+  // A revoked (or revoking) gift is never delivered further.
+  if (gift.state === 'revoking' || gift.state === 'revoked') return readGift(env, giftId);
   const { results } = await env.DB.prepare(`SELECT * FROM admin_gift_components WHERE gift_id=? ORDER BY ordinal`).bind(giftId).all();
   let failed = false;
   for (const row of results) {
@@ -168,7 +170,7 @@ export async function fulfillGift(env, giftId) {
     try {
       const outcome = await applyComponent(env, gift, row.ordinal, JSON.parse(row.payload_json));
       await env.DB.prepare(`UPDATE admin_gift_components SET state=?, attempts=attempts+1, last_error=NULL, applied_at=unixepoch()
-        WHERE gift_id=? AND ordinal=?`).bind(outcome, giftId, row.ordinal).run();
+        WHERE gift_id=? AND ordinal=? AND state IN ('pending','failed')`).bind(outcome, giftId, row.ordinal).run();
     } catch (error) {
       failed = true;
       await env.DB.prepare(`UPDATE admin_gift_components SET state='failed', attempts=attempts+1, last_error=? WHERE gift_id=? AND ordinal=?`)
@@ -176,7 +178,7 @@ export async function fulfillGift(env, giftId) {
     }
   }
   const state = failed ? 'partial_failure' : 'fulfilled';
-  await env.DB.prepare('UPDATE admin_gifts SET state=?, updated_at=unixepoch() WHERE gift_id=?').bind(state, giftId).run();
+  await env.DB.prepare(`UPDATE admin_gifts SET state=?, updated_at=unixepoch() WHERE gift_id=? AND state IN ('pending','partial_failure','fulfilled')`).bind(state, giftId).run();
   if (!failed) {
     try { await projectQuota(env, gift.target_uuid); } catch { /* Cron reconciliation retries the projection. */ }
   }
@@ -184,12 +186,13 @@ export async function fulfillGift(env, giftId) {
 }
 
 export async function readGift(env, giftId) {
-  const gift = await env.DB.prepare(`SELECT gift_id,target_uuid,operator,reason,source,state,created_at,updated_at FROM admin_gifts WHERE gift_id=?`)
+  const gift = await env.DB.prepare(`SELECT gift_id,target_uuid,operator,reason,source,state,created_at,updated_at,template_id,template_version,send_id,
+    origin_ref,revoked_at,revoked_by,revoke_reason,(SELECT name FROM gift_templates t WHERE t.template_id=admin_gifts.template_id) AS template_name FROM admin_gifts WHERE gift_id=?`)
     .bind(giftId).first();
   if (!gift) return null;
-  const { results } = await env.DB.prepare(`SELECT ordinal,kind,payload_json,state,attempts,last_error,applied_at FROM admin_gift_components
+  const { results } = await env.DB.prepare(`SELECT ordinal,kind,payload_json,state,attempts,last_error,applied_at,reclaimed_json,revoked_at FROM admin_gift_components
     WHERE gift_id=? ORDER BY ordinal`).bind(giftId).all();
-  return { ...gift, components: results.map(({ payload_json: payload, ...row }) => ({ ...row, ...JSON.parse(payload) })) };
+  return { ...gift, components: results.map(({ payload_json: payload, reclaimed_json: reclaimed, ...row }) => ({ ...row, ...JSON.parse(payload), reclaimed: reclaimed ? JSON.parse(reclaimed) : null })) };
 }
 
 export async function retryPendingGifts(env, limit = 10) {
