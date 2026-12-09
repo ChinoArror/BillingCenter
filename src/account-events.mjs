@@ -1,9 +1,11 @@
 // Private Service Binding from AuthCenter (host billing-signup.internal, SIGNUP_GIFT_SERVICE_TOKEN).
-//   POST /account-created  { accounts: [{ user_uuid }] }  new active accounts (sent once each by AuthCenter's scheduled
-//   job); each becomes a 'registration' trigger event for automatic gifts.
+//   POST /account-created  { accounts: [{ user_uuid, method?, email? }] }  new active accounts (sent once each by
+//   AuthCenter's scheduled job); each becomes a 'registration' trigger event for automatic gifts. method (how the account
+//   was created) and email let rules choose who qualifies; an unknown method or invalid email is recorded as missing.
 import { apiError, noStore } from './account-session.mjs';
 import { readJsonBody } from './json-body.mjs';
 import { processTriggerEvents, triggerEventStatement } from './gift-rules.mjs';
+import { normalizeEmail, signupMethods } from './account-criteria.mjs';
 
 export const signupBindingHost = 'billing-signup.internal';
 const encoder = new TextEncoder();
@@ -21,12 +23,13 @@ export async function serviceAuthenticated(request, env) {
 export async function accountEventService(request, env, ctx) {
   if (request.method !== 'POST' || !await serviceAuthenticated(request, env)) return apiError('not_found', 404);
   if (new URL(request.url).pathname !== '/account-created') return apiError('not_found', 404);
-  const body = await readJsonBody(request, 16384);
+  const body = await readJsonBody(request, 65536);
   const accounts = Array.isArray(body?.accounts) ? body.accounts : null;
   if (!accounts || accounts.length > 100 || !accounts.every(item => typeof item?.user_uuid === 'string' && userPattern.test(item.user_uuid) && item.user_uuid !== 'admin')) {
     return apiError('invalid_account_events', 400);
   }
-  if (accounts.length) await env.DB.batch(accounts.map(item => triggerEventStatement(env.DB, { key: 'registration:' + item.user_uuid, kind: 'registration', userUuid: item.user_uuid })));
+  if (accounts.length) await env.DB.batch(accounts.map(item => triggerEventStatement(env.DB, { key: 'registration:' + item.user_uuid, kind: 'registration', userUuid: item.user_uuid,
+    signupMethod: signupMethods.includes(item.method) ? item.method : null, email: normalizeEmail(item.email) })));
   ctx?.waitUntil?.(processTriggerEvents(env).catch(() => {}));
   return Response.json({ recorded: accounts.length }, { headers: noStore });
 }

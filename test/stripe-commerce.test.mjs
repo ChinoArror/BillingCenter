@@ -14,7 +14,7 @@ function fixture() {
     sqlite.exec(readFileSync(new URL('../migrations/' + file, import.meta.url), 'utf8'));
   }
   // Gift tables (refunds revoke gifts an order triggered); statements for tables outside the subset are skipped.
-  for (const file of ['0018_operations_gifts_meters.sql', '0029_gift_library.sql', '0030_gift_revocation.sql', '0032_gift_rules.sql', '0033_custom_products.sql']) {
+  for (const file of ['0018_operations_gifts_meters.sql', '0029_gift_library.sql', '0030_gift_revocation.sql', '0032_gift_rules.sql', '0033_custom_products.sql', '0034_account_criteria.sql']) {
     for (const statement of readFileSync(new URL('../migrations/' + file, import.meta.url), 'utf8').split(/;\s*\n/)) {
       try { if (statement.trim()) sqlite.exec(statement); } catch (error) { if (!/no such table|already exists/.test(String(error.message))) throw error; }
     }

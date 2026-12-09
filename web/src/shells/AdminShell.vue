@@ -2,7 +2,7 @@
 import { computed, onMounted, onUnmounted, ref, watch } from 'vue';
 import {
   Activity, AppWindow, BadgeCheck, BookOpen, Boxes, BrainCircuit, ChevronDown, ChevronsLeft, ChevronsRight, CircleDollarSign, Code2, Gauge, Gift, HardDrive,
-  LayoutDashboard, Menu, Package, Receipt, RotateCcw, ScrollText, ShieldAlert, ShieldCheck, Store, Tag, Ticket, Users, Bell, Wrench, LifeBuoy } from '@lucide/vue';
+  LayoutDashboard, Menu, Package, Receipt, RotateCcw, ScrollText, ShieldAlert, ShieldCheck, Store, Tag, Users, Bell, Wrench, LifeBuoy } from '@lucide/vue';
 import { hasScope, identity, isOwner } from '../lib/session';
 import type { ThemeMode } from '../lib/theme';
 import AccountMenu from './AccountMenu.vue';
@@ -17,7 +17,6 @@ const groups: Array<{ id: string; label: string; items: Item[] }> = [
   { id: 'customers', label: 'Customers', items: [
     { id: 'users', label: 'Users', icon: Users, show: () => hasScope('operations:read') },
     { id: 'gifts', label: 'Gifts', icon: Gift, show: () => hasScope('operations:read') },
-    { id: 'gift-codes', label: 'Gift codes', icon: Ticket, show: () => hasScope('operations:read') },
   ] },
   { id: 'commerce', label: 'Commerce', items: [
     { id: 'orders', label: 'Orders', icon: Receipt, show: () => hasScope('operations:read') },
@@ -49,7 +48,7 @@ const collapsed = ref<boolean>(storedCollapsed.rail ?? false);
 const navOpen = ref(false);
 watch([closedGroups, collapsed], () => { try { localStorage.setItem('billing-admin-nav', JSON.stringify({ groups: closedGroups.value, rail: collapsed.value })); } catch { /* storage unavailable */ } }, { deep: true });
 const href = (id: string) => '/dash' + (id ? '/' + id : '');
-const current = (id: string) => (props.area || '') === id || (id === 'users' && props.area === 'reset-cards') || (id === 'models' && props.area === 'rate-limits');
+const current = (id: string) => (props.area || '') === id || (id === 'users' && props.area === 'reset-cards') || (id === 'models' && props.area === 'rate-limits') || (id === 'gifts' && (props.area === 'gift-codes' || props.area === 'registration-gifts'));
 function toggleGroup(id: string) { closedGroups.value = { ...closedGroups.value, [id]: !closedGroups.value[id] }; }
 function onKey(event: KeyboardEvent) { if (event.key === 'Escape' && navOpen.value) navOpen.value = false; }
 onMounted(() => window.addEventListener('keydown', onKey));

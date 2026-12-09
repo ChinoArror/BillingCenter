@@ -23,6 +23,8 @@ import UiSelect from '../../components/ui/UiSelect.vue';
 import UserPicker from '../../components/ui/UserPicker.vue';
 import AppPicker from '../../components/ui/AppPicker.vue';
 import ExpiryInput, { type Expiry } from '../../components/ExpiryInput.vue';
+import AccountCriteria from '../../components/AccountCriteria.vue';
+import { blankCriteria, criteriaFromForm, describeCriteria, formFromCriteria, parseCriteria, validateCriteria, type CriteriaForm } from '../../lib/account-criteria';
 
 // Gifts: what to give (optionally saved as a reusable, versioned gift), then how to give it. "Send now" delivers to one
 // or several people; every recipient gets an ordinary gift, applied once by the same engine as purchases.
@@ -37,11 +39,11 @@ const startTab = location.pathname.endsWith('/gift-codes') || location.pathname.
 const tab = ref<'sent' | 'saved' | 'codes' | 'auto'>(new URLSearchParams(location.search).get('tab') === 'auto' ? 'auto' : startTab);
 type Rule = { rule_id: string; name: string; template_name: string | null; template_version: number | null; trigger_kind: 'app_purchase' | 'registration' | 'subscription' | 'product_purchase';
   trigger_target: string | null; subscription_mode: 'first' | 'every' | null; max_deliveries: number; delivered: number; state: 'active' | 'paused' | 'ended';
-  starts_at: number | null; ends_at: number | null; plan_name: string | null; product_name: string | null; created_at: number };
+  starts_at: number | null; ends_at: number | null; plan_name: string | null; product_name: string | null; created_at: number; criteria_json: string | null };
 const rules = useResource<{ items: Rule[] }>(() => '/v1/admin/gift-rules');
 const plans = ref<{ plan_id: string; name: string; app_id: string; state: string }[]>([]);
 const packs = ref<{ product_id: string; name: string; state: string }[]>([]);
-// /dash/gift-codes (the Gift codes menu item) opens the Codes tab; the page component is shared with /dash/gifts.
+// Old /dash/gift-codes links open the Codes tab; the page component is shared with /dash/gifts.
 const props = defineProps<{ area?: string }>();
 watch(() => props.area, area => { if (area === 'gift-codes' || area === 'registration-gifts') tab.value = 'codes'; else if (area === 'gifts' && tab.value === 'codes') tab.value = 'sent'; });
 type Batch = { batch_id: string; label: string; template_name: string | null; template_version: number; code_count: number; expires_at: number | null; state: 'active' | 'revoked';
@@ -67,7 +69,7 @@ const blank = () => ({ recipients: [] as string[], parts: { apps: false, credits
   cardKind: 'session', cardCount: 1, cardExpiry: noExpiry(), resetKind: 'session', meterKey: '', meterQuantity: null as number | null, meterExpiry: noExpiry(),
   reason: '', saveAs: false, name: '', delivery: 'now' as 'now' | 'codes' | 'auto', codeCount: 10 as number | null, codeLabel: '', codeExpiry: '',
   triggerKind: 'app_purchase' as Rule['trigger_kind'], triggerApp: '', triggerPlan: '', triggerProduct: '', subscriptionMode: 'first' as 'first' | 'every', maxDeliveries: 100 as number | null,
-  startsOn: '', endsOn: '', ruleName: '' });
+  startsOn: '', endsOn: '', ruleName: '', criteria: blankCriteria() });
 const form = ref(blank());
 const initial = ref('');
 const kindIcons: Record<string, unknown> = { lifetime_apps: LayoutGrid, credits: Sparkles, storage: HardDrive, reset_cards: RefreshCcw, immediate_reset: Zap, meter: Gauge };
@@ -184,6 +186,7 @@ async function next() {
     if (form.value.triggerKind === 'product_purchase' && !form.value.triggerProduct) e.triggerProduct = 'Choose the custom product.';
     if (!(Number.isSafeInteger(form.value.maxDeliveries) && (form.value.maxDeliveries ?? 0) >= 1 && (form.value.maxDeliveries ?? 0) <= 1_000_000)) e.maxDeliveries = 'Enter a whole number from 1 to 1,000,000.';
     if (form.value.endsOn && form.value.startsOn && form.value.endsOn <= form.value.startsOn) e.endsOn = 'The end must be after the start.';
+    if (form.value.triggerKind === 'registration') Object.assign(e, validateCriteria(form.value.criteria));
   }
   if (asCodes.value && step.value === 2) {
     if (!(Number.isSafeInteger(form.value.codeCount) && (form.value.codeCount ?? 0) >= 1 && (form.value.codeCount ?? 0) <= 1000)) e.codeCount = 'Create between 1 and 1000 codes.';
@@ -243,7 +246,8 @@ async function finish() {
     const made = await adminSend<{ rule_id: string }>('/v1/admin/gift-rules', 'POST', { name: form.value.ruleName.trim(), template_id: source.template_id,
       trigger_kind: form.value.triggerKind, trigger_target: triggerTarget(),
       subscription_mode: form.value.triggerKind === 'subscription' ? form.value.subscriptionMode : null, max_deliveries: form.value.maxDeliveries,
-      starts_at: startsAt, ends_at: dateInputToEpoch(form.value.endsOn), reason: form.value.reason.trim() });
+      starts_at: startsAt, ends_at: dateInputToEpoch(form.value.endsOn), reason: form.value.reason.trim(),
+      ...(form.value.triggerKind === 'registration' ? { criteria: criteriaFromForm(form.value.criteria) } : {}) });
     busy.value = false;
     if (!made.ok) { errors.value = { reason: describeError(made.code) }; return; }
     toast(`Automatic gift “${form.value.ruleName.trim()}” is on. It gives the gift up to ${count(form.value.maxDeliveries ?? 0)} times.`);
@@ -291,15 +295,22 @@ async function ruleAction(rule: Rule, action: 'pause' | 'resume' | 'end') {
   toast({ pause: 'Paused.', resume: 'Running again.', end: 'Ended.' }[action]);
   await rules.load();
 }
-const ruleEdit = ref<{ rule: Rule; name: string; max: number | null; endsOn: string; reason: string; error: string } | null>(null);
-function startRuleEdit(rule: Rule) { ruleEdit.value = { rule, name: rule.name, max: rule.max_deliveries, endsOn: rule.ends_at ? new Date(rule.ends_at * 1000).toISOString().slice(0, 10) : '', reason: '', error: '' }; }
+const ruleEdit = ref<{ rule: Rule; name: string; max: number | null; endsOn: string; reason: string; error: string; criteria: CriteriaForm; criteriaErrors: Record<string, string> } | null>(null);
+function startRuleEdit(rule: Rule) {
+  ruleEdit.value = { rule, name: rule.name, max: rule.max_deliveries, endsOn: rule.ends_at ? new Date(rule.ends_at * 1000).toISOString().slice(0, 10) : '', reason: '', error: '',
+    criteria: formFromCriteria(parseCriteria(rule.criteria_json)), criteriaErrors: {} };
+}
 async function saveRuleEdit() {
   const edit = ruleEdit.value;
   if (!edit) return;
   if (edit.reason.trim().length < 3) { edit.error = 'Enter an audit reason of at least 3 characters.'; return; }
   if (!(Number.isSafeInteger(edit.max) && (edit.max ?? 0) >= Math.max(1, edit.rule.delivered))) { edit.error = `The maximum can’t be below the ${edit.rule.delivered} already given.`; return; }
+  const isRegistration = edit.rule.trigger_kind === 'registration';
+  edit.criteriaErrors = isRegistration ? validateCriteria(edit.criteria) : {};
+  if (Object.keys(edit.criteriaErrors).length) return;
   busy.value = true;
-  const result = await adminSend<Rule>(`/v1/admin/gift-rules/${edit.rule.rule_id}`, 'POST', { name: edit.name.trim(), max_deliveries: edit.max, ends_at: dateInputToEpoch(edit.endsOn), reason: edit.reason.trim() });
+  const result = await adminSend<Rule>(`/v1/admin/gift-rules/${edit.rule.rule_id}`, 'POST', { name: edit.name.trim(), max_deliveries: edit.max, ends_at: dateInputToEpoch(edit.endsOn), reason: edit.reason.trim(),
+    ...(isRegistration ? { criteria: criteriaFromForm(edit.criteria) } : {}) });
   busy.value = false;
   if (!result.ok) { edit.error = describeError(result.code); return; }
   toast(edit.rule.state === 'ended' && result.data.state === 'paused' ? 'Saved. It is paused: resume it to give gifts again.' : 'Saved.');
@@ -470,7 +481,7 @@ onMounted(async () => {
         <thead><tr><th>Automatic gift</th><th>When</th><th>Given</th><th>Dates</th><th>Status</th><th class="actions"><span class="sr-only">Actions</span></th></tr></thead>
         <tbody><tr v-for="rule in rules.data.value.items" :key="rule.rule_id">
           <td><div class="cell-main"><strong>{{ rule.name }}</strong><span class="subtle-text">{{ rule.template_name ?? 'Gift' }}<template v-if="rule.template_version"> · v{{ rule.template_version }}</template></span></div></td>
-          <td>{{ triggerText(rule) }}</td>
+          <td>{{ triggerText(rule) }}<small v-if="rule.trigger_kind === 'registration' && rule.criteria_json" class="muted" style="display:block">{{ describeCriteria(parseCriteria(rule.criteria_json)) }}</small></td>
           <td><span class="tabular">{{ count(rule.delivered) }} / {{ count(rule.max_deliveries) }}</span>
             <span class="meter" style="display:block;margin-top:4px" role="img" :aria-label="`${rule.delivered} of ${rule.max_deliveries} given`"><span :style="{ width: Math.min(100, rule.delivered / rule.max_deliveries * 100) + '%' }" /></span></td>
           <td class="nowrap subtle-text">{{ rule.starts_at ? 'From ' + dateOnly(rule.starts_at) : 'From creation' }}<br>{{ rule.ends_at ? 'Until ' + dateOnly(rule.ends_at) : 'No end date' }}</td>
@@ -579,6 +590,7 @@ onMounted(async () => {
         <UiField label="Maximum gifts" :hint="`${ruleEdit.rule.delivered} already given.`" required v-slot="{ id }"><input :id="id" v-model.number="ruleEdit.max" class="input" type="number" :min="Math.max(1, ruleEdit.rule.delivered)" step="1"></UiField>
         <UiField label="Ends" optional v-slot="{ id }"><UiDatePicker :id="id" v-model="ruleEdit.endsOn" label="Ends on" :min="todayInput(1)" /></UiField>
       </div>
+      <AccountCriteria v-if="ruleEdit.rule.trigger_kind === 'registration'" v-model="ruleEdit.criteria" :errors="ruleEdit.criteriaErrors" />
       <UiField label="Audit reason" required :error="ruleEdit.error" v-slot="{ id, describedby, invalid }"><textarea :id="id" v-model="ruleEdit.reason" data-suggest="Promotion adjusted" class="textarea" rows="2" maxlength="300" :aria-describedby="describedby" :aria-invalid="invalid" /></UiField>
     </template>
     <template #footer>
@@ -675,6 +687,7 @@ onMounted(async () => {
       </fieldset>
       <template v-if="form.delivery === 'auto'">
         <UiField label="When" required v-slot="{ id }"><UiSelect :id="id" v-model="form.triggerKind" :options="triggerOptions" label="When" /></UiField>
+        <AccountCriteria v-if="form.triggerKind === 'registration'" v-model="form.criteria" :errors="errors" />
         <UiField v-if="form.triggerKind === 'product_purchase'" label="Custom product" required :error="errors.triggerProduct" v-slot="{ id }"><UiSelect :id="id" v-model="form.triggerProduct" :options="packOptions" placeholder="Choose a custom product" label="Custom product" /></UiField>
         <UiField v-if="form.triggerKind === 'app_purchase'" label="App" required :error="errors.triggerApp" v-slot="{ id }"><UiSelect :id="id" v-model="form.triggerApp" :options="lifetimeOptions" placeholder="Choose a lifetime App" label="App" /></UiField>
         <div v-if="form.triggerKind === 'subscription'" class="form-grid">
@@ -702,6 +715,7 @@ onMounted(async () => {
       <div class="subtle-box stack-sm">
         <template v-if="asRule">
           <div class="kv-row"><span>When</span><strong>{{ triggerText({ trigger_kind: form.triggerKind, trigger_target: form.triggerKind === 'app_purchase' ? form.triggerApp : form.triggerKind === 'product_purchase' ? form.triggerProduct : form.triggerPlan, subscription_mode: form.subscriptionMode, plan_name: plans.find(p => p.plan_id === form.triggerPlan)?.name ?? null, product_name: packs.find(p => p.product_id === form.triggerProduct)?.name ?? null }) }}</strong></div>
+          <div v-if="form.triggerKind === 'registration'" class="kv-row"><span>Who qualifies</span><strong>{{ describeCriteria(criteriaFromForm(form.criteria)) }}</strong></div>
           <div class="kv-row"><span>Maximum gifts</span><span>{{ count(form.maxDeliveries ?? 0) }}</span></div>
           <div class="kv-row"><span>Dates</span><span>{{ form.startsOn ? 'From ' + form.startsOn : 'From now' }} · {{ form.endsOn ? 'until ' + form.endsOn : 'no end date' }}</span></div>
         </template>

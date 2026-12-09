@@ -475,3 +475,64 @@ test('automatic gifts: rules deliver once per event up to their maximum, pause a
   assert.equal(raised.state, 'paused');
   assert.equal((await admin(`/v1/admin/gift-rules/${welcome.rule_id}`, post({ max_deliveries: 1, reason: 'Too low' }))).status, 400, 'maximum cannot go below what was delivered');
 });
+
+test('automatic gifts for new accounts: how the account was created and its email decide who qualifies', async () => {
+  const { matchesCriteria, normalizeCriteria } = await import('../src/account-criteria.mjs');
+  // Matching: any selection within a group satisfies it; groups join with AND or OR; an empty group is not applied.
+  const crit = value => JSON.stringify(normalizeCriteria(value).criteria);
+  const google = { signup_method: 'google', email: 'kai@mail.example.com' };
+  assert.equal(matchesCriteria(null, google), true, 'no criteria: everyone');
+  assert.equal(matchesCriteria(crit({ methods: ['google', 'github'] }), google), true);
+  assert.equal(matchesCriteria(crit({ methods: ['email'] }), google), false);
+  assert.equal(matchesCriteria(crit({ domains: ['example.com'] }), google), true, 'subdomains are included');
+  assert.equal(matchesCriteria(crit({ domains: ['ample.com'] }), google), false, 'a suffix must be a whole domain');
+  assert.equal(matchesCriteria(crit({ emails: ['KAI@mail.example.com'] }), google), true, 'addresses compare without case');
+  assert.equal(matchesCriteria(crit({ methods: ['email'], domains: ['example.com'], join: 'and' }), google), false);
+  assert.equal(matchesCriteria(crit({ methods: ['email'], domains: ['example.com'], join: 'or' }), google), true);
+  assert.equal(matchesCriteria(crit({ domains: ['example.com'] }), { signup_method: 'admin', email: null }), false, 'no email never matches an email condition');
+  assert.equal(normalizeCriteria({ methods: [], domains: [], emails: [] }).criteria, null, 'nothing selected: no criteria');
+  assert.deepEqual(normalizeCriteria({ domains: ['@Example.COM', '*.example.org'] }).criteria.domains, ['example.com', 'example.org']);
+  assert.equal(normalizeCriteria({ methods: ['facebook'] }).error, 'invalid_rule_criteria');
+  assert.equal(normalizeCriteria({ domains: ['not a domain'] }).error, 'invalid_rule_domain');
+  assert.equal(normalizeCriteria({ emails: ['nobody'] }).error, 'invalid_rule_email');
+
+  const { processTriggerEvents } = await import('../src/gift-rules.mjs');
+  const f = fixture();
+  f.env.SIGNUP_GIFT_SERVICE_TOKEN = 'fixture-signup-service-token-0123456789abcdef';
+  const admin = await f.login('admin');
+  const { template_id: templateId } = await (await admin('/v1/admin/gift-templates', post({ name: 'Welcome', reason: 'Welcome gift',
+    components: [{ kind: 'credits', units: 20, expires_in_days: 30 }] }))).json();
+  const rule = async body => admin('/v1/admin/gift-rules', post({ name: 'Rule', template_id: templateId, reason: 'Automatic gift', trigger_kind: 'registration', max_deliveries: 50, ...body }));
+  assert.equal((await rule({ criteria: { domains: ['bad domain'] } })).status, 400);
+  assert.equal((await admin('/v1/admin/gift-rules', post({ name: 'Rule', template_id: templateId, reason: 'Automatic gift', trigger_kind: 'app_purchase', trigger_target: 'notes', max_deliveries: 5, criteria: { methods: ['google'] } }))).status, 201, 'criteria are ignored outside new-account rules');
+  const oauthAtWork = await (await rule({ name: 'OAuth at work', criteria: { methods: ['google', 'github'], domains: ['work.example'], join: 'and' } })).json();
+  const inviteOrVip = await (await rule({ name: 'Invite or VIP', criteria: { methods: ['invite_code'], emails: ['vip@home.example'], join: 'or' } })).json();
+  const everyone = await (await rule({ name: 'Everyone' })).json();
+  const waits = [];
+  const report = accounts => worker.fetch(new Request('https://billing-signup.internal/account-created', { method: 'POST',
+    headers: { authorization: 'Bearer ' + f.env.SIGNUP_GIFT_SERVICE_TOKEN, 'content-type': 'application/json' },
+    body: JSON.stringify({ accounts }) }), f.env, { waitUntil: promise => waits.push(promise) });
+  assert.equal((await report([
+    { user_uuid: 'acct-google-work', method: 'google', email: 'Ann@Team.Work.Example' },
+    { user_uuid: 'acct-email-work', method: 'email', email: 'bo@work.example' },
+    { user_uuid: 'acct-invite', method: 'invite_code', email: 'cy@else.example' },
+    { user_uuid: 'acct-vip', method: 'email', email: 'vip@home.example' },
+    { user_uuid: 'acct-admin', method: 'admin' },
+    { user_uuid: 'acct-odd', method: 'carrier-pigeon', email: 'not-an-email' },
+  ])).status, 200);
+  await Promise.all(waits); await processTriggerEvents(f.env);
+  const given = id => f.sqlite.prepare('SELECT user_uuid FROM gift_rule_deliveries WHERE rule_id=? ORDER BY user_uuid').all(id).map(row => row.user_uuid);
+  assert.deepEqual(given(oauthAtWork.rule_id), ['acct-google-work']);
+  assert.deepEqual(given(inviteOrVip.rule_id), ['acct-invite', 'acct-vip']);
+  assert.equal(given(everyone.rule_id).length, 6);
+  // Emails are kept only until the event is processed; unknown methods and invalid emails are recorded as missing.
+  assert.equal(f.sqlite.prepare("SELECT count(*) AS n FROM gift_trigger_events WHERE email IS NOT NULL").get().n, 0);
+  assert.equal(f.sqlite.prepare("SELECT signup_method FROM gift_trigger_events WHERE user_uuid='acct-odd'").get().signup_method, null);
+  // Editing the conditions applies from then on; clearing them includes everyone.
+  const edited = await (await admin(`/v1/admin/gift-rules/${oauthAtWork.rule_id}`, post({ criteria: { methods: ['admin'] }, reason: 'Staff accounts' }))).json();
+  assert.deepEqual(JSON.parse(edited.criteria_json), { methods: ['admin'], domains: [], emails: [], join: 'and' });
+  const cleared = await (await admin(`/v1/admin/gift-rules/${oauthAtWork.rule_id}`, post({ criteria: null, reason: 'Everyone again' }))).json();
+  assert.equal(cleared.criteria_json, null);
+  const listed = (await (await admin('/v1/admin/gift-rules')).json()).items.find(item => item.rule_id === inviteOrVip.rule_id);
+  assert.deepEqual(JSON.parse(listed.criteria_json).emails, ['vip@home.example']);
+});

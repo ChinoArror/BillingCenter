@@ -45,6 +45,10 @@ const messages: Record<string, string> = {
   invalid_filter: 'That filter is not supported.',
   check_rate_limited: 'A check ran moments ago. Try again in 30 seconds.',
   billing_unavailable: 'Billing is temporarily unavailable.',
+  invalid_rule_criteria: 'Those conditions aren’t supported. Review who qualifies and try again.',
+  too_many_rule_criteria: 'Use up to 100 domains and 200 email addresses.',
+  invalid_rule_domain: 'One of the domains isn’t valid. Use a form like example.com.',
+  invalid_rule_email: 'One of the email addresses isn’t valid.',
 };
 
 export function describeError(code: string): string {

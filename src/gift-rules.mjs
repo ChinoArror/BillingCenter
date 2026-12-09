@@ -1,6 +1,7 @@
 // Automatic gifts: a rule gives a saved gift (its current version) when a trigger event happens.
 //   Triggers  app_purchase (target App), registration, subscription (target plan; first payment or every paid period),
 //             product_purchase (target custom product)
+//   Who       new-account rules can be limited by how the account was created and its email (account-criteria.mjs)
 //   Limits    max_deliveries (a delivery reserves one atomically; reaching it ends the rule), optional start/end dates
 //   Control   pause, resume, edit (name, maximum, dates), end
 // Events are recorded with what caused them (triggerEventStatement in the same write), so none is lost; a rule delivers
@@ -10,6 +11,7 @@ import { readJsonBody } from './json-body.mjs';
 import { createGift, fulfillGift, normalizeComponents } from './gifts.mjs';
 import { resolveExpiry } from './gift-library.mjs';
 import { revokeGift } from './gift-revoke.mjs';
+import { matchesCriteria, normalizeCriteria } from './account-criteria.mjs';
 
 const json = (value, status = 200) => Response.json(value, { status, headers: noStore });
 const epoch = () => Math.floor(Date.now() / 1000);
@@ -20,9 +22,9 @@ const validReason = value => typeof value === 'string' && value.trim().length >=
 const optionalTime = value => value === null || value === undefined || (Number.isSafeInteger(value) && value > 0 && value < 8_000_000_000);
 
 /** Statement recording a trigger event; idempotent per event key. */
-export function triggerEventStatement(db, { key, kind, target = null, userUuid, orderId = null, firstPayment = false }) {
-  return db.prepare(`INSERT INTO gift_trigger_events (event_key, kind, target, user_uuid, order_id, first_payment) VALUES (?, ?, ?, ?, ?, ?)
-    ON CONFLICT(event_key) DO NOTHING`).bind(key, kind, target, userUuid, orderId, firstPayment ? 1 : 0);
+export function triggerEventStatement(db, { key, kind, target = null, userUuid, orderId = null, firstPayment = false, signupMethod = null, email = null }) {
+  return db.prepare(`INSERT INTO gift_trigger_events (event_key, kind, target, user_uuid, order_id, first_payment, signup_method, email) VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+    ON CONFLICT(event_key) DO NOTHING`).bind(key, kind, target, userUuid, orderId, firstPayment ? 1 : 0, signupMethod, email);
 }
 
 async function audit(env, actor, action, target, reason, detail) {
@@ -52,6 +54,7 @@ async function processEvent(env, event) {
     AND (trigger_kind <> 'subscription' OR subscription_mode = 'every' OR ? = 1)`)
     .bind(event.kind, event.target, event.created_at, event.created_at, event.first_payment).all();
   for (const rule of rules) {
+    if (rule.trigger_kind === 'registration' && !matchesCriteria(rule.criteria_json, event)) continue;
     // Reserve one delivery: the event row is inserted only while the rule has room, and the count moves with it.
     await env.DB.batch([
       env.DB.prepare(`INSERT INTO gift_rule_deliveries (rule_id, event_key, user_uuid) SELECT ?, ?, ?
@@ -72,7 +75,8 @@ export async function processTriggerEvents(env, limit = 25) {
   for (const event of results) {
     try {
       await processEvent(env, event);
-      await env.DB.prepare('UPDATE gift_trigger_events SET processed_at = unixepoch(), attempts = attempts + 1 WHERE event_key = ?').bind(event.event_key).run();
+      // The email was needed only to match rules.
+      await env.DB.prepare('UPDATE gift_trigger_events SET processed_at = unixepoch(), attempts = attempts + 1, email = NULL WHERE event_key = ?').bind(event.event_key).run();
     } catch {
       await env.DB.prepare('UPDATE gift_trigger_events SET attempts = attempts + 1 WHERE event_key = ?').bind(event.event_key).run();
     }
@@ -128,11 +132,13 @@ async function createRule(env, principal, body) {
   if (body.trigger_kind === 'subscription' && !['first', 'every'].includes(mode)) return apiError('invalid_subscription_mode', 400);
   if (!Number.isSafeInteger(body.max_deliveries) || body.max_deliveries < 1 || body.max_deliveries > 1_000_000) return apiError('invalid_max_deliveries', 400);
   if (!optionalTime(body.starts_at) || !optionalTime(body.ends_at) || (body.ends_at && body.ends_at <= Math.max(epoch(), body.starts_at ?? 0))) return apiError('invalid_rule_dates', 400);
+  const checked = body.trigger_kind === 'registration' ? normalizeCriteria(body.criteria) : { criteria: null };
+  if (checked.error) return apiError(checked.error, 400);
   const ruleId = 'gr_' + crypto.randomUUID().replaceAll('-', '');
-  await env.DB.prepare(`INSERT INTO gift_rules (rule_id,name,template_id,trigger_kind,trigger_target,subscription_mode,max_deliveries,starts_at,ends_at,created_by,reason)
-    VALUES (?,?,?,?,?,?,?,?,?,?,?)`).bind(ruleId, body.name.trim(), body.template_id, body.trigger_kind, target ?? null, mode, body.max_deliveries,
-    body.starts_at ?? null, body.ends_at ?? null, principal.userUuid, body.reason.trim()).run();
-  await audit(env, principal.userUuid, 'gift_rule.create', ruleId, body.reason.trim(), { trigger: body.trigger_kind, target, max: body.max_deliveries });
+  await env.DB.prepare(`INSERT INTO gift_rules (rule_id,name,template_id,trigger_kind,trigger_target,subscription_mode,max_deliveries,starts_at,ends_at,created_by,reason,criteria_json)
+    VALUES (?,?,?,?,?,?,?,?,?,?,?,?)`).bind(ruleId, body.name.trim(), body.template_id, body.trigger_kind, target ?? null, mode, body.max_deliveries,
+    body.starts_at ?? null, body.ends_at ?? null, principal.userUuid, body.reason.trim(), checked.criteria ? JSON.stringify(checked.criteria) : null).run();
+  await audit(env, principal.userUuid, 'gift_rule.create', ruleId, body.reason.trim(), { trigger: body.trigger_kind, target, max: body.max_deliveries, criteria: checked.criteria });
   return json({ rule_id: ruleId }, 201);
 }
 
@@ -141,6 +147,7 @@ async function changeRule(env, principal, ruleId, action, body) {
   const rule = await env.DB.prepare('SELECT * FROM gift_rules WHERE rule_id = ?').bind(ruleId).first();
   if (!rule) return apiError('gift_rule_not_found', 404);
   if (rule.state === 'ended' && action !== 'update') return apiError('gift_rule_ended', 409);
+  let criteriaJson = rule.criteria_json;
   if (action === 'pause' || action === 'end') {
     await env.DB.prepare(`UPDATE gift_rules SET state = ?, updated_at = unixepoch() WHERE rule_id = ?`).bind(action === 'pause' ? 'paused' : 'ended', ruleId).run();
   } else if (action === 'resume') {
@@ -155,12 +162,18 @@ async function changeRule(env, principal, ruleId, action, body) {
     if (!Number.isSafeInteger(max) || max < Math.max(1, rule.delivered) || max > 1_000_000) return apiError('invalid_max_deliveries', 400);
     if (!optionalTime(starts) || !optionalTime(ends) || (ends && starts && ends <= starts)) return apiError('invalid_rule_dates', 400);
     if (rule.state === 'ended' && !(max > rule.delivered)) return apiError('gift_rule_ended', 409);
+    if (body.criteria !== undefined) {
+      if (rule.trigger_kind !== 'registration') return apiError('invalid_rule_criteria', 400);
+      const checked = normalizeCriteria(body.criteria);
+      if (checked.error) return apiError(checked.error, 400);
+      criteriaJson = checked.criteria ? JSON.stringify(checked.criteria) : null;
+    }
     // Raising the maximum of a rule that ended by reaching it lets it continue (paused, to be resumed on purpose).
     const state = rule.state === 'ended' ? 'paused' : rule.state;
-    await env.DB.prepare(`UPDATE gift_rules SET name = ?, max_deliveries = ?, starts_at = ?, ends_at = ?, state = ?, updated_at = unixepoch() WHERE rule_id = ?`)
-      .bind(name.trim(), max, starts ?? null, ends ?? null, state, ruleId).run();
+    await env.DB.prepare(`UPDATE gift_rules SET name = ?, max_deliveries = ?, starts_at = ?, ends_at = ?, state = ?, criteria_json = ?, updated_at = unixepoch() WHERE rule_id = ?`)
+      .bind(name.trim(), max, starts ?? null, ends ?? null, state, criteriaJson, ruleId).run();
   }
-  await audit(env, principal.userUuid, 'gift_rule.' + action, ruleId, body.reason.trim(), action === 'update' ? { max: body.max_deliveries, starts_at: body.starts_at, ends_at: body.ends_at } : null);
+  await audit(env, principal.userUuid, 'gift_rule.' + action, ruleId, body.reason.trim(), action === 'update' ? { max: body.max_deliveries, starts_at: body.starts_at, ends_at: body.ends_at, criteria: body.criteria === undefined ? undefined : JSON.parse(criteriaJson ?? 'null') } : null);
   return json(await env.DB.prepare('SELECT * FROM gift_rules WHERE rule_id = ?').bind(ruleId).first());
 }
 
@@ -180,7 +193,8 @@ export async function giftRulesAdmin(path, request, env, principal) {
     return apiError('method_not_allowed', 405);
   }
   if (request.method !== 'POST' || action === 'deliveries') return apiError('method_not_allowed', 405);
-  const body = await readJsonBody(request, 4096);
+  // Room for the email criteria (up to 200 addresses and 100 domains).
+  const body = await readJsonBody(request, 65536);
   if (!ruleId) return createRule(env, principal, body);
   return changeRule(env, principal, ruleId, action ?? 'update', body);
 }
