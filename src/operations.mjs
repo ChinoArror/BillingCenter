@@ -10,6 +10,7 @@ import { createGift, fulfillGift, normalizeComponents, readGift } from './gifts.
 import { listTemplates, saveTemplate, sendGift, setTemplateState } from './gift-library.mjs';
 import { previewRevocation, revokeGift } from './gift-revoke.mjs';
 import { giftCodesAdmin } from './gift-codes.mjs';
+import { giftRulesAdmin } from './gift-rules.mjs';
 
 const json = (value, status = 200) => Response.json(value, { status, headers: noStore });
 const uuidPattern = /^[A-Za-z0-9_-]{1,100}$/;
@@ -416,6 +417,12 @@ export async function operationsAdmin(path, request, env, ingress) {
       if (path === '/v1/admin/gifts/send') return sendGift(env, principal, body);
       if (templateMatch[1]) return setTemplateState(env, principal, templateMatch[1], templateMatch[2], body);
       return saveTemplate(env, principal, body);
+    }
+    // Automatic gifts: listing needs operations:read; creating and changing rules need grants:write.
+    if (path === '/v1/admin/gift-rules' || path.startsWith('/v1/admin/gift-rules/')) {
+      const principal = await requireScope(request, env, ingress, request.method === 'GET' ? 'operations:read' : 'grants:write');
+      if (principal instanceof Response) return principal;
+      return giftRulesAdmin(path, request, env, principal);
     }
     // Gift codes: listing needs operations:read; viewing codes, exporting, creating and revoking need grants:write
     // (codes are bearer secrets); revoking also needs a recent sign-in.

@@ -3,6 +3,7 @@ import { readJsonBody } from '../json-body.mjs';
 import { stripeClient } from './adapter.mjs';
 import { checkoutCurrency } from './currency.mjs';
 import { accountEmail, drainReceipts, orderReceiptStatement } from '../receipts.mjs';
+import { triggerEventStatement } from '../gift-rules.mjs';
 
 const validCode = /^[A-Za-z0-9_-]{1,128}$/;
 const validOperation = /^[A-Za-z0-9_-]{12,128}$/;
@@ -236,6 +237,8 @@ export async function settleCheckoutEvent(env, stripe, event) {
     ) THEN 'fulfilled' ELSE 'manual_review' END, updated_at = ?
     WHERE order_id = ? AND payment_status = 'paid'`).bind(now(), orderId),
     orderReceiptStatement(db, orderId, session.customer_details?.email),
+    // Automatic gifts for this App purchase (processed right after; one delivery per rule).
+    triggerEventStatement(db, { key: 'order:' + orderId, kind: 'app_purchase', target: order.app_id, userUuid: order.user_uuid, orderId }),
   ]);
 }
 

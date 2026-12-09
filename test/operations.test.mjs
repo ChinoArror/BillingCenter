@@ -422,3 +422,56 @@ test('gift codes: a batch for a saved gift, full codes viewable and exportable, 
   // The legacy tables are gone.
   assert.equal(f.sqlite.prepare("SELECT count(*) AS n FROM sqlite_master WHERE name LIKE 'signup_gift_%'").get().n, 0);
 });
+
+test('automatic gifts: rules deliver once per event up to their maximum, pause and resume, follow subscription mode, and are revoked with a refunded order', async () => {
+  const { processTriggerEvents, triggerEventStatement, revokeOrderGifts } = await import('../src/gift-rules.mjs');
+  const f = fixture();
+  f.env.SIGNUP_GIFT_SERVICE_TOKEN = 'fixture-signup-service-token-0123456789abcdef';
+  const admin = await f.login('admin');
+  const { template_id: templateId } = await (await admin('/v1/admin/gift-templates', post({ name: 'Welcome', reason: 'Welcome gift',
+    components: [{ kind: 'credits', units: 50, expires_in_days: 30 }] }))).json();
+  const rule = async body => (await admin('/v1/admin/gift-rules', post({ name: 'Rule', template_id: templateId, reason: 'Automatic gift', ...body })));
+  assert.equal((await rule({ trigger_kind: 'registration', max_deliveries: 0 })).status, 400);
+  assert.equal((await rule({ trigger_kind: 'app_purchase', trigger_target: 'open', max_deliveries: 5 })).status, 400, 'only lifetime Apps can trigger');
+  const welcome = await (await rule({ trigger_kind: 'registration', max_deliveries: 2 })).json();
+  // AuthCenter reports three new accounts; only two gifts are given, and replaying changes nothing.
+  const waits = [];
+  const report = users => worker.fetch(new Request('https://billing-signup.internal/account-created', { method: 'POST',
+    headers: { authorization: 'Bearer ' + f.env.SIGNUP_GIFT_SERVICE_TOKEN, 'content-type': 'application/json' },
+    body: JSON.stringify({ accounts: users.map(user_uuid => ({ user_uuid })) }) }), f.env, { waitUntil: promise => waits.push(promise) });
+  assert.equal((await report(['new-1', 'new-2', 'new-3'])).status, 200);
+  await Promise.all(waits);
+  await report(['new-1', 'new-2', 'new-3']); await Promise.all(waits); await processTriggerEvents(f.env);
+  assert.equal(f.sqlite.prepare("SELECT count(*) AS n FROM admin_gifts WHERE source='gift_rule'").get().n, 2);
+  const rules = (await (await admin('/v1/admin/gift-rules')).json()).items;
+  assert.deepEqual([rules.find(r => r.rule_id === welcome.rule_id).delivered, rules.find(r => r.rule_id === welcome.rule_id).state], [2, 'ended']);
+  assert.equal((await report(['new-1'])).status, 200);
+  assert.equal((await worker.fetch(new Request('https://billing-signup.internal/account-created', { method: 'POST', body: '{}' }), f.env)).status, 404, 'needs the service token');
+  // Paused rules deliver nothing; resumed rules deliver again.
+  const purchase = await (await rule({ trigger_kind: 'app_purchase', trigger_target: 'notes', max_deliveries: 5 })).json();
+  await admin(`/v1/admin/gift-rules/${purchase.rule_id}/pause`, post({ reason: 'Hold' }));
+  await triggerEventStatement(f.env.DB, { key: 'order:o-1', kind: 'app_purchase', target: 'notes', userUuid: 'buyer-1', orderId: 'o-1' }).run();
+  await processTriggerEvents(f.env);
+  assert.equal(f.sqlite.prepare("SELECT count(*) AS n FROM gift_rule_deliveries WHERE rule_id=?").get(purchase.rule_id).n, 0);
+  await admin(`/v1/admin/gift-rules/${purchase.rule_id}/resume`, post({ reason: 'Resume the launch rule' }));
+  await triggerEventStatement(f.env.DB, { key: 'order:o-2', kind: 'app_purchase', target: 'notes', userUuid: 'buyer-2', orderId: 'o-2' }).run();
+  await processTriggerEvents(f.env);
+  const gift = f.sqlite.prepare("SELECT gift_id, origin_ref, state FROM admin_gifts WHERE target_uuid='buyer-2'").get();
+  assert.deepEqual([gift.origin_ref, gift.state], ['order:o-2', 'fulfilled']);
+  // A fully refunded order withdraws the gifts it triggered.
+  assert.equal(await revokeOrderGifts(f.env, 'o-2'), 1);
+  assert.equal(f.sqlite.prepare('SELECT state FROM admin_gifts WHERE gift_id=?').get(gift.gift_id).state, 'revoked');
+  // Subscription rules: "first" ignores renewals, "every" counts each paid period.
+  f.sqlite.exec(`INSERT INTO subscription_plans (plan_id, app_id, plan_code, name, version, state, created_by, updated_by) VALUES ('plan-1','notes','plus','Plus',1,'active','admin','admin')`);
+  const first = await (await rule({ trigger_kind: 'subscription', trigger_target: 'plan-1', subscription_mode: 'first', max_deliveries: 10 })).json();
+  const every = await (await rule({ trigger_kind: 'subscription', trigger_target: 'plan-1', subscription_mode: 'every', max_deliveries: 10 })).json();
+  await triggerEventStatement(f.env.DB, { key: 'invoice:i-1', kind: 'subscription', target: 'plan-1', userUuid: 'sub-1', firstPayment: true }).run();
+  await triggerEventStatement(f.env.DB, { key: 'invoice:i-2', kind: 'subscription', target: 'plan-1', userUuid: 'sub-1', firstPayment: false }).run();
+  await processTriggerEvents(f.env);
+  const count = id => f.sqlite.prepare('SELECT count(*) AS n FROM gift_rule_deliveries WHERE rule_id=?').get(id).n;
+  assert.deepEqual([count(first.rule_id), count(every.rule_id)], [1, 2]);
+  // Raising the maximum of an ended rule leaves it paused until resumed.
+  const raised = await (await admin(`/v1/admin/gift-rules/${welcome.rule_id}`, post({ max_deliveries: 3, reason: 'More welcome gifts' }))).json();
+  assert.equal(raised.state, 'paused');
+  assert.equal((await admin(`/v1/admin/gift-rules/${welcome.rule_id}`, post({ max_deliveries: 1, reason: 'Too low' }))).status, 400, 'maximum cannot go below what was delivered');
+});

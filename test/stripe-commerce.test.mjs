@@ -13,6 +13,12 @@ function fixture() {
   for (const file of ['0001_billing_core.sql', '0002_stripe_events.sql', '0003_catalog.sql', '0005_checkout.sql', '0013_stripe_refund_ledger.sql', '0016_stripe_disputes.sql', '0017_admin_refund_requests.sql', '0028_receipts.sql']) {
     sqlite.exec(readFileSync(new URL('../migrations/' + file, import.meta.url), 'utf8'));
   }
+  // Gift tables (refunds revoke gifts an order triggered); statements for tables outside the subset are skipped.
+  for (const file of ['0018_operations_gifts_meters.sql', '0029_gift_library.sql', '0030_gift_revocation.sql', '0032_gift_rules.sql']) {
+    for (const statement of readFileSync(new URL('../migrations/' + file, import.meta.url), 'utf8').split(/;\s*\n/)) {
+      try { if (statement.trim()) sqlite.exec(statement); } catch (error) { if (!/no such table|already exists/.test(String(error.message))) throw error; }
+    }
+  }
   // V2.4 0020 adds columns to tables this subset fixture owns; statements for tables outside the subset are skipped.
   for (const statement of readFileSync(new URL('../migrations/0020_subscriptions_pricing_ai_models.sql', import.meta.url), 'utf8').split(/;\s*\n/)) {
     try { sqlite.exec(statement); } catch (error) { if (!/no such table/.test(String(error.message))) throw error; }

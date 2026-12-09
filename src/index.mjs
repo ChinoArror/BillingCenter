@@ -3,6 +3,7 @@ import { resumeAiAllowances } from './ai-allowance.mjs';
 import { receiveStripeWebhook } from './stripe/webhook.mjs';
 import { drainReceipts } from './receipts.mjs';
 import { retryRevocations } from './gift-revoke.mjs';
+import { processTriggerEvents } from './gift-rules.mjs';
 import { rejectIngress, resolveIngress } from './ingress.mjs';
 import { readCatalog } from './catalog.mjs';
 import { accountOrigin, accountPrincipal, accountRoute, billingAdminScopes, noStore, workspacePath } from './account-session.mjs';
@@ -40,7 +41,7 @@ const appAsset = /^\/app\/(?:assets\/[\w.-]+\.(?:js|css)|theme-init\.js|favicon\
 export default {
   async fetch(request, env, ctx) {
     const url = new URL(request.url);
-    if (url.protocol === 'https:' && url.host === signupBindingHost) return accountEventService(request, env);
+    if (url.protocol === 'https:' && url.host === signupBindingHost) return accountEventService(request, env, ctx);
     if (url.protocol === 'https:' && url.host === storageBindingHost && env.ENVIRONMENT !== 'production') return privateStorage(request, env);
     if (url.protocol === 'https:' && url.host === storageControlHost) return await storageControl(url.pathname,request,env) ?? rejectIngress();
     // Auth Center reads the public support contact through its Billing binding (same handler as the public route).
@@ -193,6 +194,7 @@ export default {
       await retryPendingGifts(env);
       await retryRevocations(env);
       await retryCodeDeliveries(env);
+      await processTriggerEvents(env);
       await runRetirementJobs(env);
       await resumeProvisioning(env);
       await resumePlanSync(env);
@@ -206,6 +208,7 @@ async function afterStripeEvent(env) {
     const stripe = stripeClient(env);
     await drainStripeInbox(env, stripe);
     await drainReceipts(env, stripe);
+    await processTriggerEvents(env);
   } catch { /* The scheduled run retries. */ }
 }
 async function health(env) {

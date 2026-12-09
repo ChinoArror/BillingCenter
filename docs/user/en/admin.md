@@ -39,6 +39,8 @@ From the details, **Send a gift** opens the gift form with this person already c
 
 **Saved gifts.** Under **Saved gifts**, create gifts you give often (for example a launch bonus) and use **Send** to give them in a few clicks. **Edit** saves a new version; gifts already given keep the version they were given with. **Archive** stops a saved gift from being sent until you restore it. Use **Days after it’s given** for expiries so every recipient gets the same validity.
 
+**Automatic gifts.** In **Send a gift**, choose **Automatically** under **How to give**, then **When**: **An App purchase** (a chosen lifetime App), **A new account** (within a few minutes of the account becoming active; accounts that existed before the feature went live are not included) or **A subscription payment** (a chosen plan; the first payment only or every paid period). Set **Maximum gifts** and optional start and end dates; automatic gifts always use a saved gift and give its current version. On the **Automatic** tab you can see how many were given and to whom, **Pause**, **Resume**, **Edit** (name, maximum, end date) or **End** it. Reaching the maximum ends it; raising the maximum later leaves it paused until you resume it. Each trigger gives the gift at most once.
+
 **Gift codes.** In **Send a gift**, choose **As codes** under **How to give**: set the **Number of codes** (up to 1000), an optional expiry and a **Label**. Codes always use a saved gift (contents you type are saved under a name). The **Codes** tab (also **Gift codes** in the menu) lists every batch; **View codes** shows each full code with copy, its status and who redeemed it, and **Export** downloads a CSV (code, status, created, redeemed). People redeem a code once on their **Redeem gift code** page; “days after it’s given” counts from that day. Codes are stored encrypted and administrators can view them at any time.
 
 **Revoke a gift.** Select **Revoke** on a gift in **Sent**. Billing first shows what happens now: App access from that gift ends (access from a purchase or another gift stays), unused AI credits and meter units are withdrawn, unused reset cards are cancelled and the storage grant ends; what the person already used stays used, and a usage reset can’t be undone. Add an audit reason and confirm (a recent sign-in is required). For a send to several people you can revoke it for everyone. On the **Codes** tab, **Revoke** disables a batch’s unused codes and withdraws the gifts of redeemed ones; you can also revoke a single code. The person sees a notice in Billing. If revoking storage leaves them over their limit, new uploads are blocked until they are under it; nothing is deleted.
@@ -70,14 +72,13 @@ Some refunds ask you to confirm your identity again with Aryuki Account before t
 ## Extras with a purchase, AI plans and storage {#extras-and-plans}
 
 ### Give extras with a lifetime App {#purchase-extras}
-Billing doesn't add extras to a lifetime purchase automatically yet. Until it does, give them as a gift once the purchase is paid:
+Give the extras automatically with every purchase of the App:
 
-1. Open **Orders** and confirm the order shows **Paid** (Transactions shows the same to the customer).
-2. Open **Gifts** › **Send a gift** and choose the buyer as **Recipient**.
-3. Under **What to give**, add what comes with the App: **Storage** (amount and **Storage until**), **AI credits** (amount and **Credits expire on**) or reset cards.
-4. Use an audit reason that names the order, for example “Launch bonus with order 1234”, then send.
+1. Open **Gifts** › **Send a gift** and choose **What to give**: for example **Extra storage** (amount and **Until**, such as 365 days after it’s given) and **Extra AI credits**.
+2. Under **How to give**, choose **Automatically**, set **When** to **An App purchase**, choose the **App**, and set **Maximum gifts** (and optional dates).
+3. Review, name the saved gift, add an audit reason and select **Turn on**.
 
-A refund doesn't remove these gifts automatically. When you refund such an order, also review the gifts you sent with it. Products with included extras, granted with the payment and reversed by a full refund, are planned.
+Each paid purchase of that App then gives the extras once, right after Stripe confirms the payment. A **full refund** of the order withdraws them (unused amounts are reclaimed; what was used stays used). Manage it on the **Automatic** tab: pause, resume, raise the maximum or end it. Products sold only as a gift (for example a storage pack) are a separate, upcoming option.
 
 ### Sell a subscription with an AI allowance {#ai-plan}
 Subscription plans belong to an App that uses the subscription access model. Before you start, make sure an AI alias is enabled ([Set up and test AI](#ai-setup)).

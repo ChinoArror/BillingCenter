@@ -1,5 +1,6 @@
 // Per-App subscription offerings (owner decision 2026-12-06): administrators configure plans, monthly
 import { recordInvoiceReceipt } from './receipts.mjs';
+import { triggerEventStatement } from './gift-rules.mjs';
 // and annual prices, entitlement rules and policies for each subscription-model App in AdminDash.
 // Billing stays the price authority; Stripe Products/Prices are projections created through durable,
 // idempotent calls. Access is granted once per paid invoice line, never from a return URL.
@@ -417,6 +418,9 @@ async function grantInvoice(env, stripe, invoiceId) {
       SELECT 1 FROM subscription_invoice_grants g WHERE g.stripe_subscription_id=?) THEN 'fulfilled' ELSE 'manual_review' END, updated_at=?
     WHERE order_id=?`).bind(subscriptionId, now, order.order_id).run();
   await recordInvoiceReceipt(env, invoice, order);
+  // Automatic gifts for subscriptions: every paid period, flagged when it is the first payment.
+  await triggerEventStatement(env.DB, { key: 'invoice:' + invoice.id, kind: 'subscription', target: order.plan_id, userUuid: order.user_uuid,
+    firstPayment: invoice.billing_reason === 'subscription_create' }).run();
   // A paid period (first payment or renewal) extends or starts the allowance; duplicate events change nothing.
   await syncAiAllowance(env, order.user_uuid);
 }

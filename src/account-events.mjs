@@ -1,10 +1,14 @@
-// Private Service Binding from AuthCenter (host billing-signup.internal, SIGNUP_GIFT_SERVICE_TOKEN). The legacy sign-up gift
-// endpoints were removed with the old gift code system; account events for automatic gifts are added in Phase 1 step 4.
-import { apiError } from './account-session.mjs';
+// Private Service Binding from AuthCenter (host billing-signup.internal, SIGNUP_GIFT_SERVICE_TOKEN).
+//   POST /account-created  { accounts: [{ user_uuid }] }  new active accounts (sent once each by AuthCenter's scheduled
+//   job); each becomes a 'registration' trigger event for automatic gifts.
+import { apiError, noStore } from './account-session.mjs';
+import { readJsonBody } from './json-body.mjs';
+import { processTriggerEvents, triggerEventStatement } from './gift-rules.mjs';
 
 export const signupBindingHost = 'billing-signup.internal';
 const encoder = new TextEncoder();
 const digest = async value => new Uint8Array(await crypto.subtle.digest('SHA-256', encoder.encode(value)));
+const userPattern = /^[A-Za-z0-9_-]{1,128}$/;
 
 export async function serviceAuthenticated(request, env) {
   const key = env.SIGNUP_GIFT_SERVICE_TOKEN;
@@ -14,7 +18,15 @@ export async function serviceAuthenticated(request, env) {
   return a.reduce((difference, byte, index) => difference | (byte ^ b[index]), 0) === 0;
 }
 
-export async function accountEventService(request, env) {
+export async function accountEventService(request, env, ctx) {
   if (request.method !== 'POST' || !await serviceAuthenticated(request, env)) return apiError('not_found', 404);
-  return apiError('not_found', 404);
+  if (new URL(request.url).pathname !== '/account-created') return apiError('not_found', 404);
+  const body = await readJsonBody(request, 16384);
+  const accounts = Array.isArray(body?.accounts) ? body.accounts : null;
+  if (!accounts || accounts.length > 100 || !accounts.every(item => typeof item?.user_uuid === 'string' && userPattern.test(item.user_uuid) && item.user_uuid !== 'admin')) {
+    return apiError('invalid_account_events', 400);
+  }
+  if (accounts.length) await env.DB.batch(accounts.map(item => triggerEventStatement(env.DB, { key: 'registration:' + item.user_uuid, kind: 'registration', userUuid: item.user_uuid })));
+  ctx?.waitUntil?.(processTriggerEvents(env).catch(() => {}));
+  return Response.json({ recorded: accounts.length }, { headers: noStore });
 }

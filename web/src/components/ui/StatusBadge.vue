@@ -12,7 +12,7 @@ const map: Record<string, [string, string]> = {
   incomplete: ['Awaiting payment', 'warning'], draft: ['Draft', 'neutral'], paused: ['Paused', 'neutral'], disabled: ['Disabled', 'neutral'], scheduled: ['Scheduled', 'info'],
   unknown: ['Unknown', 'warning'], held: ['Held', 'warning'], complete: ['Complete', 'neutral'], used: ['Used', 'neutral'], redeemed: ['Used', 'neutral'],
   failed: ['Failed', 'danger'], expired: ['Expired', 'neutral'], canceled: ['Cancelled', 'neutral'], cancelled: ['Cancelled', 'neutral'], refunded: ['Refunded', 'neutral'],
-  revoked: ['Revoked', 'danger'], revoking: ['Revoking', 'warning'], retired: ['Retired', 'neutral'], fail: ['Failed', 'danger'], archived: ['Archived', 'neutral'], deleted: ['Deleted', 'neutral'],
+  revoked: ['Revoked', 'danger'], revoking: ['Revoking', 'warning'], ended: ['Ended', 'neutral'], retired: ['Retired', 'neutral'], fail: ['Failed', 'danger'], archived: ['Archived', 'neutral'], deleted: ['Deleted', 'neutral'],
   pending_retirement: ['Delisted (restorable)', 'warning'], retirement_executing: ['Retiring', 'warning'], retirement_unknown: ['Retirement needs review', 'danger'],
   no_op: ['No change', 'neutral'], not_synced: ['Not synced', 'neutral'], configuration_required: ['Setup required', 'warning'], reconciliation_required: ['Needs reconciliation', 'danger'],
   trialing: ['Trial', 'info'], won: ['Won', 'success'], lost: ['Lost', 'danger'], needs_response: ['Needs response', 'danger'], under_review: ['Under review', 'warning'],
