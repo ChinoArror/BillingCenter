@@ -14,7 +14,7 @@ function fixture() {
     sqlite.exec(readFileSync(new URL('../migrations/' + file, import.meta.url), 'utf8'));
   }
   // Gift tables (refunds revoke gifts an order triggered); statements for tables outside the subset are skipped.
-  for (const file of ['0018_operations_gifts_meters.sql', '0029_gift_library.sql', '0030_gift_revocation.sql', '0032_gift_rules.sql', '0033_custom_products.sql', '0034_account_criteria.sql']) {
+  for (const file of ['0018_operations_gifts_meters.sql', '0029_gift_library.sql', '0030_gift_revocation.sql', '0032_gift_rules.sql', '0033_custom_products.sql', '0034_account_criteria.sql', '0035_credit_topup.sql']) {
     for (const statement of readFileSync(new URL('../migrations/' + file, import.meta.url), 'utf8').split(/;\s*\n/)) {
       try { if (statement.trim()) sqlite.exec(statement); } catch (error) { if (!/no such table|already exists/.test(String(error.message))) throw error; }
     }
@@ -242,4 +242,77 @@ test('a custom product sells a saved gift: the paid order gives the gift (no App
   assert.equal(f.sqlite.prepare("SELECT count(*) AS n FROM admin_gifts WHERE source='gift_product'").get().n, 1);
   assert.equal(await revokeOrderGifts(f.env, order.order_id), 1);
   assert.equal(f.sqlite.prepare("SELECT count(*) AS n FROM app_entitlements WHERE user_uuid='user-a' AND revoked_at IS NULL").get().n, 0);
+});
+
+test('AI credit top-up: hidden until the owner sets a rate, amount within HKD 30-500, Stripe gets a session price, credits granted once for a year, not refundable without an override', async () => {
+  const f = fixture();
+  const { creditTopupAdmin, topupOffer, deliverTopup } = await import('../src/credit-topup.mjs');
+  f.sqlite.exec('CREATE TABLE IF NOT EXISTS quota_projection_subjects (user_uuid TEXT PRIMARY KEY, updated_at INTEGER, reconcile_at INTEGER)');
+  f.sqlite.exec('CREATE TABLE IF NOT EXISTS billing_admin_audit (id TEXT PRIMARY KEY, actor TEXT, action TEXT, subject TEXT, target TEXT, reason TEXT, detail_json TEXT, created_at INTEGER DEFAULT (unixepoch()))');
+  const calls = [];
+  f.env.USER_QUOTA = { idFromName: name => name, get: name => ({ async fetch(request) {
+    const body = JSON.parse(await request.text()); calls.push({ user: name, route: new URL(request.url).pathname.slice(1), body });
+    return Response.json({ ok: true, revoked: body.id ? 1 : 0 });
+  } }) };
+  let created = 0;
+  f.stripe.findProduct = async () => null;
+  f.stripe.createProduct = async id => { created++; return { id: 'prod_topup', metadata: { aryuki_product_id: id } }; };
+  const realCreate = f.stripe.createSession;
+  let sentLine;
+  f.stripe.createSession = async (order, origin) => {
+    sentLine = { amount: order.unit_amount, product: order.stripe_price_id, credits: order.topup_credits };
+    const session = await realCreate(order, origin);
+    session.amount_total = order.unit_amount;
+    session.line_items.data[0].price = { id: 'price_session', product: order.stripe_price_id, unit_amount: order.unit_amount, currency: 'hkd' };
+    return session;
+  };
+  const admin = body => creditTopupAdmin(new Request('https://billing.example/v1/admin/credit-topup', { method: body ? 'POST' : 'GET', headers: { 'content-type': 'application/json' }, body: body ? JSON.stringify(body) : undefined }),
+    f.env, { userUuid: 'owner' }, f.stripe);
+  const buy = (amount, operation) => startCheckout(f.env, f.stripe, 'user-a', { topup_amount: amount, operation_id: operation, quantity: 1 }, 'https://billing.example.invalid');
+  // Off by default: no offer, no checkout.
+  assert.equal(await topupOffer(f.env), null);
+  assert.equal((await buy(100, 'topup-operation-0')).status, 409);
+  assert.equal((await admin({ enabled: true, reason: 'Launch top-up' })).status, 400, 'a rate is required to turn it on');
+  assert.equal((await admin({ enabled: true, credits_per_hkd: 0, reason: 'Launch top-up' })).status, 400);
+  const onResponse = await admin({ enabled: true, credits_per_hkd: 10, reason: 'Launch top-up' });
+  const on = await onResponse.json();
+  if (onResponse.status !== 200) console.log('enable failed', onResponse.status, JSON.stringify(on));
+  assert.deepEqual([on.enabled, on.credits_per_hkd, on.stripe, on.live], [true, 10, 'ready', true]);
+  await admin({ enabled: true, credits_per_hkd: 10, reason: 'Again' });
+  assert.equal(created, 1, 'the Stripe product is created once');
+  assert.deepEqual(await topupOffer(f.env), { currency: 'hkd', min: 30, max: 500, credits_per_hkd: 10, validity_days: 365 });
+  assert.equal(f.sqlite.prepare("SELECT count(*) AS n FROM billing_admin_audit WHERE action='credit_topup.update'").get().n, 2);
+  // Amount bounds: whole dollars from 30 to 500.
+  for (const amount of [29, 501, 30.5, '100']) assert.equal((await buy(amount, 'topup-bad-' + String(amount).replace('.', '-'))).status, 400, 'amount ' + amount);
+  const started = await buy(120, 'topup-operation-1');
+  assert.equal(started.status, 200);
+  assert.deepEqual(sentLine, { amount: 12000, product: 'prod_topup', credits: 1200 }, 'Stripe gets HK$120 on the top-up product; 1,200 credits quoted');
+  const order = f.sqlite.prepare("SELECT order_id, unit_amount, topup_credits, topup_rate, app_id FROM orders WHERE operation_id='topup-operation-1'").get();
+  assert.deepEqual([order.unit_amount, order.topup_credits, order.topup_rate, order.app_id], [12000, 1200, 10, 'billing']);
+  // A second top-up while this one is unpaid points back to it.
+  const second = await buy(50, 'topup-operation-2');
+  assert.equal(second.status, 409);
+  assert.equal((await second.json()).code, 'checkout_in_progress');
+  // Paid: credits granted once, valid one year; the receipt names the credits.
+  f.session().status = 'complete'; f.session().payment_status = 'paid';
+  await f.settle(); await f.settle();
+  assert.equal(await deliverTopup(f.env, order.order_id), false, 'already fulfilled');
+  const grants = calls.filter(call => call.route === 'credits');
+  assert.equal(grants.length, 1);
+  assert.deepEqual([grants[0].user, grants[0].body.id, grants[0].body.units], ['user-a', 'topup:' + order.order_id, 1200]);
+  const paid = f.sqlite.prepare('SELECT payment_status, fulfillment_status, updated_at FROM orders WHERE order_id=?').get(order.order_id);
+  assert.deepEqual([paid.payment_status, paid.fulfillment_status], ['paid', 'fulfilled']);
+  assert.ok(Math.abs(grants[0].body.expires_at - (Math.floor(Date.now() / 1000) + 365 * 86400)) < 120, 'expires a year after payment');
+  assert.match(f.sqlite.prepare('SELECT item FROM billing_receipts WHERE reference=?').get(order.order_id).item, /AI credits top-up \(1200 credits\)/);
+  // Not refundable unless an administrator overrides it on purpose.
+  const refund = await requestRefund(f.env, f.stripe, 'owner', { order_id: order.order_id, operation_id: crypto.randomUUID(), amount: 12000, reason: 'Customer asked', confirm: true });
+  assert.equal(refund.status, 409);
+  assert.equal((await refund.json()).code, 'topup_not_refundable');
+  // A full refund withdraws what is left of the credits.
+  const { revokeTopupCredits } = await import('../src/credit-topup.mjs');
+  await revokeTopupCredits(f.env, order.order_id);
+  assert.deepEqual(calls.filter(call => call.route === 'credits-revoke').map(call => call.body.id), ['topup:' + order.order_id]);
+  // Turning it off hides the offer and stops an unpaid session from being continued.
+  await admin({ enabled: false, credits_per_hkd: 10, reason: 'Pause top-up' });
+  assert.equal(await topupOffer(f.env), null);
 });

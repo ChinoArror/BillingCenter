@@ -52,7 +52,12 @@ test('login URLs build top-level BFF return_to paths safely', () => {
 });
 
 test('billing API parsers validate live shapes and sanitize unsafe URLs', () => {
-  assert.deepEqual(parseCatalogResponse({ items: [] }), { items: [] });
+  assert.deepEqual(parseCatalogResponse({ items: [] }), { items: [], topup: null });
+  // The credit top-up offer is read only when it is complete and sensible.
+  assert.deepEqual(parseCatalogResponse({ items: [], topup: { currency: 'hkd', min: 30, max: 500, credits_per_hkd: 10, validity_days: 365 } }).topup,
+    { currency: 'hkd', min: 30, max: 500, creditsPerHkd: 10, validityDays: 365 });
+  assert.equal(parseCatalogResponse({ items: [], topup: { currency: 'hkd', min: 600, max: 500, credits_per_hkd: 10, validity_days: 365 } }).topup, null);
+  assert.equal(parseCatalogResponse({ items: [], topup: { currency: 'hkd', min: 30, max: 500, credits_per_hkd: 0.5, validity_days: 365 } }).topup, null);
   assert.equal(parseCatalogResponse({ nope: true }), null);
 
   const catalog = parseCatalogResponse({

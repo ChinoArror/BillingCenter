@@ -1,6 +1,7 @@
 import { apiError, noStore } from '../account-session.mjs';
 import { requireBillingAdmin } from '../admin.mjs';
 import { revokeOrderGifts } from '../gift-rules.mjs';
+import { revokeTopupCredits } from '../credit-topup.mjs';
 
 const refundId = /^re_[A-Za-z0-9_]{1,125}$/;
 const chargeId = /^ch_[A-Za-z0-9_]{1,125}$/;
@@ -80,7 +81,11 @@ export async function settleRefundEvent(env, stripe, event) {
   ]);
   // A full refund also withdraws the gifts this order triggered (unused amounts reclaimed; what was used stays used).
   const refunded = await db.prepare(`SELECT COALESCE(SUM(amount),0) AS total FROM stripe_refunds WHERE order_id=? AND status='succeeded'`).bind(id).first();
-  if (refunded?.total === total) await revokeOrderGifts(env, id);
+  if (refunded?.total === total) {
+    await revokeOrderGifts(env, id);
+    // A credit top-up (refunded only by an administrator's override): what is left of its credits is withdrawn.
+    await revokeTopupCredits(env, id);
+  }
 }
 
 export async function listRefunds(request, env, ingress) {

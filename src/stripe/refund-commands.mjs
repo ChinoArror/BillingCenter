@@ -40,6 +40,9 @@ export async function requestRefund(env,stripe,actor,body) {
   const db=env.DB;
   const saved=await read(db,operation);
   if (saved) return existing(saved);
+  // AI credit top-ups are not refundable; an administrator may override that on purpose (recorded with the reason).
+  const topup=await db.prepare('SELECT topup_credits FROM orders WHERE order_id=?').bind(order).first();
+  if (topup?.topup_credits && body.override_non_refundable!==true) return apiError('topup_not_refundable',409);
   const entered=await db.prepare(`INSERT INTO admin_refund_requests(operation_id,order_id,actor,reason,amount,status,retry_at)
     SELECT ?,o.order_id,?,?,?,'dispatching',unixepoch()+60 FROM orders o
     WHERE o.order_id=? AND o.stripe_account=? AND o.stripe_mode=? AND o.payment_status='paid'

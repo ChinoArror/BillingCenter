@@ -57,9 +57,14 @@ export function stripeClient(env) {
           success_url: publicOrigin + '/user/' + encodeURIComponent(order.user_uuid) + '/transactions?checkout=done&order=' + order.order_id, cancel_url: publicOrigin + '/store?checkout=canceled',
         }, 'aryuki-subscription-checkout-v1-' + order.order_id);
       }
+      // A credit top-up has no stored price: Stripe gets one for this session on the top-up product (kept in stripe_price_id).
+      const line = order.topup_credits ? {
+        'line_items[0][price_data][currency]': order.currency, 'line_items[0][price_data][unit_amount]': String(order.unit_amount),
+        'line_items[0][price_data][product]': order.stripe_price_id,
+      } : { 'line_items[0][price]': order.stripe_price_id };
       return send('checkout/sessions', {
         mode: 'payment', customer: order.stripe_customer_id, client_reference_id: order.order_id,
-        'line_items[0][price]': order.stripe_price_id, 'line_items[0][quantity]': String(order.quantity),
+        ...line, 'line_items[0][quantity]': String(order.quantity),
         'metadata[aryuki_service]': 'billing', 'metadata[aryuki_order_id]': order.order_id,
         'payment_intent_data[metadata][aryuki_service]': 'billing', 'payment_intent_data[metadata][aryuki_order_id]': order.order_id,
         'adaptive_pricing[enabled]': 'false',

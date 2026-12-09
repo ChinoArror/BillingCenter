@@ -50,8 +50,18 @@ export interface CatalogItem {
   includes: import('./gift-parts').GiftPart[] | null;
 }
 
+/** The AI credit top-up offer: the customer chooses a whole-dollar amount in [min, max]; credits = amount x creditsPerHkd. */
+export interface TopupOffer {
+  currency: string;
+  min: number;
+  max: number;
+  creditsPerHkd: number;
+  validityDays: number;
+}
+
 export interface CatalogResponse {
   items: CatalogItem[];
+  topup?: TopupOffer | null;
 }
 
 /** Aspect ratios an administrator can choose for store images. */
@@ -226,7 +236,9 @@ export interface OrdersResponse {
 }
 
 export interface CheckoutSessionRequest {
-  price_code: string;
+  /** A product price, or topup_amount (HKD, whole dollars) for an AI credit top-up. */
+  price_code?: string;
+  topup_amount?: number;
   quantity: number;
   operation_id: string;
 }

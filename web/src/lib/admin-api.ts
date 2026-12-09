@@ -49,6 +49,11 @@ const messages: Record<string, string> = {
   too_many_rule_criteria: 'Use up to 100 domains and 200 email addresses.',
   invalid_rule_domain: 'One of the domains isn’t valid. Use a form like example.com.',
   invalid_rule_email: 'One of the email addresses isn’t valid.',
+  topup_rate_required: 'Set the credits per HK$1 before turning the top-up on.',
+  invalid_topup_rate: 'Enter a whole number of credits from 1 to 1,000,000.',
+  invalid_topup_settings: 'Those settings aren’t valid.',
+  stripe_not_configured: 'Stripe is not configured for Billing.',
+  topup_not_refundable: 'Top-ups are not refundable. Tick the override to refund this one on purpose.',
 };
 
 export function describeError(code: string): string {

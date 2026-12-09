@@ -26,7 +26,8 @@ export function formatPaidAt(epochSeconds) {
 export function orderReceiptStatement(db, orderId, extraEmail, paidAt = now()) {
   return db.prepare(`INSERT INTO billing_receipts (receipt_id,user_uuid,order_kind,item,currency,amount,paid_at,reference,stripe_payment_intent,
       extra_email,next_attempt_at,created_at)
-    SELECT 'order:' || o.order_id, o.user_uuid, o.order_kind, COALESCE((SELECT name FROM products p WHERE p.product_id = o.product_id), 'Purchase'),
+    SELECT 'order:' || o.order_id, o.user_uuid, o.order_kind, CASE WHEN o.topup_credits IS NOT NULL THEN 'AI credits top-up (' || o.topup_credits || ' credits)'
+      ELSE COALESCE((SELECT name FROM products p WHERE p.product_id = o.product_id), 'Purchase') END,
       o.currency, o.unit_amount * o.quantity, ?, o.order_id, o.stripe_payment_intent_id, ?, ?, ?
     FROM orders o WHERE o.order_id = ? AND o.payment_status = 'paid' AND o.order_kind = 'lifetime'
     ON CONFLICT(receipt_id) DO NOTHING`).bind(paidAt, cleanEmail(extraEmail), paidAt, paidAt, orderId);

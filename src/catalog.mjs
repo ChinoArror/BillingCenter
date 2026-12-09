@@ -1,5 +1,6 @@
 import { presentation } from './catalog-presentation.mjs';
 import { checkoutCurrency } from './stripe/currency.mjs';
+import { topupOffer } from './credit-topup.mjs';
 
 const headers = { 'cache-control': 'no-store' };
 
@@ -40,7 +41,8 @@ export async function readCatalog(env, productId = null) {
       return revision ? { ...offer, name: listing.title || offer.name, description: listing.summary || offer.description,
         listing_image_url: listing.image_url, listing_image_ratio: listing.image_ratio ?? '16:9', listing_badge: listing.badge, detail_available: detail.visible } : offer;
     });
-    return Response.json({ items }, { headers });
+    // The AI credit top-up (customer-chosen amount) is offered next to the products while the owner has it on.
+    return Response.json({ items, topup: await topupOffer(env) }, { headers });
   } catch {
     return Response.json({ code: 'catalog_unavailable' }, { status: 503, headers });
   }

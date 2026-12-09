@@ -5,6 +5,7 @@ import { drainReceipts } from './receipts.mjs';
 import { retryRevocations } from './gift-revoke.mjs';
 import { processTriggerEvents } from './gift-rules.mjs';
 import { retryBundleDeliveries } from './gift-products.mjs';
+import { retryTopupDeliveries } from './credit-topup.mjs';
 import { rejectIngress, resolveIngress } from './ingress.mjs';
 import { readCatalog } from './catalog.mjs';
 import { accountOrigin, accountPrincipal, accountRoute, billingAdminScopes, noStore, workspacePath } from './account-session.mjs';
@@ -197,6 +198,7 @@ export default {
       await retryCodeDeliveries(env);
       await processTriggerEvents(env);
       await retryBundleDeliveries(env);
+      await retryTopupDeliveries(env);
       await runRetirementJobs(env);
       await resumeProvisioning(env);
       await resumePlanSync(env);

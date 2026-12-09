@@ -5,6 +5,7 @@ import { checkoutCurrency } from './currency.mjs';
 import { accountEmail, drainReceipts, orderReceiptStatement } from '../receipts.mjs';
 import { triggerEventStatement } from '../gift-rules.mjs';
 import { deliverBundle } from '../gift-products.mjs';
+import { deliverTopup, TOPUP_MAX, TOPUP_MIN, TOPUP_PRODUCT } from '../credit-topup.mjs';
 
 const validCode = /^[A-Za-z0-9_-]{1,128}$/;
 const validOperation = /^[A-Za-z0-9_-]{12,128}$/;
@@ -25,11 +26,16 @@ const eligibleBundle = `p.kind = 'gift_bundle' AND p.state = 'live' AND p.sale_e
   AND EXISTS (SELECT 1 FROM custom_products cp JOIN gift_templates t ON t.template_id = cp.gift_template_id WHERE cp.product_id = p.product_id AND t.state = 'active')`;
 const activeSubscription = `SELECT 1 FROM subscriptions s WHERE s.user_uuid = ? AND s.app_id = p.app_id
   AND s.status IN ('active','trialing','past_due','incomplete')`;
-const purchasable = `EXISTS (SELECT 1 FROM prices r JOIN products p ON p.product_id = r.product_id
+// Credit top-ups have no stored price (Stripe gets one per session): on sale while the offer is on and the order's
+// Stripe Product (kept in stripe_price_id for top-ups) is still the top-up product's.
+const topupPurchasable = `(orders.topup_credits IS NOT NULL AND EXISTS (SELECT 1 FROM products p JOIN credit_topup_settings s ON s.singleton = 1
+  WHERE p.product_id = orders.product_id AND p.kind = 'credit_topup' AND p.state = 'live' AND p.sale_enabled = 1 AND s.enabled = 1
+  AND p.stripe_product_id = orders.stripe_price_id AND p.stripe_account = orders.stripe_account AND p.stripe_mode = orders.stripe_mode))`;
+const purchasable = `(${topupPurchasable} OR (orders.topup_credits IS NULL AND EXISTS (SELECT 1 FROM prices r JOIN products p ON p.product_id = r.product_id
   JOIN registered_apps a ON a.app_id = p.app_id WHERE r.price_code = orders.price_code AND r.version = orders.price_version
   AND r.stripe_account = orders.stripe_account AND r.stripe_mode = orders.stripe_mode
   AND p.product_id = orders.product_id AND p.generation = orders.product_generation
-  AND ((orders.order_kind = 'lifetime' AND (${eligible} OR ${eligibleBundle})) OR (orders.order_kind = 'subscription' AND ${eligibleSubscription})))`;
+  AND ((orders.order_kind = 'lifetime' AND (${eligible} OR ${eligibleBundle})) OR (orders.order_kind = 'subscription' AND ${eligibleSubscription})))))`;
 const json = value => Response.json(value, { headers: noStore });
 const now = () => Math.floor(Date.now() / 1000);
 
@@ -94,8 +100,13 @@ function hasQuote(item, order) {
 
 function hasOrderLine(item,order) {
   const lines=item.line_items;
-  return lines && !lines.has_more && lines.data?.length===1 && lines.data[0].price?.id===order.stripe_price_id
-    && lines.data[0].quantity===order.quantity;
+  if (!lines || lines.has_more || lines.data?.length!==1 || lines.data[0].quantity!==order.quantity) return false;
+  const price=lines.data[0].price;
+  // A top-up's price is created for the session: it must be on the top-up product, for the quoted amount.
+  if (order.topup_credits!==null && order.topup_credits!==undefined) {
+    return price?.product===order.stripe_price_id && price.unit_amount===order.unit_amount && price.currency===order.currency;
+  }
+  return price?.id===order.stripe_price_id;
 }
 
 function hostedUrl(value) {
@@ -122,6 +133,7 @@ export async function startCheckout(env, stripe, userUuid, input, publicOrigin) 
   if (!stripe || env.STRIPE_CHECKOUT_ENABLED !== 'true' || (env.ENVIRONMENT === 'production' && !env.STRIPE_WEBHOOK_SECRET)) {
     return apiError('checkout_unavailable', 503);
   }
+  if (input?.topup_amount !== undefined) return startTopup(env, stripe, userUuid, input, publicOrigin);
   const { price_code: priceCode, operation_id: operation, quantity } = input ?? {};
   if (typeof priceCode !== 'string' || !validCode.test(priceCode) || typeof operation !== 'string'
       || !validOperation.test(operation) || quantity !== 1) return apiError('invalid_checkout_request', 400);
@@ -154,6 +166,42 @@ export async function startCheckout(env, stripe, userUuid, input, publicOrigin) 
         OR (r.billing_interval IS NULL AND ${eligibleBundle}))
     ON CONFLICT DO NOTHING`)
     .bind(orderId, userUuid, operation, fingerprint, timestamp, timestamp, priceCode, env.STRIPE_ACCOUNT_ID, env.STRIPE_WEBHOOK_MODE, userUuid, userUuid).run();
+  return dispatchOrder(env, stripe, userUuid, operation, fingerprint, publicOrigin);
+}
+
+/**
+ * AI credit top-up: the customer's amount (HKD, whole dollars) within the owner's range; credits = amount x the rate
+ * now in force, recorded on the order. Same order lifecycle as other one-time purchases from here on.
+ */
+async function startTopup(env, stripe, userUuid, input, publicOrigin) {
+  const { topup_amount: amount, operation_id: operation, quantity } = input;
+  if (!Number.isSafeInteger(amount) || amount < TOPUP_MIN || amount > TOPUP_MAX || typeof operation !== 'string'
+      || !validOperation.test(operation) || quantity !== 1) return apiError('invalid_topup_amount', 400);
+  const db = env.DB;
+  if (!await orderByOperation(env, userUuid, operation)) {
+    const started = await db.prepare(`SELECT o.order_id FROM orders o WHERE o.user_uuid = ? AND o.stripe_account = ? AND o.stripe_mode = ?
+      AND o.app_id = 'billing' AND ${unsettled} ORDER BY o.created_at DESC LIMIT 1`).bind(userUuid, env.STRIPE_ACCOUNT_ID, env.STRIPE_WEBHOOK_MODE).first();
+    if (started) return Response.json({ code: 'checkout_in_progress', order_id: started.order_id }, { status: 409, headers: noStore });
+  }
+  const fingerprint = JSON.stringify(['topup', amount, publicOrigin]);
+  const timestamp = now();
+  await db.prepare(`INSERT INTO orders (order_id, stripe_account, stripe_mode, user_uuid, operation_id, request_fingerprint,
+    product_id, product_generation, price_code, price_version, stripe_price_id, app_id, quantity, currency, unit_amount,
+    checkout_state, created_at, updated_at, order_kind, topup_credits, topup_rate)
+    SELECT ?, p.stripe_account, p.stripe_mode, ?, ?, ?, p.product_id, p.generation, ?, 1, p.stripe_product_id, 'billing', 1, ?, ?,
+      'pending', ?, ?, 'lifetime', ? * s.credits_per_hkd, s.credits_per_hkd
+    FROM products p JOIN credit_topup_settings s ON s.singleton = 1
+    WHERE p.product_id = ? AND p.kind = 'credit_topup' AND p.state = 'live' AND p.sale_enabled = 1 AND s.enabled = 1 AND s.credits_per_hkd IS NOT NULL
+      AND p.stripe_account = ? AND p.stripe_mode = ?
+    ON CONFLICT DO NOTHING`)
+    .bind(crypto.randomUUID(), userUuid, operation, fingerprint, TOPUP_PRODUCT, checkoutCurrency, amount * 100, timestamp, timestamp, amount,
+      TOPUP_PRODUCT, env.STRIPE_ACCOUNT_ID, env.STRIPE_WEBHOOK_MODE).run();
+  return dispatchOrder(env, stripe, userUuid, operation, fingerprint, publicOrigin);
+}
+
+/** Opens Stripe Checkout for the order recorded under this operation (or returns the session already open). */
+async function dispatchOrder(env, stripe, userUuid, operation, fingerprint, publicOrigin) {
+  const db = env.DB;
   const order = await orderByOperation(env, userUuid, operation);
   if (!order) return apiError('offer_unavailable', 409);
   if (order.request_fingerprint !== fingerprint) return apiError('idempotency_conflict', 409);
@@ -229,6 +277,18 @@ export async function settleCheckoutEvent(env, stripe, event) {
   if (!hasQuote(session, order) || !/^pi_[A-Za-z0-9_]{1,125}$/.test(paymentIntent ?? '')
       || (order.stripe_payment_intent_id && order.stripe_payment_intent_id !== paymentIntent)
       || !hasOrderLine(session,order)) throw new Error('Unexpected Checkout settlement totals');
+  if (order.topup_credits !== null && order.topup_credits !== undefined) {
+    // A credit top-up: record the payment and the receipt, then grant the credits (no App access, no gift trigger).
+    await db.batch([
+      db.prepare(`UPDATE orders SET stripe_session_id = ?, stripe_payment_intent_id = ?, checkout_state = 'complete', checkout_url = NULL,
+        payment_status = 'paid', updated_at = ? WHERE order_id = ? AND (stripe_session_id IS NULL OR stripe_session_id = ?)
+          AND (stripe_payment_intent_id IS NULL OR stripe_payment_intent_id = ?)`)
+        .bind(session.id, paymentIntent, now(), orderId, session.id, paymentIntent),
+      orderReceiptStatement(db, orderId, session.customer_details?.email),
+    ]);
+    try { await deliverTopup(env, orderId); } catch { /* The scheduled run retries the delivery. */ }
+    return;
+  }
   if (order.gift_template_id) {
     // A custom product: record the payment (no App access), the receipt and the trigger, then give its saved gift.
     await db.batch([
@@ -476,7 +536,7 @@ export async function commerceRoute(path, request, env, ingress) {
           WHEN refund_pending THEN 'refund_pending' WHEN refunded_amount > 0 THEN 'partially_refunded'
           WHEN fulfillment_status = 'fulfilled' THEN 'fulfilled' WHEN fulfillment_status = 'manual_review' THEN 'review'
           WHEN payment_status <> 'unpaid' THEN payment_status ELSE checkout_state END AS status, created_at,
-          app_id, order_kind, product_name, checkout_state, payment_status
+          app_id, order_kind, product_name, checkout_state, payment_status, topup_credits
         FROM (SELECT o.*, (SELECT name FROM products p WHERE p.product_id=o.product_id) AS product_name,
           (SELECT COALESCE(SUM(amount),0) FROM stripe_refunds WHERE order_id=o.order_id AND status='succeeded') AS refunded_amount,
           EXISTS(SELECT 1 FROM stripe_refunds WHERE order_id=o.order_id AND status IN ('requires_action','pending')) AS refund_pending

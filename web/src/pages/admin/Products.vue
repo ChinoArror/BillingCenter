@@ -14,6 +14,7 @@ import UiField from '../../components/ui/UiField.vue';
 import UiSelect from '../../components/ui/UiSelect.vue';
 import ProductDetailBody from '../../components/ProductDetailBody.vue';
 import UiModal from '../../components/ui/UiModal.vue';
+import TopupSettingsPanel from '../../components/TopupSettingsPanel.vue';
 import { adminGet, adminSend, describeError } from '../../lib/admin-api';
 import { askReason } from '../../lib/confirm';
 import { hasScope } from '../../lib/session';
@@ -131,6 +132,7 @@ onMounted(async () => {
   <PageHeader title="Products" description="How each product appears in the store: card text, images and the optional detail page. Prices and availability are set under Prices and Subscription plans.">
     <a class="btn btn-secondary btn-sm" href="/store">Open the store <ExternalLink :size="13" aria-hidden="true" /></a>
   </PageHeader>
+  <TopupSettingsPanel />
   <section class="panel" aria-label="Custom products" style="margin-bottom:24px">
     <div class="panel-head"><div><h2>Custom products</h2><p>Sell a saved gift on its own, for example a storage pack or a credit bundle. Payment gives the gift; a full refund withdraws what is still unused.</p></div>
       <button v-if="canEditCatalog" type="button" class="btn btn-primary btn-sm" @click="openCustom()"><Plus :size="14" aria-hidden="true" />New custom product</button></div>

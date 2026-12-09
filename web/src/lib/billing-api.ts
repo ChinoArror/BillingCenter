@@ -361,6 +361,14 @@ function parseCatalogItem(entry: unknown, index: number): CatalogItem | null {
   };
 }
 
+function parseTopupOffer(value: unknown): import('./api-types').TopupOffer | null {
+  if (!isRecord(value)) return null;
+  const { currency, min, max, credits_per_hkd: rate, validity_days: days } = value as Record<string, unknown>;
+  const whole = (n: unknown) => Number.isSafeInteger(n) && (n as number) > 0;
+  if (typeof currency !== 'string' || !whole(min) || !whole(max) || !whole(rate) || !whole(days) || (min as number) > (max as number)) return null;
+  return { currency, min: min as number, max: max as number, creditsPerHkd: rate as number, validityDays: days as number };
+}
+
 export function parseCatalogResponse(payload: unknown): CatalogResponse | null {
   if (!isRecord(payload) || !Array.isArray(payload.items)) return null;
   const items: CatalogItem[] = [];
@@ -368,7 +376,7 @@ export function parseCatalogResponse(payload: unknown): CatalogResponse | null {
     const parsed = parseCatalogItem(payload.items[i], i);
     if (parsed) items.push(parsed);
   }
-  return { items };
+  return { items, topup: parseTopupOffer(payload.topup) };
 }
 
 export function parseProductDetailResponse(payload: unknown): ProductDetailResponse | null {
@@ -1099,10 +1107,12 @@ export async function createCheckoutSession(
   timeoutMs = 15_000,
 ): Promise<CheckoutSessionResult> {
   const priceCode = asNonEmptyString(request.price_code);
+  const topupAmount = request.topup_amount;
   const operationId = asNonEmptyString(request.operation_id);
   const quantity = request.quantity;
+  const topup = Number.isSafeInteger(topupAmount) && (topupAmount as number) > 0;
 
-  if (!priceCode || !operationId || !Number.isSafeInteger(quantity) || quantity < 1) {
+  if ((!priceCode && !topup) || !operationId || !Number.isSafeInteger(quantity) || quantity < 1) {
     return {
       kind: 'error',
       code: 'invalid_checkout_request',
@@ -1124,7 +1134,7 @@ export async function createCheckoutSession(
         Accept: 'application/json',
         'Idempotency-Key': operationId,
       },
-      body: JSON.stringify({
+      body: JSON.stringify(topup ? { topup_amount: topupAmount, quantity, operation_id: operationId } : {
         price_code: priceCode,
         quantity,
         operation_id: operationId,

@@ -2,7 +2,7 @@
 import { computed, onMounted, ref } from 'vue';
 import { Info, Receipt, Search } from '@lucide/vue';
 import { useResource } from '../../lib/resource';
-import { dateTime, money } from '../../lib/format';
+import { count, dateTime, money } from '../../lib/format';
 import PageHeader from '../../components/ui/PageHeader.vue';
 import StateView from '../../components/ui/StateView.vue';
 import EmptyState from '../../components/ui/EmptyState.vue';
@@ -12,7 +12,7 @@ import CopyText from '../../components/ui/CopyText.vue';
 import StartedCheckouts from '../../components/StartedCheckouts.vue';
 
 defineProps<{ base: string; uuid: string }>();
-type Order = { order_id: string; price_code: string; product_name: string | null; app_id: string; order_kind: string; quantity: number; currency: string; unit_amount: number;
+type Order = { order_id: string; price_code: string; product_name: string | null; topup_credits?: number | null; app_id: string; order_kind: string; quantity: number; currency: string; unit_amount: number;
   refunded_amount: number; status: string; created_at: string; checkout_state: string; payment_status: string };
 const orders = useResource<{ items: Order[] }>(() => '/v1/me/orders');
 const query = ref('');
@@ -90,7 +90,7 @@ onMounted(async () => {
         <thead><tr><th scope="col">Item</th><th scope="col">Date</th><th scope="col" class="num">Amount</th><th scope="col">Status</th></tr></thead>
         <tbody>
           <tr v-for="order in items" :key="order.order_id">
-            <td><button type="button" class="row-button" @click="selected = order"><span>{{ order.product_name ?? order.app_id }}</span><span class="subtle-text">{{ order.order_kind === 'subscription' ? 'Subscription' : 'One-time purchase' }}</span></button></td>
+            <td><button type="button" class="row-button" @click="selected = order"><span>{{ order.product_name ?? order.app_id }}</span><span class="subtle-text">{{ order.topup_credits ? count(order.topup_credits) + ' AI credits · valid one year' : order.order_kind === 'subscription' ? 'Subscription' : 'One-time purchase' }}</span></button></td>
             <td class="nowrap">{{ dateTime(order.created_at) }}</td>
             <td class="num">{{ money(order.unit_amount * order.quantity, order.currency) }}<div v-if="order.refunded_amount" class="subtle-text">−{{ money(order.refunded_amount, order.currency) }} refunded</div></td>
             <td><StatusBadge :status="order.status" /></td>

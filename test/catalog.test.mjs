@@ -41,11 +41,11 @@ test('the public catalog only exposes current-generation prices for active produ
       id: 'current', product_id: 'p', app_id: 'app', name: 'A fixture', description: 'A description',
       kind: 'lifetime_access', access_model: 'lifetime', unit_amount: 120, currency: 'hkd',
       billing_interval: null, price_code: 'current',
-    }] });
+    }], topup: null });
     db.exec("UPDATE products SET state = 'retirement_unknown'");
-    assert.deepEqual(await (await catalog()).json(), { items: [] });
+    assert.deepEqual(await (await catalog()).json(), { items: [], topup: null });
     db.exec("UPDATE products SET state = 'live'; UPDATE registered_apps SET status = 'paused'");
-    assert.deepEqual(await (await catalog()).json(), { items: [] });
+    assert.deepEqual(await (await catalog()).json(), { items: [], topup: null });
   } finally {
     db.close();
   }

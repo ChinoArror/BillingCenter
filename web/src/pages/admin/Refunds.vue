@@ -22,7 +22,9 @@ import EntityPicker, { type EntityOption } from '../../components/ui/EntityPicke
 type Refund = { refund_id: string; order_id: string; amount: number; currency: string; status: string; observed_at: number };
 type Command = { operation_id: string; order_id: string; status: string; amount: number; created_at?: number };
 type Order = { order_id: string; user_uuid: string; app_id: string; product_name: string | null; currency: string; unit_amount: number; payment_status: string; order_kind: string;
-  refunded_amount: number; open_refund_requests: number; disputes: number; created_at: number };
+  refunded_amount: number; open_refund_requests: number; disputes: number; created_at: number; topup_credits?: number | null };
+// AI credit top-ups are not refundable; refunding one needs this explicit override (sent with the request, recorded with the reason).
+const overrideTopup = ref(false);
 const refunds = useResource<{ items: Refund[] }>(() => '/v1/admin/refunds');
 const commands = ref<Command[]>([]);
 const canRequest = ref(false);
@@ -71,7 +73,8 @@ async function submit() {
   if (!confirmed.value) e.confirm = 'Confirm the amount and destination.';
   errors.value = e;
   if (Object.keys(e).length || !order.value || amount.value === null) return;
-  const input = { order_id: order.value.order_id, amount: amount.value, reason: reason.value.trim(), confirm: true };
+  if (order.value.topup_credits && !overrideTopup.value) { errors.value = { ...errors.value, override: 'Tick the override to refund a top-up.' }; return; }
+  const input = { order_id: order.value.order_id, amount: amount.value, reason: reason.value.trim(), confirm: true, ...(order.value.topup_credits ? { override_non_refundable: true } : {}) };
   const key = JSON.stringify(input);
   if (pending?.key !== key) pending = { key, id: crypto.randomUUID() };
   busy.value = true; outcome.value = null;
@@ -88,6 +91,8 @@ async function submit() {
       busy.value = false;
       if (await verifyItsYou()) return submit();
       outcome.value = { tone: 'warning', title: 'Verify it’s you to continue', text: 'Refunds need a recent sign-in. Choose Submit again and verify it’s you; your entries are kept on this page.' };
+    } else if (body.code === 'topup_not_refundable') {
+      outcome.value = { tone: 'danger', title: 'Refund not accepted', text: 'Top-ups are not refundable. Tick the override to refund this one on purpose.' };
     } else if (response.status === 409) {
       outcome.value = { tone: 'danger', title: 'Refund not accepted', text: 'This order has a pending refund or a dispute, or the amount exceeds what can still be refunded. Reload and check the order.' };
     } else outcome.value = { tone: 'danger', title: 'Refund not accepted', text: 'Check the order, amount and your permissions, then try again.' };
@@ -134,14 +139,19 @@ onMounted(async () => { await load(); const wanted = new URLSearchParams(locatio
       </div>
       <fieldset class="stack-sm"><legend class="sr-only">Refund type</legend>
         <div class="option-grid">
-          <label class="option-card check"><input v-model="mode" type="radio" value="full"><span class="check-copy"><strong>Refund the rest</strong><small>{{ moneyExact(maxRefundable, order.currency) }} — ends access from this order</small></span></label>
-          <label class="option-card check"><input v-model="mode" type="radio" value="partial"><span class="check-copy"><strong>Partial refund</strong><small>Choose an amount — lifetime access is kept</small></span></label>
+          <label class="option-card check"><input v-model="mode" type="radio" value="full"><span class="check-copy"><strong>Refund the rest</strong><small>{{ moneyExact(maxRefundable, order.currency) }} — {{ order.topup_credits ? 'withdraws the unused credits' : 'ends access from this order' }}</small></span></label>
+          <label class="option-card check"><input v-model="mode" type="radio" value="partial"><span class="check-copy"><strong>Partial refund</strong><small>Choose an amount — {{ order.topup_credits ? 'the credits are kept' : 'lifetime access is kept' }}</small></span></label>
         </div>
       </fieldset>
       <UiField v-if="mode === 'partial'" :label="'Amount (' + order.currency.toUpperCase() + ')'" :hint="'Up to ' + moneyExact(maxRefundable, order.currency) + '. Use a dot for cents, for example 50.25.'" required :error="errors.amount" v-slot="{ id, describedby, invalid }">
         <div class="input-affix" style="max-width:14rem"><span class="affix">{{ order.currency.toUpperCase() }}</span><input :id="id" v-model="amountText" class="input" inputmode="decimal" autocomplete="off" :aria-describedby="describedby" :aria-invalid="invalid"></div>
       </UiField>
-      <div class="callout" :data-tone="leavesAccess ? 'success' : 'warning'"><Info :size="18" aria-hidden="true" /><div class="callout-body"><strong>Effect on access</strong>
+      <template v-if="order.topup_credits">
+        <div class="callout" data-tone="warning"><Info :size="18" aria-hidden="true" /><div class="callout-body"><strong>AI credit top-up · {{ order.topup_credits }} credits</strong>
+          <span>Top-ups are generally not refundable. A full refund withdraws whatever is left of these credits; credits already used stay used. A partial refund leaves the credits in place.</span></div></div>
+        <label class="check"><input v-model="overrideTopup" type="checkbox" :aria-invalid="!!errors.override"><span class="check-copy"><span>Override the non-refundable rule for this top-up</span><small v-if="errors.override" style="color:var(--danger)">{{ errors.override }}</small></span></label>
+      </template>
+      <div v-else class="callout" :data-tone="leavesAccess ? 'success' : 'warning'"><Info :size="18" aria-hidden="true" /><div class="callout-body"><strong>Effect on access</strong>
         <span v-if="amount === null">Enter an amount to see the effect.</span>
         <span v-else-if="leavesAccess">Refund {{ moneyExact(amount, order.currency) }}. The customer keeps lifetime access to {{ order.product_name ?? order.app_id }}.</span>
         <span v-else>Refund {{ moneyExact(amount, order.currency) }}. Once Stripe confirms, access granted by this order ends. Access from other orders or gifts is not affected.</span></div></div>

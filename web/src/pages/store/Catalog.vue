@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed, onMounted, reactive, ref } from 'vue';
-import { Check, Info, LogIn, PackageOpen, ShoppingBag } from '@lucide/vue';
-import type { CatalogItem } from '../../lib/api-types';
+import { Check, Info, LogIn, PackageOpen, ShoppingBag, Sparkles } from '@lucide/vue';
+import type { CatalogItem, CatalogResponse } from '../../lib/api-types';
 import { parseCatalogResponse } from '../../lib/billing-api';
 import { useResource } from '../../lib/resource';
 import { identity, loginPath, session, signedOut } from '../../lib/session';
@@ -12,9 +12,13 @@ import AppIdentity from '../../components/AppIdentity.vue';
 import CheckoutDialog from './CheckoutDialog.vue';
 import ProductWindow, { type StoreProduct } from './ProductWindow.vue';
 import StartedCheckouts from '../../components/StartedCheckouts.vue';
+import TopUpDialog from './TopUpDialog.vue';
 
 // Purchase-oriented catalog: one card per product, lifetime vs monthly/annual pricing, and what the visitor already owns.
-const catalog = useResource<{ items: CatalogItem[] }>(() => '/v1/catalog', { transform: body => parseCatalogResponse(body) ?? { items: [] } });
+const catalog = useResource<CatalogResponse>(() => '/v1/catalog', { transform: body => parseCatalogResponse(body) ?? { items: [] } });
+// The AI credit top-up (customer-chosen amount), shown while the owner has it on.
+const topup = computed(() => catalog.data.value?.topup ?? null);
+const toppingUp = ref(false);
 type Entitlement = { app_id: string; source: string; permanent: boolean };
 const owned = ref<Map<string, Entitlement[]>>(new Map());
 const interval = reactive<Record<string, 'month' | 'year'>>({});
@@ -86,10 +90,27 @@ onMounted(async () => {
     <div v-if="canceled" class="callout" data-tone="neutral" style="margin-bottom:24px"><Info :size="18" aria-hidden="true" /><div class="callout-body"><strong>Checkout canceled</strong><span>No payment was taken. You can start again whenever you’re ready.</span></div></div>
     <StartedCheckouts v-if="identity && identity.principal_kind !== 'admin'" :key="'started-' + (checkout ? 1 : 0)" />
     <StateView :state="catalog.state.value" :error="catalog.error.value" :has-data="!!catalog.data.value" label="store" :skeleton-rows="3" @retry="catalog.load">
-      <EmptyState v-if="!products.length" :icon="PackageOpen" title="Nothing is on sale right now" description="Apps and plans appear here when they go on sale. Apps you already have are listed in your Billing workspace.">
+      <EmptyState v-if="!products.length && !topup" :icon="PackageOpen" title="Nothing is on sale right now" description="Apps and plans appear here when they go on sale. Apps you already have are listed in your Billing workspace.">
         <a class="btn btn-secondary" href="/user">Open your Billing</a>
       </EmptyState>
       <template v-else>
+        <template v-if="topup && !(focusApp && focused.length !== products.length)">
+          <div class="store-section-title"><h2>AI credits</h2><span class="subtle-text">Top up once and use the credits in any App on your account.</span></div>
+          <article class="product-card topup-card">
+            <div class="product-body">
+              <div class="row-between" style="align-items:flex-start;flex-wrap:nowrap">
+                <div class="topup-card-id"><span class="topup-card-icon" aria-hidden="true"><Sparkles :size="18" /></span><span><strong>AI credits top-up</strong><small>Choose your amount</small></span></div>
+              </div>
+              <p>Pay {{ money(topup.min * 100, topup.currency) }} to {{ money(topup.max * 100, topup.currency) }} and get {{ topup.creditsPerHkd }} credits for every HK$1. Credits are valid for a year.</p>
+            </div>
+            <div class="product-foot">
+              <span class="price"><strong>From {{ money(topup.min * 100, topup.currency) }}</strong><small>one-time</small></span>
+              <a v-if="signedOut" class="btn btn-primary" :href="loginPath()"><LogIn :size="16" aria-hidden="true" />Sign in to top up</a>
+              <span v-else-if="identity?.principal_kind === 'admin'" class="subtle-text">Administrators can’t purchase</span>
+              <button v-else type="button" class="btn btn-primary" :disabled="session.state.kind === 'loading'" @click="toppingUp = true"><Sparkles :size="16" aria-hidden="true" />Top up</button>
+            </div>
+          </article>
+        </template>
         <p v-if="focusApp && focused.length !== products.length" class="callout" data-tone="info"><span>Showing offers for {{ focused[0]?.name }}.</span> <a href="/store" @click.prevent="focusApp = null">Show all Apps</a></p>
         <template v-for="section in [{ id: 'lifetime', title: 'Buy once', note: 'Lifetime access to an App with a one-time payment.', list: lifetime }, { id: 'plans', title: 'Subscription plans', note: 'Billed monthly or yearly. Cancel any time.', list: plans }, { id: 'packs', title: 'Packs and extras', note: 'One-time purchases that add AI credits, storage and more to your account.', list: packs }]" :key="section.id">
           <div v-if="section.list.length" class="store-section-title"><h2>{{ section.title }}</h2><span class="subtle-text">{{ section.note }}</span></div>
@@ -125,4 +146,13 @@ onMounted(async () => {
   </div>
   <ProductWindow :product="viewing" :owned="viewing ? ownership(viewing.appId, viewing.plan) : null" @close="viewing = null" @buy="item => { checkout = { item, name: viewing!.name }; }" />
   <CheckoutDialog :item="checkout?.item ?? null" :product-name="checkout?.name ?? ''" @close="checkout = null" />
+  <TopUpDialog :offer="topup" :open="toppingUp" @close="toppingUp = false" />
 </template>
+
+<style scoped>
+.topup-card { max-width: 560px; margin-bottom: var(--space-8, 32px); background: linear-gradient(135deg, var(--accent-soft), transparent 60%), var(--surface); }
+.topup-card-id { display: flex; gap: 12px; align-items: center; }
+.topup-card-id > span:last-child { display: grid; gap: 1px; }
+.topup-card-id small { color: var(--text-2); font-size: var(--text-sm); }
+.topup-card-icon { width: 40px; height: 40px; border-radius: 12px; display: grid; place-items: center; color: #fff; background: linear-gradient(135deg, #6366f1, #0ea5e9); box-shadow: 0 6px 14px -6px rgb(79 70 229 / .6); }
+</style>

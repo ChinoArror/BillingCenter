@@ -12,6 +12,7 @@ import { previewRevocation, revokeGift } from './gift-revoke.mjs';
 import { giftCodesAdmin } from './gift-codes.mjs';
 import { giftRulesAdmin } from './gift-rules.mjs';
 import { customProductsAdmin } from './gift-products.mjs';
+import { creditTopupAdmin } from './credit-topup.mjs';
 
 const json = (value, status = 200) => Response.json(value, { status, headers: noStore });
 const uuidPattern = /^[A-Za-z0-9_-]{1,100}$/;
@@ -351,7 +352,7 @@ async function orders(env, params) {
   const user = params.get('user_uuid');
   if (user !== null && !uuidPattern.test(user)) return apiError('invalid_user', 400);
   const { results } = await env.DB.prepare(`SELECT order_id,user_uuid,app_id,product_id,price_code,currency,unit_amount,checkout_state,
-    payment_status,fulfillment_status,stripe_mode,created_at,updated_at,order_kind,plan_id,
+    payment_status,fulfillment_status,stripe_mode,created_at,updated_at,order_kind,plan_id,topup_credits,
     (SELECT COALESCE(SUM(r.amount),0) FROM stripe_refunds r WHERE r.order_id=orders.order_id AND r.status='succeeded') AS refunded_amount,
     (SELECT count(*) FROM admin_refund_requests q WHERE q.order_id=orders.order_id AND q.status<>'confirmed') AS open_refund_requests,
     (SELECT count(*) FROM stripe_disputes d WHERE d.order_id=orders.order_id) AS disputes,
@@ -418,6 +419,13 @@ export async function operationsAdmin(path, request, env, ingress) {
       if (path === '/v1/admin/gifts/send') return sendGift(env, principal, body);
       if (templateMatch[1]) return setTemplateState(env, principal, templateMatch[1], templateMatch[2], body);
       return saveTemplate(env, principal, body);
+    }
+    // AI credit top-up settings: reading needs operations:read; changing the rate or turning it on needs catalog:write and a recent sign-in.
+    if (path === '/v1/admin/credit-topup') {
+      const principal = await requireScope(request, env, ingress, request.method === 'GET' ? 'operations:read' : 'catalog:write');
+      if (principal instanceof Response) return principal;
+      if (request.method === 'POST') { const stale = requireRecentLogin(principal); if (stale) return stale; }
+      return creditTopupAdmin(request, env, principal);
     }
     // Custom products: listing needs operations:read; creating and changing them (prices) needs catalog:write and a recent sign-in.
     if (path === '/v1/admin/custom-products' || path.startsWith('/v1/admin/custom-products/')) {
