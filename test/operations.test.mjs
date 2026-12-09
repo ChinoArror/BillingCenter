@@ -536,3 +536,38 @@ test('automatic gifts for new accounts: how the account was created and its emai
   const listed = (await (await admin('/v1/admin/gift-rules')).json()).items.find(item => item.rule_id === inviteOrVip.rule_id);
   assert.deepEqual(JSON.parse(listed.criteria_json).emails, ['vip@home.example']);
 });
+
+test('gift arrival: AuthCenter learns whether a lifetime App is on its way to someone as a gift, and when it just arrived', async () => {
+  const { triggerEventStatement, processTriggerEvents } = await import('../src/gift-rules.mjs');
+  const { createGift } = await import('../src/gifts.mjs');
+  const f = fixture();
+  f.env.SIGNUP_GIFT_SERVICE_TOKEN = 'fixture-signup-service-token-0123456789abcdef';
+  const admin = await f.login('admin');
+  const waits = [];
+  const arrival = (user_uuid, app_id = 'notes', token = f.env.SIGNUP_GIFT_SERVICE_TOKEN) => worker.fetch(new Request('https://billing-signup.internal/gift-arrival', { method: 'POST',
+    headers: { authorization: 'Bearer ' + token, 'content-type': 'application/json' }, body: JSON.stringify({ user_uuid, app_id }) }), f.env, { waitUntil: promise => waits.push(promise) });
+  const state = async (...args) => { const response = await arrival(...args); return response.ok ? response.json() : response.status; };
+  assert.equal(await state('someone', 'notes', 'wrong-token-wrong-token-wrong-token-0000'), 404, 'needs the service token');
+  assert.equal(await state('someone', 'bad app id!'), 400);
+  const { template_id: templateId } = await (await admin('/v1/admin/gift-templates', post({ name: 'Notes welcome', reason: 'Welcome gift',
+    components: [{ kind: 'lifetime_apps', app_ids: ['notes'] }] }))).json();
+  await admin('/v1/admin/gift-rules', post({ name: 'Google welcome', template_id: templateId, reason: 'Automatic gift', trigger_kind: 'registration', max_deliveries: 10, criteria: { methods: ['google'] } }));
+  assert.deepEqual(await state('arrive-1'), { pending: false, recent: false }, 'nothing on the way');
+  // A new account a rule will cover: pending while its event waits, then recently given.
+  await triggerEventStatement(f.env.DB, { key: 'registration:arrive-1', kind: 'registration', userUuid: 'arrive-1', signupMethod: 'google', email: 'a@x.example' }).run();
+  await triggerEventStatement(f.env.DB, { key: 'registration:arrive-2', kind: 'registration', userUuid: 'arrive-2', signupMethod: 'email', email: 'b@x.example' }).run();
+  assert.deepEqual(await state('arrive-1'), { pending: true, recent: false });
+  assert.deepEqual(await state('arrive-2'), { pending: false, recent: false }, 'the rule’s conditions exclude email sign-ups');
+  assert.deepEqual(await state('arrive-1', 'open'), { pending: false, recent: false }, 'only for the App the gift includes');
+  await Promise.all(waits); await processTriggerEvents(f.env);
+  assert.deepEqual(await state('arrive-1'), { pending: false, recent: true });
+  // A delivery a rule reserved but has not given yet.
+  const rule = f.sqlite.prepare("SELECT rule_id FROM gift_rules WHERE name='Google welcome'").get();
+  f.sqlite.prepare("INSERT INTO gift_rule_deliveries (rule_id, event_key, user_uuid) VALUES (?, 'registration:arrive-3', 'arrive-3')").run(rule.rule_id);
+  assert.equal((await state('arrive-3')).pending, true);
+  // An admin gift (or a redeemed code) not applied yet.
+  const created = await createGift(f.env, { commandKey: 'arrival-test', targetUuid: 'arrive-4', operator: 'admin', reason: 'Pending gift', source: 'admin_gift',
+    components: [{ kind: 'lifetime_apps', app_ids: ['notes'] }] });
+  assert.ok(created.giftId);
+  assert.equal((await state('arrive-4')).pending, true);
+});

@@ -48,13 +48,17 @@ async function deliver(env, rule, event) {
   return 'delivered';
 }
 
-async function processEvent(env, event) {
+/** Active rules an event qualifies for (trigger, target, dates, subscription mode and, for new accounts, conditions). */
+export async function rulesForEvent(env, event) {
   const { results: rules } = await env.DB.prepare(`SELECT * FROM gift_rules WHERE trigger_kind = ? AND state = 'active'
     AND (trigger_target IS NULL OR trigger_target = ?) AND (starts_at IS NULL OR starts_at <= ?) AND (ends_at IS NULL OR ends_at > ?)
     AND (trigger_kind <> 'subscription' OR subscription_mode = 'every' OR ? = 1)`)
     .bind(event.kind, event.target, event.created_at, event.created_at, event.first_payment).all();
-  for (const rule of rules) {
-    if (rule.trigger_kind === 'registration' && !matchesCriteria(rule.criteria_json, event)) continue;
+  return rules.filter(rule => rule.trigger_kind !== 'registration' || matchesCriteria(rule.criteria_json, event));
+}
+
+async function processEvent(env, event) {
+  for (const rule of await rulesForEvent(env, event)) {
     // Reserve one delivery: the event row is inserted only while the rule has room, and the count moves with it.
     await env.DB.batch([
       env.DB.prepare(`INSERT INTO gift_rule_deliveries (rule_id, event_key, user_uuid) SELECT ?, ?, ?
