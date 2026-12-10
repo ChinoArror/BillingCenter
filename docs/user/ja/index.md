@@ -1,7 +1,7 @@
 ---
 title: Billing を使い始める
 summary: 利用できる App、利用枠、サブスクリプション、購入履歴を確認し、Aryuki アカウントを切り替えます。
-updated: 2026-12-07
+updated: 2026-12-10
 ---
 
 Aryuki Billing では、App の購入、サブスクリプションの管理、利用枠の残りの確認ができます。Aryuki Account をそのまま使うため、別のパスワードは必要ありません。
@@ -52,6 +52,6 @@ Aryuki Billing では、App の購入、サブスクリプションの管理、�
 
 ## 次のステップ {#next}
 
-- [購入、サブスクリプション、返金](/user/docs/payments.html)
-- [利用量、リセットカード、ストレージ](/user/docs/usage.html)
+- [購入、サブスクリプション、ギフト、返金](/user/docs/payments.html): App、パック、AI クレジットのチャージ、AI・ストレージプラン、プランの変更、領収書、ギフトコード
+- [利用状況、AI クレジット、リセットカード、ストレージ](/user/docs/usage.html): 利用枠、クレジット、リセットカード、ストレージが上限を超えたときの扱い
 - [トラブルシューティング](/user/docs/troubleshooting.html)

@@ -60,7 +60,7 @@ onMounted(async () => {
 </script>
 
 <template>
-  <PageHeader title="Redeem gift code" description="Enter a gift code you received. Each code works once; gifts from several codes add up." />
+  <PageHeader title="Redeem gift code" description="Enter a gift code you received. Each code works once; gifts from several codes add up." docs="/user/docs/en/payments.html#gift-codes" />
   <section class="panel"><div class="panel-body">
     <form class="row" style="gap:12px;align-items:flex-end;flex-wrap:wrap" @submit.prevent="redeem">
       <UiField label="Gift code" :error="error" style="flex:1;min-width:16rem" v-slot="{ id, describedby, invalid }">

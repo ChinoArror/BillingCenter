@@ -134,7 +134,7 @@ onMounted(async () => {
   </PageHeader>
   <TopupSettingsPanel />
   <section class="panel" aria-label="Custom products" style="margin-bottom:24px">
-    <div class="panel-head"><div><h2>Custom products</h2><p>Sell a saved gift on its own, for example a storage pack or a credit bundle. Payment gives the gift; a full refund withdraws what is still unused.</p></div>
+    <div class="panel-head"><div><h2>Custom products</h2><p>Sell a saved gift on its own, for example a storage pack or a credit bundle. Payment gives the gift; a full refund withdraws what is still unused. <a href="/user/docs/en/admin.html#custom-products">Learn more</a></p></div>
       <button v-if="canEditCatalog" type="button" class="btn btn-primary btn-sm" @click="openCustom()"><Plus :size="14" aria-hidden="true" />New custom product</button></div>
     <StateView :state="custom.state.value" :error="custom.error.value" :has-data="!!custom.data.value" label="custom products" @retry="custom.load">
       <EmptyState v-if="!custom.data.value?.items.length" :icon="Gift" title="No custom products yet" description="Create a saved gift under Gifts first (what the product gives), then sell it here at a price you set." />

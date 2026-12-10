@@ -22,7 +22,7 @@ onMounted(() => { void usage.load(); void meters.load(); });
 </script>
 
 <template>
-  <PageHeader title="Usage" description="How much AI allowance you have left, your separate extra credits and App resource balances.">
+  <PageHeader title="Usage" description="How much AI allowance you have left, your separate extra credits and App resource balances." docs="/user/docs/en/usage.html#allowance">
     <button type="button" class="btn btn-secondary" :disabled="usage.state.value === 'refreshing'" @click="usage.load(); meters.load()"><RefreshCw :size="15" aria-hidden="true" :class="{ spinner: false }" />Check again</button>
   </PageHeader>
   <StateView :state="usage.state.value" :error="usage.error.value" :has-data="!!usage.data.value" label="usage" @retry="usage.load">
@@ -45,10 +45,10 @@ onMounted(() => { void usage.load(); void meters.load(); });
         <h2><Sparkles :size="16" aria-hidden="true" />Extra AI credits</h2>
         <span class="value-big">{{ credits(usage.data.value!.extra_credits.available) }}</span>
         <span class="badge" :data-tone="usage.data.value!.allow_extra_usage ? 'success' : undefined">{{ usage.data.value!.allow_extra_usage ? 'Used after your plan allowance' : 'Not drawn automatically' }}</span>
-        <span class="value-sub">1 credit = US$1 of AI usage. Purchased or gifted credits are kept separately; plan resets and reset cards never change them.</span>
+        <span class="value-sub">1 credit = US$1 of AI usage. Purchased or gifted credits are kept separately; plan resets and reset cards never change them. <a href="/user/docs/en/usage.html#extra-credits">Learn more</a></span>
       </article>
     </section>
-    <div class="callout" data-tone="neutral"><Info :size="18" aria-hidden="true" /><div class="callout-body"><span>Times are shown in your time zone ({{ timeZone }}). Remaining allowance is a percentage because each App weighs requests differently. <a href="/user/docs/en/usage.html">How usage works</a></span></div></div>
+    <div class="callout" data-tone="neutral"><Info :size="18" aria-hidden="true" /><div class="callout-body"><span>Times are shown in your time zone ({{ timeZone }}). Remaining allowance is shown as a percentage of your plan's 5-hour and weekly windows. <a href="/user/docs/en/usage.html#allowance">How usage works</a></span></div></div>
   </StateView>
 
   <section class="stack">

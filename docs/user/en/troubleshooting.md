@@ -1,7 +1,7 @@
 ---
 title: Troubleshooting
-summary: Fix common problems with signing in, payments, missing Apps and usage.
-updated: 2026-12-07
+summary: Fix common problems with signing in, payments, plans, credits, gift codes, missing Apps, usage and storage.
+updated: 2026-12-10
 ---
 
 ## I am asked to sign in again {#signed-out}
@@ -20,7 +20,27 @@ You are signed in with an account that cannot open that page, for example an adm
 
 ## My checkout did not finish {#checkout-open}
 
-A checkout you left shows as **Checkout open** or **Not paid**. You were not charged. It expires on its own; start again from the Store when you are ready.
+A checkout you left shows as **You have a checkout in progress** in the Store and **Transactions**. You were not charged. Select **Continue to payment** to finish it or **Cancel** to close it. [Learn more](payments.html#checkout-open)
+
+## I topped up but I don't see the credits {#top-up-missing}
+
+Credits are added when Stripe confirms the payment, usually within seconds of returning to Billing. Reload **Usage**. If the top-up shows **Fulfilled** under **Transactions** and the credits are still missing, contact Billing Support with the order number. Remember that 1 AI credit = US$1, so HK$100 gives fewer than 100 credits. [Learn more](usage.html#extra-credits)
+
+## I can't buy a second AI plan {#second-ai-plan}
+
+You can have one AI plan at a time. To move to another one, open **Subscriptions** and select **Change plan**. [Learn more](payments.html#change-plan)
+
+## My plan change didn't happen {#plan-change}
+
+A downgrade starts at your next renewal date; until then the plan shows **Changing to …**. An upgrade that your bank asks you to confirm waits until you confirm the payment in the Stripe portal (**Manage payment and cancellation**). [Learn more](payments.html#change-plan)
+
+## My gift code doesn't work {#gift-code}
+
+Check that you typed all 16 characters; dashes and spaces don't matter, and letters like O and I are never used. A code works once, can expire, and can be withdrawn. After several wrong attempts, wait an hour before trying again. [Learn more](payments.html#gift-codes)
+
+## I see a red notice about storage {#storage-over-limit}
+
+You store more than your storage limit, so uploads are paused. Delete files you don't need in your Apps or add storage before the date in the notice. [Learn more](usage.html#storage-over-limit)
 
 ## The Store says I own an App but I cannot open it {#owned}
 

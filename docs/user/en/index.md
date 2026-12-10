@@ -1,7 +1,7 @@
 ---
 title: Getting started with Billing
 summary: Find your Apps, allowance, subscriptions and purchases, and switch between Aryuki accounts.
-updated: 2026-12-07
+updated: 2026-12-10
 ---
 
 Aryuki Billing is where you buy Apps, manage subscriptions and check how much of your allowance is left. It uses your Aryuki Account, so there is no separate password.
@@ -52,6 +52,6 @@ Your name, photo, email and password belong to Aryuki Account. Select your avata
 
 ## Next steps {#next}
 
-- [Buy, subscribe and get refunds](/user/docs/payments.html)
-- [Usage, reset cards and storage](/user/docs/usage.html)
+- [Buy, subscribe, gifts and refunds](/user/docs/payments.html): Apps, packs, AI credit top-ups, AI and storage plans, changing plans, receipts and gift codes
+- [Usage, AI credits, reset cards and storage](/user/docs/usage.html): your allowance, credits, reset cards and what happens when storage is over its limit
 - [Troubleshooting](/user/docs/troubleshooting.html)

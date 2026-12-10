@@ -40,7 +40,7 @@ onMounted(load);
     <CreditCard :size="18" aria-hidden="true" />
     <div class="callout-body">
       <strong>{{ orderId ? 'You already started a checkout for this item' : items.length === 1 ? 'You have a checkout in progress' : 'You have checkouts in progress' }}</strong>
-      <span v-if="!compact">Complete the payment on Stripe’s page, or cancel it. Nothing is charged until you pay.</span>
+      <span v-if="!compact">Complete the payment on Stripe’s page, or cancel it. Nothing is charged until you pay. <a href="/user/docs/en/payments.html#checkout-open">Learn more</a></span>
       <ul class="started-list">
         <li v-for="item in items" :key="item.order_id" class="started-row">
           <div class="cell-main"><span>{{ name(item) }} · <span class="tabular">{{ price(item) }}</span></span>

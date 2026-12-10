@@ -16,7 +16,7 @@ onMounted(usage.load);
 </script>
 
 <template>
-  <PageHeader title="Storage" description="Space used by files you keep in Aryuki Apps that store files with Billing." />
+  <PageHeader title="Storage" description="Space used by files you keep in Aryuki Apps that store files with Billing." docs="/user/docs/en/usage.html#storage" />
   <StateView :state="usage.state.value" :error="usage.error.value" :has-data="!!usage.data.value" label="storage" @retry="usage.load">
     <EmptyState v-if="!storage || storage.limit_bytes <= 0" :icon="HardDrive" title="No storage included" description="Storage becomes available when an App you use includes it or you receive extra capacity. Files you already keep are never deleted because of this page." />
     <article v-else class="value-card">

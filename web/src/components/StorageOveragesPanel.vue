@@ -56,7 +56,7 @@ onMounted(load);
 <template>
   <section class="panel" aria-labelledby="overage-title" style="margin-bottom:24px">
     <div class="panel-head"><div><h2 id="overage-title">Storage over the limit</h2>
-      <p>People whose stored data is above their storage limit. They see a red notice, are emailed at the start and 7 days and 1 day before the deadline, and uploads are paused. After the deadline the Apps are asked to remove files above the limit, in the order below.</p></div>
+      <p>People whose stored data is above their storage limit. They see a red notice, are emailed at the start and 7 days and 1 day before the deadline, and uploads are paused. After the deadline the Apps are asked to remove files above the limit, in the order below. <a href="/user/docs/en/admin.html#storage-over-limit">Learn more</a></p></div>
       <StatusBadge v-if="data" :status="active.length ? 'failed' : 'active'" :label="active.length ? active.length + ' over the limit' : 'Nobody over the limit'" /></div>
     <p v-if="loadError" class="callout" data-tone="danger" role="alert">{{ loadError }} <button type="button" class="link-button" @click="load">Try again</button></p>
     <template v-else-if="data">

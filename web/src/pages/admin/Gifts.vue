@@ -429,7 +429,7 @@ onMounted(async () => {
 </script>
 
 <template>
-  <PageHeader title="Gifts" description="Give lifetime Apps, AI credits, storage, reset cards or meter units. Save what you give often as a reusable gift. Gifts use the same delivery engine as purchases and each part is applied once.">
+  <PageHeader title="Gifts" description="Give lifetime Apps, AI credits, storage, reset cards or meter units. Save what you give often as a reusable gift. Gifts use the same delivery engine as purchases and each part is applied once." docs="/user/docs/en/admin.html#gift">
     <button v-if="canWrite && tab === 'saved'" type="button" class="btn btn-secondary" @click="begin('save')"><Plus :size="16" aria-hidden="true" />New saved gift</button>
     <button v-if="canWrite" type="button" class="btn btn-primary" @click="begin('send')"><Send :size="16" aria-hidden="true" />Send a gift</button>
   </PageHeader>

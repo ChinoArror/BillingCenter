@@ -1,7 +1,7 @@
 ---
 title: API and integration reference
 summary: Endpoints, transports, identity binding, meters, storage, subscriptions and AI aliases, checked against the Billing implementation.
-updated: 2026-12-07
+updated: 2026-12-10
 ---
 
 ## Public product catalog {#catalog}
@@ -86,6 +86,10 @@ Gift codes are created in Billing administration from a saved gift (Gifts › Se
 Billing administrators define subscription offerings per App in AdminDash under Subscriptions. An App can have several plans; each plan has its own monthly and annual price (HKD, smallest currency unit), grace days and entitlement description. A plan moves through `draft`, `active`, `disabled` and `retired`. It can be activated only when it has at least one enabled price and its Stripe Product and Prices are synced; a price change creates a new price version and never changes existing subscriptions. Retiring a plan archives its Stripe objects and keeps subscription history.
 
 Active plans appear in `GET /v1/catalog` with price codes `sub-<plan>-month` and `sub-<plan>-year`. Checkout uses the same `POST /v1/checkout/session` (quantity 1) from the Billing site; a user cannot start a second subscription to an App while one is live. Each paid invoice line grants App access until the period end plus the plan's grace days, exactly once; cancellation caps access at the end time. Users and Apps read the list with `GET /v1/me/subscriptions` (Billing session or Billing bearer token), or `BillingClient.subscriptions()` in billing-sdk 0.1.0-alpha.3. Use `entitlements` for the access decision.
+
+**Plan groups.** Each plan has a `plan_group`: `app` (an App's own subscription, one live per App and person), `ai` (a platform AI plan such as Pro or Max: the 5-hour and weekly allowance in micro-dollars, one per person) or `storage` (a platform storage plan: `entitlement.storage_bytes`, one per person, alongside an AI plan). Platform plans belong to Billing's system App `billing` and appear in the catalog with `plan_group`. `GET /v1/me/subscriptions` returns `plan_group`, any scheduled `pending_plan_id` and `change_options` (other plans of the same group, each with `direction` `upgrade` or `downgrade`). `POST /v1/me/subscriptions/{subscription}/change` (`{plan_id, confirm: true}`, Billing session) upgrades now with a pro-rated Stripe invoice (applied once paid) or schedules a downgrade for the period end; choosing the current plan cancels a scheduled downgrade.
+
+**AI usage unit.** Allowances, Extra AI Credits and AI request charges are micro-dollars of provider cost: 1 AI credit = US$1 = 1,000,000 units. A request is charged its token cost from the alias prices; `billed_units` in a generation response is that cost.
 
 ## Multiple accounts {#multiple-accounts}
 AuthCenter keeps up to five signed-in accounts per browser. People switch from the avatar menu in AuthCenter or Billing, or on `/accounts/choose`; no password is needed. Each account keeps its own server session. The list of accounts and their session-scoped indices (`/user/0`, `/user/1`, ...) is stored server-side; the browser holds only a random, HttpOnly cookie that identifies that list. Account identifiers shown to the browser are opaque, and every switch or sign-out link is signed and expires after about ten minutes. Signing out of one account (including `POST /api/logout` from an App) keeps the browser's other accounts and does not activate another one; `POST /api/logout?all=1` or **Sign out of all accounts** ends them all.

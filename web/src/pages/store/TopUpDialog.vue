@@ -85,7 +85,7 @@ const failureCopy = computed(() => {
       </div>
       <ul class="feature-list subtle-text">
         <li><ShieldCheck :size="15" aria-hidden="true" />Credits are added as soon as Stripe confirms your payment, and work in every App on your account.</li>
-        <li><ShieldCheck :size="15" aria-hidden="true" />Credits are valid for one year. Top-ups are generally not refundable.</li>
+        <li><ShieldCheck :size="15" aria-hidden="true" />Credits are valid for one year. Top-ups are generally not refundable. <a href="/user/docs/en/payments.html#top-up">Learn more</a></li>
       </ul>
       <StartedCheckouts v-if="inProgress" :order-id="inProgress" compact @changed="result = null" />
       <div v-if="failure" class="callout" :data-tone="failure.kind === 'unauthenticated' ? 'neutral' : 'danger'" role="alert">

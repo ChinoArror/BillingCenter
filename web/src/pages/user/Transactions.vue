@@ -111,7 +111,7 @@ onMounted(async () => {
         <div class="kv-row"><span>Type</span><span>{{ selected.order_kind === 'subscription' ? 'Subscription' : 'One-time purchase' }}</span></div>
         <div class="kv-row"><span>Order number</span><CopyText :value="selected.order_id" label="Copy order number" /></div>
       </div>
-      <p class="subtle-text">Quote the order number if you contact support. Receipts are emailed by Stripe after payment. <a href="/user/docs/en/payments.html#refunds">Payments and refunds help</a></p>
+      <p class="subtle-text">Quote the order number if you contact support. A receipt is emailed to your account's email address after every payment. <a href="/user/docs/en/payments.html#receipts">Receipts</a> · <a href="/user/docs/en/payments.html#refunds">Refunds</a></p>
     </template>
     <template #footer><button type="button" class="btn btn-secondary" @click="selected = null">Close</button></template>
   </UiDrawer>

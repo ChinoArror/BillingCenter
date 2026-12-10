@@ -1,7 +1,7 @@
 ---
 title: API と連携リファレンス
 summary: エンドポイント、トランスポート、ID の紐付け、メーター、ストレージ、サブスクリプション、AI エイリアスを、Billing の実装に合わせて説明します。
-updated: 2026-12-07
+updated: 2026-12-10
 ---
 
 ## 公開製品カタログ {#catalog}
@@ -84,6 +84,10 @@ billing SDK（0.1.0-alpha.3）では `meterBalance`、`reserveMeter`、`commitMe
 Billing 管理者は AdminDash の「Subscriptions」で App ごとにサブスクリプションを定義します。1 つの App に複数のプランを設定でき、各プランに月額・年額の価格（HKD、最小通貨単位）、猶予日数、権利の説明を持たせます。プランの状態は `draft`、`active`、`disabled`、`retired` です。有効な価格が 1 つ以上あり、Stripe の Product と Price が同期済みの場合にのみ有効化できます。価格を変更すると新しい価格バージョンが作成され、既存のサブスクリプションは変わりません。プランを終了すると Stripe のオブジェクトはアーカイブされ、履歴は保持されます。
 
 有効なプランは `GET /v1/catalog` に `sub-<plan>-month` と `sub-<plan>-year` の価格コードで表示されます。購入は Billing サイトから同じ `POST /v1/checkout/session`（数量 1）を使います。同じ App で有効なサブスクリプションがある間は、2 つ目を開始できません。支払い済みの請求明細ごとに、期間終了日と猶予日数までの App アクセスが 1 回だけ付与されます。解約すると、アクセスは終了時刻までに制限されます。一覧は `GET /v1/me/subscriptions`（Billing セッションまたは Billing ベアラートークン）、または billing-sdk 0.1.0-alpha.3 の `BillingClient.subscriptions()` で取得します。アクセス判定には `entitlements` を使ってください。
+
+**プラングループ。** 各プランには `plan_group` があります: `app`（App 独自のサブスクリプション。App と本人ごとに有効なものは 1 つ）、`ai`（Pro や Max などのプラットフォーム AI プラン。5 時間と週の利用枠をマイクロドルで持ち、1 人 1 つ）、`storage`（プラットフォームのストレージプラン。`entitlement.storage_bytes`、1 人 1 つ、AI プランと併用可）。プラットフォームプランは Billing のシステム App `billing` に属し、カタログに `plan_group` 付きで表示されます。`GET /v1/me/subscriptions` は `plan_group`、予約中の `pending_plan_id`、`change_options`（同じグループの他のプラン。`direction` は `upgrade` または `downgrade`）を返します。`POST /v1/me/subscriptions/{subscription}/change`（`{plan_id, confirm: true}`、Billing セッション）は、日割りの Stripe 請求で今すぐアップグレード（支払い後に適用）するか、期間末へのダウングレードを予約します。現在のプランを選ぶと予約中のダウングレードが取り消されます。
+
+**AI の利用単位。** 利用枠、追加 AI クレジット、AI リクエストの請求は、プロバイダー原価のマイクロドルです: 1 AI クレジット = 1 米ドル = 1,000,000 単位。リクエストにはエイリアスの単価でトークン原価が請求され、生成レスポンスの `billed_units` はその原価です。
 
 ## 複数アカウント {#multiple-accounts}
 AuthCenter はブラウザーごとに最大 5 つのサインイン済みアカウントを保持します。AuthCenter または Billing のアバターメニュー、または `/accounts/choose` で、パスワードなしで切り替えられます。各アカウントはサーバー側に独自のセッションを持ちます。アカウントの一覧とセッション単位の番号（`/user/0`、`/user/1` など）はサーバー側に保存され、ブラウザーにはその一覧を識別するランダムな HttpOnly Cookie だけが保存されます。ブラウザーに表示されるアカウント識別子は不透明な値です。切り替えとサインアウトのリンクはすべて署名付きで、約 10 分で期限切れになります。1 つのアカウントからのサインアウト（アプリからの `POST /api/logout` を含む）では、ブラウザーのほかのアカウントは維持され、別のアカウントが自動で有効になることもありません。`POST /api/logout?all=1` または「すべてのアカウントからサインアウト」ですべて終了します。

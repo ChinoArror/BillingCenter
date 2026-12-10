@@ -97,7 +97,8 @@ async function keepPlan(sub: Subscription) {
               {{ option.direction === 'upgrade' ? 'Upgrade: starts now. Stripe charges the difference for the rest of this period.' : 'Downgrade: starts on ' + dateOnly(changing.current_period_end) + '. You keep ' + changing.plan_name + ' until then; no refund.' }}</small></span>
         </label>
       </div>
-      <p v-if="changeError" class="callout" data-tone="danger" role="alert">{{ changeError }}</p>
+      <p class="subtle-text" style="margin-top:12px">Upgrades start now with a pro-rated charge; downgrades start at your next renewal. <a href="/user/docs/en/payments.html#change-plan">Learn more</a></p>
+      <p v-if="changeError" class="callout" data-tone="danger" role="alert">{ changeError }</p>
     </template>
     <template #footer>
       <button type="button" class="btn btn-secondary" :disabled="busy" @click="changing = null">Cancel</button>

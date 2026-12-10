@@ -105,7 +105,7 @@ onMounted(async () => {
   <div class="store-wrap">
     <section class="store-hero">
       <h1>Apps and plans for your Aryuki account</h1>
-      <p>Buy an App once and keep it, or subscribe to plans that include more. Payment is handled by Stripe, which shows the final amount, including any tax, before you pay.</p>
+      <p>Buy an App once and keep it, or subscribe to plans that include more. Payment is handled by Stripe, which shows the final amount, including any tax, before you pay. <a href="/user/docs/en/payments.html">How buying works</a></p>
     </section>
     <div v-if="canceled" class="callout" data-tone="neutral" style="margin-bottom:24px"><Info :size="18" aria-hidden="true" /><div class="callout-body"><strong>Checkout canceled</strong><span>No payment was taken. You can start again whenever you’re ready.</span></div></div>
     <StartedCheckouts v-if="identity && identity.principal_kind !== 'admin'" :key="'started-' + (checkout ? 1 : 0)" />

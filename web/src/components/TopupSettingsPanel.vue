@@ -51,7 +51,7 @@ onMounted(load);
 <template>
   <section class="panel" aria-labelledby="topup-title" style="margin-bottom:24px">
     <div class="panel-head"><div><h2 id="topup-title">AI credit top-up</h2>
-      <p>Customers choose an amount from HK$30 to HK$500 and get credits at the rate you set, valid for one year. Top-ups are generally not refundable; an override is available when refunding an order.</p></div>
+      <p>Customers choose an amount from HK$30 to HK$500 and get credits at the rate you set, valid for one year. Top-ups are generally not refundable; an override is available when refunding an order. <a href="/user/docs/en/admin.html#top-up">Learn more</a></p></div>
       <StatusBadge v-if="data" :status="data.live ? 'active' : data.enabled ? 'pending' : 'paused'" :label="data.live ? 'In the store' : data.enabled ? 'Setting up' : 'Off'" /></div>
     <p v-if="loadError" class="callout" data-tone="danger" role="alert">{{ loadError }} <button type="button" class="link-button" @click="load">Try again</button></p>
     <div v-else-if="data" class="topup-admin">

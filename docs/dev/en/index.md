@@ -1,7 +1,7 @@
 ---
 title: Billing for developers
 summary: Connect a SubApp to Aryuki Billing to read entitlements and usage, send people to checkout, and meter work.
-updated: 2026-12-07
+updated: 2026-12-10
 ---
 
 Aryuki Billing decides who may use a V2 App and how much. Your SubApp signs people in with Aryuki Account, then asks Billing what the signed-in person is entitled to. Prices, plans, gifts and refunds are managed in Billing, not in your App.
@@ -15,7 +15,8 @@ Aryuki Billing decides who may use a V2 App and how much. Your SubApp signs peop
 | Let the person buy or subscribe | Link to the Store, or `BillingBrowserClient.checkout()` on the Billing origin | Browser |
 | Count work such as exports | Meters: reserve, then commit or release | Your backend |
 | Let people store files | Storage policy and reservations | Your backend |
-| AI with shared limits | `AiClient` through an alias | Your backend |
+| AI with shared limits | `AiClient` through an alias (charged in US dollars of usage; 1 AI credit = US$1) | Your backend |
+| Remove files when a person's storage stays over the limit | `storageRemovals()`, then release each allocation | Your backend |
 
 > [!IMPORTANT]
 > Service credentials stay on your backend. Browsers only ever hold your App's own session cookie. Never ship a service token in client-side code.
@@ -88,8 +89,25 @@ Link to Billing instead of rebuilding account pages in your App. Billing chooses
 | `https://billing.aryuki.com/user?view=apps` | Apps they can use |
 | `https://billing.aryuki.com/user?view=storage` | Their file storage |
 
+## Planned: unified metering pilots (pending) {#planned-metering}
+
+> [!NOTE]
+> **Status: pending.** The services this needs (agent runs, compute and items as sellable resources) are not available yet. Nothing here can be used today.
+
+**Goal.** Charge for work other than AI tokens and storage in the same way: an App reports work on a Billing meter, the person's plan or a purchase covers it, and Billing shows usage and limits.
+
+**Plan for when the services exist.**
+
+1. **One pilot at a time** on the existing App meters (reserve, then commit or release): agent runs (one per completed task), compute (execution seconds) or items.
+2. **Shared meters only when two Apps offer the same service in the same unit**; otherwise each App keeps its own meter.
+3. **Make it sellable:** offer the resource as a one-time purchase (a custom product) or as a subscription benefit (part of a platform plan), and show it on the person's **Usage** page.
+4. **Tests:** reservations never exceed the limit under concurrent calls; a release returns the reservation; usage is recorded per App; refunds withdraw only what is unused.
+
+Until then, Apps that need to count work use [Meters](/dev/docs/api.html) with their own per-person limits.
+
 ## Next steps {#next}
 
 - [Install the SDK](/dev/docs/installation.html): package versions, registry access and verification.
 - [API and integration reference](/dev/docs/api.html): endpoints, transports, meters, storage, subscriptions and AI aliases.
+- [SubApp integration, start to finish](https://accounts.aryuki.com/dev/docs/en/subapp-integration-v2): the complete V2 process (registration form, sign-in, profile token, Billing, storage, go-live checklist) and how it differs from Legacy Apps.
 - [Aryuki Account developer docs](https://accounts.aryuki.com/dev/docs/en): sign-in, silent renewal and multiple accounts.

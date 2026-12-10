@@ -29,6 +29,7 @@ const removing = computed(() => status.value?.state === 'removing' || (status.va
       <div class="over-limit-actions">
         <a class="btn btn-sm over-limit-primary" href="/store#storage">Add storage</a>
         <a class="btn btn-secondary btn-sm" :href="props.base + '/storage'">See what uses space</a>
+        <a class="btn btn-ghost btn-sm" href="/user/docs/en/usage.html#storage-over-limit">Learn more</a>
       </div>
     </div>
   </div>
