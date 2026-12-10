@@ -322,7 +322,9 @@ async function reconciliation(env) {
     ...(await storageOverageCounts(env)),
     quota_projection_lagging: await count(env, 'SELECT count(*) AS count FROM quota_projection_subjects WHERE reconcile_at < ?', now - 3600),
     retirement_jobs_due: await count(env, "SELECT count(*) AS count FROM product_retirement_jobs WHERE state IN ('scheduled','unknown') AND retire_after <= ?", now),
-    catalog_configuration_required: await count(env, "SELECT count(*) AS count FROM app_catalog_configuration_tasks WHERE state='configuration_required'"),
+    // A lifetime App still needs its product on sale (a later registration change can re-open the task, so check the product).
+    // App-specific (custom) products are sold outside Billing, so they are not a Billing task.
+    catalog_configuration_required: await count(env, "SELECT count(*) AS count FROM app_catalog_configuration_tasks t WHERE t.state='configuration_required' AND t.task_type='lifetime' AND NOT EXISTS (SELECT 1 FROM products lp WHERE lp.app_id=t.app_id AND lp.kind='lifetime_access' AND lp.state='live')"),
     ai_allowance_pending: await count(env, "SELECT count(*) AS count FROM ai_allowance_assignments WHERE state='pending'"),
     ai_allowance_conflicts: await count(env, "SELECT count(*) AS count FROM ai_allowance_assignments WHERE state='conflict'"),
   };
@@ -370,7 +372,7 @@ async function apps(env) {
         (SELECT name FROM products p WHERE p.app_id=a.app_id ORDER BY p.generation DESC LIMIT 1)) AS display_name,
       (SELECT count(*) FROM app_entitlements e WHERE e.app_id=a.app_id AND e.revoked_at IS NULL) AS active_entitlements,
       (SELECT count(*) FROM products p WHERE p.app_id=a.app_id AND p.state='live') AS live_products,
-      (SELECT group_concat(task_type) FROM app_catalog_configuration_tasks t WHERE t.app_id=a.app_id AND t.state='configuration_required') AS pending_tasks,
+      (SELECT group_concat(task_type) FROM app_catalog_configuration_tasks t WHERE t.app_id=a.app_id AND t.state='configuration_required' AND t.task_type='lifetime' AND NOT EXISTS (SELECT 1 FROM products lp WHERE lp.app_id=t.app_id AND lp.kind='lifetime_access' AND lp.state='live')) AS pending_tasks,
       -- A registration that names a storage policy Billing doesn't have yet: the App waits for that policy to activate.
       CASE WHEN a.storage_enabled=1 THEN NULL ELSE COALESCE(a.pending_storage_policy_id, (SELECT json_extract(c.config_json,'$.policy_id') FROM billing_app_version_commands c
         WHERE c.app_id=a.app_id ORDER BY c.revision DESC LIMIT 1)) END AS pending_storage_policy_id

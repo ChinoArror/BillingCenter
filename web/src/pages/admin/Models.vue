@@ -119,8 +119,11 @@ async function saveAlias() {
   if (!providerModel || !/^gemini-[A-Za-z0-9._-]{1,80}$/.test(providerModel)) e.model = manual.value ? 'Enter a Gemini model ID such as gemini-2.5-flash.' : 'Choose an upstream model.';
   if (!(a.max_input_bytes >= 1 && a.max_input_bytes <= 65536)) e.input = 'Enter 1–65536 bytes.';
   if (!(a.max_output_tokens >= 1 && a.max_output_tokens <= 65536)) e.output = 'Enter 1–65536 tokens.';
-  if (maxCost.value === null) e.cost = 'Enter both token prices in US dollars: requests are charged at these prices.';
-  else if (!creditsToUnits(a.reserve) || creditsToUnits(a.reserve)! < maxCost.value) e.reserve = `Hold at least US$${credits(maxCost.value, 6)} so the largest request is covered.`;
+  // Requests are charged at these prices, so both are required; each missing one is flagged on its own field.
+  const missing = (value: string | number) => value === '' || value === null || value === undefined || !(Number(value) >= 0);
+  if (missing(a.input_cost)) e.cost = 'Enter the input price in US dollars, for example 0.30.';
+  if (missing(a.output_cost)) e.cost_output = 'Enter the output price in US dollars, for example 2.50.';
+  if (maxCost.value !== null && (!creditsToUnits(a.reserve) || creditsToUnits(a.reserve)! < maxCost.value)) e.reserve = `Hold at least US$${credits(maxCost.value, 6)} so the largest request is covered.`;
   if (a.restrict_apps && !a.app_ids.length) e.apps = 'Choose at least one App, or turn the restriction off.';
   if (a.reason.trim().length < 3) e.reason = 'Enter an audit reason of at least 3 characters.';
   errors.value = e; if (Object.keys(e).length) return;
@@ -274,7 +277,7 @@ onMounted(async () => { await load(); apps.value = await loadApps().catch(() => 
       <p v-if="!costCurrency" class="callout" data-tone="neutral"><Info :size="16" aria-hidden="true" /><span>Set the provider cost currency on the Usage tab before entering prices. {{ alias.input_cost !== '' || alias.output_cost !== '' ? 'The existing values below were entered without a currency and are kept unchanged.' : '' }}</span></p>
       <div class="form-grid">
         <UiField :label="costCurrency ? `Input price per 1M tokens (${costCurrency})` : 'Input price per 1M tokens (unit not confirmed)'" :hint="costCurrency ? 'For example 0.075.' : undefined" required :error="errors.cost" v-slot="{ id, describedby }"><input :id="id" v-model="alias.input_cost" class="input" type="number" min="0" :step="costCurrency ? '0.000001' : '1'" :disabled="!costCurrency" :aria-describedby="describedby"></UiField>
-        <UiField :label="costCurrency ? `Output price per 1M tokens (${costCurrency})` : 'Output price per 1M tokens (unit not confirmed)'" hint="Thinking tokens count as output." optional v-slot="{ id, describedby }"><input :id="id" v-model="alias.output_cost" class="input" type="number" min="0" :step="costCurrency ? '0.000001' : '1'" :disabled="!costCurrency" :aria-describedby="describedby"></UiField>
+        <UiField :label="costCurrency ? `Output price per 1M tokens (${costCurrency})` : 'Output price per 1M tokens (unit not confirmed)'" hint="Thinking tokens count as output." required :error="errors.cost_output" v-slot="{ id, describedby }"><input :id="id" v-model="alias.output_cost" class="input" type="number" min="0" :step="costCurrency ? '0.000001' : '1'" :disabled="!costCurrency" :aria-describedby="describedby"></UiField>
       </div>
     </section>
     <section class="form-section"><h3>Availability</h3>

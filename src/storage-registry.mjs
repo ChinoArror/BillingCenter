@@ -70,7 +70,8 @@ async function appVersionCommand(request,env) {
         `INSERT INTO app_catalog_configuration_tasks(app_id,task_type,revision,state)
          SELECT ?,?,?,? WHERE EXISTS (SELECT 1 FROM billing_app_version_commands WHERE operation_id=?)
          ON CONFLICT(app_id,task_type) DO UPDATE SET revision=excluded.revision,state=excluded.state,updated_at=unixepoch()`
-      ).bind(app,kind,revision,enabled?'configuration_required':'retired',operation)),
+      // App-specific products are sold outside Billing (owner decision), so they never become a Billing task.
+      ).bind(app,kind,revision,enabled && kind==='lifetime'?'configuration_required':'retired',operation)),
       ...(model==='lifetime' ? [db.prepare(`INSERT INTO products(product_id,app_id,name,kind,generation,state)
         SELECT ?,?,?,'lifetime_access',1,'draft' WHERE EXISTS (SELECT 1 FROM billing_app_version_commands WHERE operation_id=?)
           AND NOT EXISTS (SELECT 1 FROM products WHERE app_id=? AND kind='lifetime_access')

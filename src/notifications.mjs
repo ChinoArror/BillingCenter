@@ -23,8 +23,8 @@ async function operatorFeed(env, uuid) {
       FROM stripe_events WHERE ?=1 AND status='failed'
     UNION ALL
     SELECT 'catalog:'||app_id||':'||task_type||':'||revision,'app_updates','Product configuration required',
-      'An App has a pending catalog configuration task.',0,updated_at FROM app_catalog_configuration_tasks
-      WHERE ?=1 AND state='configuration_required'
+      'An App needs its lifetime product put on sale.',0,updated_at FROM app_catalog_configuration_tasks t
+      WHERE ?=1 AND t.state='configuration_required' AND t.task_type='lifetime' AND NOT EXISTS (SELECT 1 FROM products lp WHERE lp.app_id=t.app_id AND lp.kind='lifetime_access' AND lp.state='live')
   ) SELECT operations.*,reads.read_at FROM operations LEFT JOIN billing_operator_notice_reads reads
     ON reads.user_uuid=? AND reads.notification_id=operations.id WHERE operations.created_at>=unixepoch()-2592000
     ORDER BY operations.created_at DESC,operations.id LIMIT 100`)
