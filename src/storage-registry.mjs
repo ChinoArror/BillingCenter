@@ -4,7 +4,7 @@ import { readJsonBody } from './json-body.mjs';
 import { notificationFeed, markNotificationRead } from './notifications.mjs';
 import { usageAnalytics } from './usage-analytics.mjs';
 import { appPricingInternal } from './product-lifecycle.mjs';
-import { internalRiskReview } from './ai/gateway.mjs';
+import { internalRiskReview, internalRiskModels } from './ai/gateway.mjs';
 
 export const registryBindingHost='billing-registry.internal';
 const encoder=new TextEncoder();
@@ -101,6 +101,7 @@ export async function storageRegistry(request,env) {
       if (request.method==='POST') return await markNotificationRead(request,env,uuid,uuid==='admin');
       return await notificationFeed(env,uuid,uuid==='admin',new URL(request.url).searchParams.get('summary')==='1');
     }
+    if (path==='/v1/internal/ai/models' && request.method==='GET') return await internalRiskModels(env);
     if (path==='/v1/internal/ai/risk-review' && request.method==='POST') return await internalRiskReview(env,await readJsonBody(request,16384));
     if (path==='/v1/internal/apps/apply-version' && request.method==='POST') return await appVersionCommand(request,env);
     if (path==='/v1/internal/apps/pricing' && request.method==='POST') {

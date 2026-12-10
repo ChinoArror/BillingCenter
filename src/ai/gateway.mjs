@@ -282,6 +282,18 @@ export async function aiRoute(path, request, env, ingress) {
 // AuthCenter risk review over the private registry binding (AUTH_REGISTRY_SYNC_TOKEN). Runs as the platform
 // administrator: no per-user quota (administrator quota is unlimited), but the upstream provider limits still apply.
 // Usage is recorded for App 'auth-center'. Input is pseudonymous (no names, emails or IP addresses).
+// Aliases AuthCenter can choose for risk review, with what each still needs before a review can run.
+export async function internalRiskModels(env) {
+  const enabled = env.AI_GATEWAY_ENABLED === 'true' && Boolean(env.PROVIDER_RATE && env.GEMINI_API_KEY && env.GEMINI_PROJECT_CODE);
+  const { results } = await env.DB.prepare(`SELECT m.model_code, m.label, m.provider_model, m.enabled,
+      m.input_cost_per_mtok IS NOT NULL AND m.output_cost_per_mtok IS NOT NULL AS priced,
+      EXISTS (SELECT 1 FROM ai_provider_limits p WHERE p.project_code = m.project_code AND p.provider_model = m.provider_model) AS limited
+    FROM ai_models m WHERE m.project_code = ? ORDER BY m.model_code`).bind(env.GEMINI_PROJECT_CODE ?? '').all();
+  return Response.json({ gateway_enabled: enabled, items: results.map(r => ({ model_code: r.model_code, label: r.label, provider_model: r.provider_model,
+    ready: Boolean(r.enabled && r.priced && r.limited), enabled: Boolean(r.enabled), priced: Boolean(r.priced), limited: Boolean(r.limited) })) },
+    { headers: { 'cache-control': 'no-store' } });
+}
+
 export async function internalRiskReview(env, body) {
   if (env.AI_GATEWAY_ENABLED !== 'true' || !env.PROVIDER_RATE || !env.GEMINI_API_KEY || !env.GEMINI_PROJECT_CODE) return apiError('ai_unavailable', 503);
   const code = body?.model_code;
