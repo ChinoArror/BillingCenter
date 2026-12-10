@@ -17,6 +17,8 @@ const validReason = value => typeof value === 'string' && value.trim().length >=
 const planIdPattern = /^[a-z0-9][a-z0-9_-]{2,63}$/;
 const planCodePattern = /^[a-z0-9][a-z0-9_-]{0,31}$/;
 const intervals = ['month', 'year'];
+const groups = ['app', 'ai', 'storage'];
+const MAX_STORAGE_BYTES = 100 * 1024 ** 4; // 100 TB
 const IDEMPOTENCY_WINDOW = 23 * 3600;
 export const subscriptionEvents = new Set(['customer.subscription.created', 'customer.subscription.updated',
   'customer.subscription.deleted', 'invoice.paid', 'invoice.payment_failed']);
@@ -81,14 +83,16 @@ async function listPlans(env, params) {
 // An offering may go on sale only when its commercial configuration is complete.
 function readiness(plan, prices) {
   const missing = [];
-  if (plan.access_model !== 'subscription') missing.push('app_not_subscription_model');
+  if ((plan.plan_group ?? 'app') === 'app' && plan.access_model !== 'subscription') missing.push('app_not_subscription_model');
+  if (plan.plan_group === 'ai' && !JSON.parse(plan.entitlement_json || '{}').ai_allowance) missing.push('ai_allowance_required');
+  if (plan.plan_group === 'storage' && !JSON.parse(plan.entitlement_json || '{}').storage_bytes) missing.push('storage_size_required');
   if (plan.app_status !== 'active') missing.push('app_not_active');
   if (!prices.some(price => price.enabled === 1)) missing.push('no_enabled_price');
   if (!plan.name?.trim()) missing.push('name_required');
   return { ready: missing.length === 0, missing };
 }
 
-function validEntitlement(value) {
+function validEntitlement(value, group = 'app') {
   if (value === undefined) return {};
   if (!value || typeof value !== 'object' || Array.isArray(value)) return null;
   const out = {};
@@ -96,8 +100,14 @@ function validEntitlement(value) {
     if (typeof value.ai_tier !== 'string' || !/^[a-z0-9_-]{1,32}$/.test(value.ai_tier)) return null;
     out.ai_tier = value.ai_tier;
   }
+  // AI allowances belong to AI tiers only (per-App AI allowances are retired); storage capacity to storage plans only.
+  if (value.ai_allowance !== undefined && value.ai_allowance !== null && group === 'storage') return null;
+  if (value.storage_bytes !== undefined) {
+    if (group !== 'storage' || !Number.isSafeInteger(value.storage_bytes) || value.storage_bytes <= 0 || value.storage_bytes > MAX_STORAGE_BYTES) return null;
+    out.storage_bytes = value.storage_bytes;
+  }
   if (value.ai_allowance !== undefined) {
-    // 5-hour and weekly allowance in weighted usage units; omitted or 0/0 means the plan includes no AI allowance.
+    // 5-hour and weekly allowance in micro-dollars of AI usage; omitted or 0/0 means the plan includes no AI allowance.
     const allowance = validAllowance(value.ai_allowance);
     if (allowance === null) return null;
     if (allowance) out.ai_allowance = allowance;
@@ -111,7 +121,9 @@ function validEntitlement(value) {
 
 async function savePlan(env, principal, body) {
   if (!body || !validReason(body.reason)) return apiError('audit_reason_required', 400);
-  const entitlement = validEntitlement(body.entitlement);
+  const group = body?.plan_group ?? 'app';
+  if (!groups.includes(group)) return apiError('invalid_subscription_plan', 400);
+  const entitlement = validEntitlement(body?.entitlement, group);
   if (typeof body.plan_id !== 'string' || !planIdPattern.test(body.plan_id) || typeof body.app_id !== 'string'
       || typeof body.plan_code !== 'string' || !planCodePattern.test(body.plan_code)
       || typeof body.name !== 'string' || !body.name.trim() || body.name.length > 80
@@ -120,19 +132,25 @@ async function savePlan(env, principal, body) {
       || !Number.isSafeInteger(body.position ?? 0) || !entitlement || !Number.isSafeInteger(body.expected_version)) {
     return apiError('invalid_subscription_plan', 400);
   }
-  const app = await env.DB.prepare("SELECT access_model FROM registered_apps WHERE app_id=? AND app_id<>'billing'").bind(body.app_id).first();
-  if (!app) return apiError('app_not_found', 404);
-  if (app.access_model !== 'subscription') return apiError('app_not_subscription_model', 409);
+  // Platform plans (AI tiers, storage) belong to Billing's system App; App plans to a subscription-model App.
+  if (group === 'app') {
+    const app = await env.DB.prepare("SELECT access_model FROM registered_apps WHERE app_id=? AND app_id<>'billing'").bind(body.app_id).first();
+    if (!app) return apiError('app_not_found', 404);
+    if (app.access_model !== 'subscription') return apiError('app_not_subscription_model', 409);
+  } else if (body.app_id !== 'billing') return apiError('invalid_subscription_plan', 400);
   const existing = await env.DB.prepare('SELECT * FROM subscription_plans WHERE plan_id=?').bind(body.plan_id).first();
-  const policy = JSON.stringify({ cancellation: 'period_end', one_active_per_app: true });
+  if (existing && (existing.plan_group ?? 'app') !== group) return apiError('plan_group_immutable', 409);
+  // An App plan that already had an AI allowance keeps it when edited (existing subscribers); new ones can't add one.
+  if (group === 'app' && entitlement.ai_allowance && !planAllowance(existing?.entitlement_json)) return apiError('ai_allowance_platform_only', 409);
+  const policy = JSON.stringify(group === 'app' ? { cancellation: 'period_end', one_active_per_app: true } : { cancellation: 'period_end', one_active_per_group: group });
   const at = epoch();
   try {
     if (!existing) {
       if (body.expected_version !== 0) return apiError('plan_version_conflict', 409);
       await env.DB.prepare(`INSERT INTO subscription_plans (plan_id,app_id,plan_code,name,description,version,state,grace_days,entitlement_json,
-        policy_json,position,created_by,updated_by,created_at,updated_at) VALUES (?,?,?,?,?,1,'draft',?,?,?,?,?,?,?,?)`)
+        policy_json,position,created_by,updated_by,created_at,updated_at,plan_group) VALUES (?,?,?,?,?,1,'draft',?,?,?,?,?,?,?,?,?)`)
         .bind(body.plan_id, body.app_id, body.plan_code, body.name.trim(), (body.description ?? '').trim(), body.grace_days ?? 3,
-          JSON.stringify(entitlement), policy, body.position ?? 0, principal.userUuid, principal.userUuid, at, at).run();
+          JSON.stringify(entitlement), policy, body.position ?? 0, principal.userUuid, principal.userUuid, at, at, group).run();
     } else {
       if (existing.app_id !== body.app_id || existing.plan_code !== body.plan_code) return apiError('plan_identity_immutable', 409);
       if (existing.state === 'retired') return apiError('plan_retired', 409);
@@ -375,6 +393,8 @@ async function mirrorSubscription(env, subscription) {
     await env.DB.prepare(`UPDATE app_entitlements SET valid_until=MIN(valid_until, ?) WHERE source='stripe_subscription'
       AND entitlement_id IN (SELECT entitlement_id FROM subscription_invoice_grants WHERE stripe_subscription_id=?)`)
       .bind(subscription.ended_at, subscription.id).run();
+    await env.DB.prepare(`UPDATE storage_capacity_grants SET expires_at=MIN(COALESCE(expires_at, ?), ?) WHERE grant_id=?`)
+      .bind(subscription.ended_at, subscription.ended_at, 'subscription:' + subscription.id).run();
   }
   // Status, cancellation and period changes can change which allowance applies.
   await syncAiAllowance(env, order.user_uuid);
@@ -423,11 +443,25 @@ async function grantInvoice(env, stripe, invoiceId) {
       SELECT 1 FROM subscription_invoice_grants g WHERE g.stripe_subscription_id=?) THEN 'fulfilled' ELSE 'manual_review' END, updated_at=?
     WHERE order_id=?`).bind(subscriptionId, now, order.order_id).run();
   await recordInvoiceReceipt(env, invoice, order);
+  await extendStorageGrant(env, subscriptionId, order);
   // Automatic gifts for subscriptions: every paid period, flagged when it is the first payment.
   await triggerEventStatement(env.DB, { key: 'invoice:' + invoice.id, kind: 'subscription', target: order.plan_id, userUuid: order.user_uuid,
     firstPayment: invoice.billing_reason === 'subscription_create' }).run();
   // A paid period (first payment or renewal) extends or starts the allowance; duplicate events change nothing.
   await syncAiAllowance(env, order.user_uuid);
+}
+
+/** A storage subscription's capacity: one grant per subscription, valid to the latest paid period end plus grace. */
+async function extendStorageGrant(env, subscriptionId, order) {
+  const plan = await env.DB.prepare('SELECT plan_group, entitlement_json, grace_days FROM subscription_plans WHERE plan_id=?').bind(order.plan_id).first();
+  if (plan?.plan_group !== 'storage') return;
+  const bytes = JSON.parse(plan.entitlement_json || '{}').storage_bytes;
+  const paid = await env.DB.prepare('SELECT MAX(period_end) AS until FROM subscription_invoice_grants WHERE stripe_subscription_id=?').bind(subscriptionId).first();
+  if (!bytes || !paid?.until) return;
+  const until = paid.until + (plan.grace_days ?? 0) * 86400;
+  await env.DB.prepare(`INSERT INTO storage_capacity_grants (grant_id,user_uuid,bytes,expires_at) VALUES (?,?,?,?)
+    ON CONFLICT(grant_id) DO UPDATE SET bytes=excluded.bytes, expires_at=MAX(COALESCE(storage_capacity_grants.expires_at,0), excluded.expires_at)`)
+    .bind('subscription:' + subscriptionId, order.user_uuid, bytes, until).run();
 }
 
 export async function settleSubscriptionCheckout(env, stripe, session, order) {
@@ -461,7 +495,7 @@ export async function userSubscriptionsRoute(request, env, ingress) {
   const principal = await accountPrincipal(request, env, ingress, { allowBearer: true });
   if (principal instanceof Response) return principal;
   try {
-    const { results } = await env.DB.prepare(`SELECT s.stripe_subscription_id AS id, s.app_id, s.plan_id, p.name AS plan_name, s.status,
+    const { results } = await env.DB.prepare(`SELECT s.stripe_subscription_id AS id, s.app_id, s.plan_id, p.name AS plan_name, p.plan_group, s.status,
         s.current_period_end, s.cancel_at_period_end, r.billing_interval AS interval, r.unit_amount, r.currency,
         (SELECT MAX(e.valid_until) FROM app_entitlements e JOIN subscription_invoice_grants g ON g.entitlement_id=e.entitlement_id
           WHERE g.stripe_subscription_id=s.stripe_subscription_id AND e.revoked_at IS NULL) AS access_until

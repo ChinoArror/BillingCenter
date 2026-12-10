@@ -33,7 +33,7 @@ export function planAllowance(entitlementJson) {
 
 /** Active subscription entitlements of a person, grouped by plan, with the plan's current allowance. */
 async function activePlans(env, userUuid, now) {
-  const { results } = await env.DB.prepare(`SELECT e.entitlement_id, e.valid_until, s.plan_id, p.entitlement_json
+  const { results } = await env.DB.prepare(`SELECT e.entitlement_id, e.valid_until, s.plan_id, p.entitlement_json, p.plan_group
     FROM app_entitlements e
     JOIN subscription_invoice_grants g ON g.entitlement_id = e.entitlement_id
     JOIN subscriptions s ON s.stripe_account = g.stripe_account AND s.stripe_mode = g.stripe_mode AND s.stripe_subscription_id = g.stripe_subscription_id
@@ -45,7 +45,7 @@ async function activePlans(env, userUuid, now) {
     const allowance = planAllowance(row.entitlement_json);
     if (!allowance) continue;
     const known = plans.get(row.plan_id);
-    if (!known) plans.set(row.plan_id, { plan_id: row.plan_id, allowance, valid_until: row.valid_until, entitlement_id: row.entitlement_id });
+    if (!known) plans.set(row.plan_id, { plan_id: row.plan_id, allowance, valid_until: row.valid_until, entitlement_id: row.entitlement_id, platform: row.plan_group === 'ai' });
   }
   return [...plans.values()];
 }
@@ -58,7 +58,9 @@ export async function computeTarget(env, userUuid, now = epoch()) {
     return allowance ? { kind: 'plan', session: allowance.session_units, weekly: allowance.weekly_units, plan_id: 'owner-settings', entitlement_id: null, valid_until: null }
       : { kind: 'none', session: 0, weekly: 0, plan_id: null, entitlement_id: null, valid_until: null };
   }
-  const plans = await activePlans(env, userUuid, now);
+  const all = await activePlans(env, userUuid, now);
+  // A platform AI plan (one per person) takes precedence over allowances left on older App plans.
+  const plans = all.some(p => p.platform) ? all.filter(p => p.platform) : all;
   if (!plans.length) return { kind: 'none', session: 0, weekly: 0, plan_id: null, entitlement_id: null, valid_until: null };
   if (plans.length > 1) return { kind: 'conflict', plans: plans.map(p => ({ plan_id: p.plan_id, ...p.allowance, valid_until: p.valid_until })) };
   const [plan] = plans;

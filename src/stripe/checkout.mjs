@@ -15,7 +15,8 @@ const eligible = `p.kind = 'lifetime_access' AND p.state = 'live' AND p.sale_ena
   AND p.stripe_account = r.stripe_account AND p.stripe_mode = r.stripe_mode`;
 // Subscription offers: an active plan of a subscription-model App with an enabled monthly or annual price.
 export const eligibleSubscription = `p.kind = 'subscription_plan' AND p.state = 'live' AND p.sale_enabled = 1 AND a.status = 'active'
-  AND a.access_model = 'subscription' AND r.active = 1 AND r.billing_interval IN ('month','year') AND r.unit_amount > 0
+  AND (a.access_model = 'subscription' OR EXISTS (SELECT 1 FROM subscription_plans g WHERE g.product_id = p.product_id AND g.plan_group IN ('ai','storage')))
+  AND r.active = 1 AND r.billing_interval IN ('month','year') AND r.unit_amount > 0
   AND r.currency = '${checkoutCurrency}' AND p.generation = r.product_generation
   AND p.stripe_account = r.stripe_account AND p.stripe_mode = r.stripe_mode
   AND EXISTS (SELECT 1 FROM subscription_plans s WHERE s.product_id = p.product_id AND s.state = 'active')`;
@@ -24,8 +25,11 @@ const eligibleBundle = `p.kind = 'gift_bundle' AND p.state = 'live' AND p.sale_e
   AND r.unit_amount > 0 AND r.currency = '${checkoutCurrency}' AND p.generation = r.product_generation
   AND p.stripe_account = r.stripe_account AND p.stripe_mode = r.stripe_mode
   AND EXISTS (SELECT 1 FROM custom_products cp JOIN gift_templates t ON t.template_id = cp.gift_template_id WHERE cp.product_id = p.product_id AND t.state = 'active')`;
-const activeSubscription = `SELECT 1 FROM subscriptions s WHERE s.user_uuid = ? AND s.app_id = p.app_id
-  AND s.status IN ('active','trialing','past_due','incomplete')`;
+// One live subscription per App for App plans, per group (one AI tier, one storage plan) for platform plans.
+const activeSubscription = `SELECT 1 FROM subscriptions s JOIN subscription_plans held ON held.plan_id = s.plan_id
+  JOIN subscription_plans offered ON offered.product_id = p.product_id
+  WHERE s.user_uuid = ? AND s.status IN ('active','trialing','past_due','incomplete')
+  AND ((offered.plan_group = 'app' AND s.app_id = p.app_id) OR (offered.plan_group <> 'app' AND held.plan_group = offered.plan_group))`;
 // Credit top-ups have no stored price (Stripe gets one per session): on sale while the offer is on and the order's
 // Stripe Product (kept in stripe_price_id for top-ups) is still the top-up product's.
 const topupPurchasable = `(orders.topup_credits IS NOT NULL AND EXISTS (SELECT 1 FROM products p JOIN credit_topup_settings s ON s.singleton = 1

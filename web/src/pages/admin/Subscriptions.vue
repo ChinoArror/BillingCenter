@@ -18,8 +18,8 @@ import UiSelect from '../../components/ui/UiSelect.vue';
 import AppPicker from '../../components/ui/AppPicker.vue';
 
 type PlanPrice = { interval: 'month' | 'year'; version: number; currency: string; unit_amount: number; tax_behavior: string; enabled: number; reason: string; created_at: number };
-type Plan = { plan_id: string; app_id: string; plan_code: string; name: string; description: string; version: number; state: string; grace_days: number;
-  entitlement: { ai_tier?: string; features?: string[]; ai_allowance?: { session_units: number; weekly_units: number } }; position: number; sync_state: string; sync_error: string | null; active_subscribers: number;
+type Plan = { plan_id: string; app_id: string; plan_group?: 'app' | 'ai' | 'storage'; plan_code: string; name: string; description: string; version: number; state: string; grace_days: number;
+  entitlement: { ai_tier?: string; features?: string[]; ai_allowance?: { session_units: number; weekly_units: number }; storage_bytes?: number }; position: number; sync_state: string; sync_error: string | null; active_subscribers: number;
   prices: PlanPrice[]; readiness: { ready: boolean; missing: string[] }; updated_at: number };
 const plans = ref<Plan[] | null>(null);
 const subscriptionApps = ref<Array<{ app_id: string; access_model: string; status: string }>>([]);
@@ -29,7 +29,7 @@ const stripeConfigured = ref(true);
 const error = ref('');
 const busy = ref(false);
 const canWrite = computed(() => hasScope('catalog:write'));
-const missingLabels: Record<string, string> = { app_not_subscription_model: 'App doesn’t use the subscription model', app_not_active: 'App isn’t active', no_enabled_price: 'Add a monthly or annual price', name_required: 'Add a name' };
+const missingLabels: Record<string, string> = { app_not_subscription_model: 'App doesn’t use the subscription model', app_not_active: 'App isn’t active', no_enabled_price: 'Add a monthly or annual price', name_required: 'Add a name', ai_allowance_required: 'Add the AI allowance', storage_size_required: 'Add the storage size' };
 const errorsMap: Record<string, string> = { app_not_subscription_model: 'This App doesn’t use the subscription access model. Change it in AuthCenter first.', plan_version_conflict: 'This plan changed in the meantime. Reopen it.',
   price_version_conflict: 'This price changed in the meantime. Reopen the plan.', plan_configuration_incomplete: 'The plan isn’t ready to sell yet. Complete the missing items first.',
   plan_sync_incomplete: 'Stripe didn’t confirm the product and prices yet. Use “Retry Stripe sync”.', invalid_subscription_plan: 'Check the plan fields: IDs use lowercase letters, digits, - or _.',
@@ -48,7 +48,7 @@ const open = ref(false);
 const editing = ref<Plan | null>(null);
 const step = ref(1);
 const errors = useFieldErrors();
-const blank = () => ({ app_id: null as string | null, name: '', plan_id: '', plan_code: '', description: '', features: '', grace_days: 3, position: 0,
+const blank = () => ({ plan_group: 'app' as 'app' | 'ai' | 'storage', storageGb: '', app_id: null as string | null, name: '', plan_id: '', plan_code: '', description: '', features: '', grace_days: 3, position: 0,
   allowanceOn: false, session_units: '' as string, weekly_units: '' as string, ai_tier: undefined as string | undefined,
   month: '', year: '', monthOn: true, yearOn: false, tax: 'unspecified', reason: '' });
 const form = ref(blank());
@@ -57,26 +57,35 @@ watch(() => [form.value.name, form.value.app_id], () => {
   if (editing.value || idsTouched.value) return;
   const code = slugify(form.value.name, 32) || '';
   form.value.plan_code = code;
-  form.value.plan_id = form.value.app_id && code ? slugify(form.value.app_id + '-' + code, 64) : '';
+  form.value.plan_id = form.value.plan_group !== 'app' ? (code.length >= 3 ? code : code ? 'plan-' + code : '') : form.value.app_id && code ? slugify(form.value.app_id + '-' + code, 64) : '';
 });
-const steps = computed(() => editing.value ? ['Details', 'Review'] : ['App', 'Details', 'Prices', 'Review']);
+const steps = computed(() => editing.value ? ['Details', 'Review'] : ['Type', 'Details', 'Prices', 'Review']);
+const GB = 1024 ** 3;
+const groupLabels = { app: 'App subscription', ai: 'AI plan', storage: 'Storage plan' } as const;
+function chooseGroup(group: 'app' | 'ai' | 'storage') {
+  form.value.plan_group = group;
+  form.value.app_id = group === 'app' ? null : 'billing';
+  form.value.allowanceOn = group === 'ai';
+}
 const stepName = computed(() => steps.value[step.value - 1]);
 function create() { editing.value = null; form.value = blank(); idsTouched.value = false; step.value = 1; errors.value = {}; open.value = true; }
 function edit(plan: Plan) {
   editing.value = plan; errors.value = {}; step.value = 1;
-  form.value = { ...blank(), app_id: plan.app_id, name: plan.name, plan_id: plan.plan_id, plan_code: plan.plan_code, description: plan.description, features: (plan.entitlement.features ?? []).join('\n'), grace_days: plan.grace_days, position: plan.position,
+  form.value = { ...blank(), plan_group: plan.plan_group ?? 'app', storageGb: plan.entitlement.storage_bytes ? String(+(plan.entitlement.storage_bytes / GB).toFixed(3)) : '', app_id: plan.app_id, name: plan.name, plan_id: plan.plan_id, plan_code: plan.plan_code, description: plan.description, features: (plan.entitlement.features ?? []).join('\n'), grace_days: plan.grace_days, position: plan.position,
     allowanceOn: Boolean(plan.entitlement.ai_allowance), session_units: unitsToInput(plan.entitlement.ai_allowance?.session_units), weekly_units: unitsToInput(plan.entitlement.ai_allowance?.weekly_units),
     ai_tier: plan.entitlement.ai_tier };
   open.value = true;
 }
 function validate() {
   const f = form.value; const e: Record<string, string> = {};
-  if (stepName.value === 'App' && !f.app_id) e.app = 'Choose the subscription App this plan belongs to.';
+  if (stepName.value === 'Type' && f.plan_group === 'app' && !f.app_id) e.app = 'Choose the subscription App this plan belongs to.';
   if (stepName.value === 'Details') {
     if (!f.name.trim()) e.name = 'Enter the plan name customers will see.';
     if (!/^[a-z0-9][a-z0-9_-]{2,63}$/.test(f.plan_id)) e.plan_id = '3–64 lowercase letters, digits, - or _.';
     if (!/^[a-z0-9][a-z0-9_-]{0,31}$/.test(f.plan_code)) e.plan_code = '1–32 lowercase letters, digits, - or _.';
     if (!(Number.isInteger(f.grace_days) && f.grace_days >= 0 && f.grace_days <= 30)) e.grace = 'Enter 0–30 days.';
+    if (f.plan_group === 'storage' && !(Number(f.storageGb) > 0 && Number(f.storageGb) <= 102400)) e.storage = 'Enter a size from 0.001 to 102,400 GB.';
+    if (f.plan_group === 'ai' && !f.allowanceOn) e.session_units = 'An AI plan needs its 5-hour and weekly allowance.';
     if (f.allowanceOn) {
       if (!creditsToUnits(f.session_units)) e.session_units = 'Enter a US$ amount greater than 0, for example 2.50.';
       if (!creditsToUnits(f.weekly_units)) e.weekly_units = 'Enter a US$ amount greater than 0, for example 20.';
@@ -103,7 +112,8 @@ async function save() {
   if (f.ai_tier) entitlement.ai_tier = f.ai_tier;
   if (features.length) entitlement.features = features;
   if (f.allowanceOn) entitlement.ai_allowance = { session_units: creditsToUnits(f.session_units)!, weekly_units: creditsToUnits(f.weekly_units)! };
-  const plan = await adminSend<{ version: number }>('/v1/admin/subscription-plans', 'POST', { plan_id: f.plan_id, app_id: f.app_id, plan_code: f.plan_code, name: f.name.trim(),
+  if (f.plan_group === 'storage') entitlement.storage_bytes = Math.round(Number(f.storageGb) * GB);
+  const plan = await adminSend<{ version: number }>('/v1/admin/subscription-plans', 'POST', { plan_id: f.plan_id, app_id: f.app_id, plan_group: f.plan_group, plan_code: f.plan_code, name: f.name.trim(),
     description: f.description.trim(), grace_days: f.grace_days, entitlement, position: f.position, reason: f.reason.trim(), expected_version: editing.value?.version ?? 0 });
   if (!plan.ok) { busy.value = false; errors.value = { reason: explain(plan.code) }; return; }
   if (!editing.value) {
@@ -167,22 +177,22 @@ onMounted(async () => { await load(); apps.value = await loadApps().catch(() => 
 
 <template>
   <PageHeader title="Subscription plans" description="Plans for subscription Apps with monthly or annual prices. A plan goes on sale only when it is complete; price changes never affect existing subscribers.">
-    <button v-if="canWrite" type="button" class="btn btn-primary" :disabled="!subscriptionApps.length" @click="create"><Plus :size="16" aria-hidden="true" />New plan</button>
+    <button v-if="canWrite" type="button" class="btn btn-primary" @click="create"><Plus :size="16" aria-hidden="true" />New plan</button>
   </PageHeader>
   <div v-if="!stripeConfigured" class="callout" data-tone="warning"><Info :size="18" aria-hidden="true" /><div class="callout-body">Stripe isn’t configured for this deployment. Plans can be prepared but not put on sale.</div></div>
-  <div v-if="plans !== null && !subscriptionApps.length" class="callout" data-tone="neutral"><Info :size="18" aria-hidden="true" /><div class="callout-body"><strong>No App uses the subscription model yet</strong>
+  <div v-if="plans !== null && !subscriptionApps.length" class="callout" data-tone="neutral"><Info :size="18" aria-hidden="true" /><div class="callout-body"><strong>No App uses the subscription model yet (AI and storage plans are available)</strong>
     <span>Register or convert an App in AuthCenter with the “Subscription” access model. It appears here after synchronization, and then you can create plans for it.</span></div></div>
   <p v-if="error" class="callout" data-tone="danger" role="alert">{{ error }}</p>
   <div v-else-if="plans === null" class="stack-sm"><span v-for="n in 3" :key="n" class="skeleton" style="height:48px" /></div>
-  <EmptyState v-else-if="!plans.length" :icon="CircleDollarSign" title="No subscription plans yet" :description="subscriptionApps.length ? 'Create a plan, add prices, then put it on sale.' : 'Plans need a subscription App first.'">
-    <button v-if="canWrite && subscriptionApps.length" type="button" class="btn btn-primary" @click="create">Create a plan</button>
+  <EmptyState v-else-if="!plans.length" :icon="CircleDollarSign" title="No subscription plans yet" :description="'Create an AI plan, a storage plan or an App subscription, add prices, then put it on sale.'">
+    <button v-if="canWrite" type="button" class="btn btn-primary" @click="create">Create a plan</button>
   </EmptyState>
   <section v-for="group in groups" v-else :key="group.app" class="panel">
-    <div class="panel-head"><h2>{{ appName(apps, group.app) }}</h2><span class="subtle-text mono">{{ group.app }}</span></div>
+    <div class="panel-head"><h2>{{ group.app === 'billing' ? 'Platform plans' : appName(apps, group.app) }}</h2><span class="subtle-text">{{ group.app === 'billing' ? 'AI plans and storage plans, used in every App' : group.app }}</span></div>
     <div class="table-wrap flush"><table class="table">
       <thead><tr><th>Plan</th><th class="num">Monthly</th><th class="num">Annual</th><th class="num">Subscribers</th><th>Status</th><th class="actions">Actions</th></tr></thead>
       <tbody><tr v-for="plan in group.list" :key="plan.plan_id">
-        <td><div class="cell-main"><span>{{ plan.name }}</span><span class="mono">{{ plan.plan_id }} · v{{ plan.version }} · {{ plan.grace_days }}-day grace</span></div>
+        <td><div class="cell-main"><span>{{ plan.name }} <span v-if="plan.plan_group && plan.plan_group !== 'app'" class="badge" :data-tone="plan.plan_group === 'ai' ? 'accent' : 'info'">{{ groupLabels[plan.plan_group] }}</span></span><span class="mono">{{ plan.plan_id }} · v{{ plan.version }} · {{ plan.grace_days }}-day grace</span></div>
           <div v-if="!plan.readiness.ready && plan.state !== 'retired'" class="row" style="gap:4px;margin-top:4px"><span v-for="code in plan.readiness.missing" :key="code" class="badge" data-tone="warning">{{ missingLabels[code] ?? code }}</span></div></td>
         <td v-for="interval in ['month', 'year'] as const" :key="interval" class="num">
           <template v-if="latest(plan, interval)">{{ moneyExact(latest(plan, interval)!.unit_amount, latest(plan, interval)!.currency) }}<div v-if="!latest(plan, interval)!.enabled" class="subtle-text">Not offered</div></template><span v-else class="subtle-text">—</span>
@@ -200,8 +210,14 @@ onMounted(async () => { await load(); apps.value = await loadApps().catch(() => 
 
   <UiDrawer :open="open" size="lg" :title="editing ? 'Edit ' + editing.name : 'New subscription plan'" :description="editing ? 'Prices are edited from the plan list.' : 'The plan is created as a draft; it isn’t sold until you put it on sale.'" :busy="busy" :dirty="open && !!form.name" @close="open = false">
     <template #steps><ol class="drawer-steps" style="list-style:none;margin:0"><li v-for="(label, index) in steps" :key="label" class="step" :aria-current="step === index + 1 ? 'step' : undefined" :data-done="step > index + 1"><span class="step-num">{{ index + 1 }}</span>{{ label }}</li></ol></template>
-    <template v-if="stepName === 'App'">
-      <UiField label="Subscription App" hint="Only active Apps that use the subscription access model can have plans. Others are shown with the reason." required :error="errors.app" v-slot="{ id, describedby, invalid }">
+    <template v-if="stepName === 'Type'">
+      <fieldset class="choice-grid" style="border:0;padding:0;margin:0 0 var(--space-4)">
+        <legend class="field-label" style="margin-bottom:var(--space-2)">What kind of plan?</legend>
+        <label class="choice-card" :data-selected="form.plan_group === 'ai'"><input type="radio" name="plan-group" :checked="form.plan_group === 'ai'" @change="chooseGroup('ai')"><span><strong>AI plan</strong><small>A platform AI tier such as Pro or Max: 5-hour and weekly allowance in US$, used in every App. One AI plan per person.</small></span></label>
+        <label class="choice-card" :data-selected="form.plan_group === 'storage'"><input type="radio" name="plan-group" :checked="form.plan_group === 'storage'" @change="chooseGroup('storage')"><span><strong>Storage plan</strong><small>Extra storage shared by every App, for as long as it is paid. Can be combined with an AI plan.</small></span></label>
+        <label class="choice-card" :data-selected="form.plan_group === 'app'"><input type="radio" name="plan-group" :checked="form.plan_group === 'app'" @change="chooseGroup('app')"><span><strong>App subscription</strong><small>Access to one subscription-model App. AI allowances come from AI plans.</small></span></label>
+      </fieldset>
+      <UiField v-if="form.plan_group === 'app'" label="Subscription App" hint="Only active Apps that use the subscription access model can have plans. Others are shown with the reason." required :error="errors.app" v-slot="{ id, describedby, invalid }">
         <AppPicker v-model="form.app_id" :apps="apps" :eligible="eligibleApp" :input-id="id" :describedby="describedby" :invalid="invalid" />
       </UiField>
     </template>
@@ -217,9 +233,11 @@ onMounted(async () => { await load(); apps.value = await loadApps().catch(() => 
         <UiField label="Grace period (days)" hint="Access continues this long after a paid period ends, for example when a renewal payment fails. 0–30." required :error="errors.grace" v-slot="{ id, describedby, invalid }"><input :id="id" v-model.number="form.grace_days" class="input" type="number" min="0" max="30" :aria-describedby="describedby" :aria-invalid="invalid"></UiField>
         <UiField label="Display order" hint="Lower numbers appear first in the store." optional v-slot="{ id }"><input :id="id" v-model.number="form.position" class="input" type="number"></UiField>
       </div>
-      <fieldset class="allowance-fieldset">
+      <UiField v-if="form.plan_group === 'storage'" label="Storage (GB)" hint="Capacity shared by every App while the plan is paid, including the grace period." required :error="errors.storage" v-slot="{ id, describedby, invalid }">
+        <input :id="id" v-model="form.storageGb" class="input" inputmode="decimal" placeholder="For example 100" :aria-describedby="describedby" :aria-invalid="invalid"></UiField>
+      <fieldset v-if="form.plan_group === 'ai' || (form.plan_group === 'app' && form.allowanceOn)" class="allowance-fieldset">
         <legend>AI allowance</legend>
-        <label class="switch-row" style="padding:0">
+        <label v-if="form.plan_group === 'app'" class="switch-row" style="padding:0">
           <span class="switch-row-copy"><strong>Include a 5-hour and weekly AI allowance</strong><span>Subscribers get these limits while the subscription is paid, including the grace period. Usage beyond them can use Extra AI Credits if the person turned that on. <a href="/user/docs/en/admin.html#ai-allowance">How allowances work</a></span></span>
           <input v-model="form.allowanceOn" type="checkbox" role="switch" class="switch">
         </label>
@@ -241,7 +259,9 @@ onMounted(async () => { await load(); apps.value = await loadApps().catch(() => 
     </template>
     <template v-else>
       <div class="subtle-box">
-        <div class="kv-row"><span>App</span><span>{{ appName(apps, form.app_id) }}</span></div>
+        <div class="kv-row"><span>Type</span><span>{{ groupLabels[form.plan_group] }}</span></div>
+        <div v-if="form.plan_group === 'app'" class="kv-row"><span>App</span><span>{{ appName(apps, form.app_id) }}</span></div>
+        <div v-if="form.plan_group === 'storage'" class="kv-row"><span>Storage</span><span>{{ form.storageGb }} GB</span></div>
         <div class="kv-row"><span>Name</span><strong>{{ form.name }}</strong></div>
         <div class="kv-row"><span>Plan ID / code</span><span class="mono">{{ form.plan_id }} / {{ form.plan_code }}</span></div>
         <div class="kv-row"><span>Grace period</span><span>{{ form.grace_days }} days</span></div>

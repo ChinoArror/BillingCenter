@@ -14,6 +14,7 @@ export async function readCatalog(env, productId = null) {
       SELECT r.price_code AS id, p.product_id, p.name, p.description, p.kind, p.app_id,
              a.access_model, r.price_code, r.currency, r.unit_amount, r.billing_interval,
              c.revision, c.listing_json, c.detail_json,
+             (SELECT s.plan_group FROM subscription_plans s WHERE s.product_id = p.product_id) AS plan_group,
              (SELECT v.components_json FROM custom_products cp JOIN gift_templates t ON t.template_id = cp.gift_template_id
                JOIN gift_template_versions v ON v.template_id = t.template_id AND v.version = t.current_version
                WHERE cp.product_id = p.product_id AND p.kind = 'gift_bundle') AS includes_json
@@ -49,7 +50,9 @@ export async function readCatalog(env, productId = null) {
 }
 
 // Custom products list what they include (the saved gift's contents; expiries as dates or days after purchase).
-function publicOffer({ revision: _, listing_json: _listing, detail_json: _detail, includes_json: includes, ...offer }) {
+function publicOffer({ revision: _, listing_json: _listing, detail_json: _detail, includes_json: includes, plan_group: group, ...plain }) {
+  // Subscription plans say which group they belong to (an App's plan, a platform AI tier or a storage plan).
+  const offer = group ? { ...plain, plan_group: group } : plain;
   if (!includes) return offer;
   const parts = JSON.parse(includes).map(({ kind, app_ids, units, bytes, count, reset_kind, quantity, meter_code, expires_at, expires_in_days }) =>
     ({ kind, app_ids, units, bytes, count, reset_kind, quantity, meter_code, expires_at, expires_in_days }));

@@ -280,3 +280,69 @@ test('price writes need a recent sign-in (step-up); plan text and reads do not',
     assert.ok((await admin('/v1/admin/subscription-plans/render-pro/prices', price('month', 4000, 0))).ok);
   } finally { stripe.restore(); f.sqlite.close(); }
 });
+
+test('platform plans: one AI tier and one storage plan per person; AI allowances only on AI tiers; storage capacity follows paid periods', async () => {
+  const stripe = fakeStripe();
+  const f = fixture();
+  try {
+    const admin = await f.login('admin');
+    const platform = (id, group, entitlement) => admin('/v1/admin/subscription-plans', { plan_id: id, app_id: 'billing', plan_code: id, name: id.toUpperCase(),
+      description: 'Platform plan', grace_days: 2, plan_group: group, entitlement, reason: 'Create platform plan', expected_version: 0 });
+    // AI allowances belong to AI tiers; storage to storage plans; App plans can't add an AI allowance any more.
+    assert.equal((await admin('/v1/admin/subscription-plans', { ...plan, plan_id: 'render-ai', entitlement: { ai_allowance: { session_units: 1_000_000, weekly_units: 5_000_000 } } })).status, 409);
+    assert.equal((await platform('bad-storage', 'storage', { ai_allowance: { session_units: 1, weekly_units: 2 } })).status, 400);
+    assert.equal((await admin('/v1/admin/subscription-plans', { ...plan, plan_id: 'odd', app_id: 'render', plan_group: 'ai' })).status, 400, 'platform plans belong to Billing');
+    assert.equal((await platform('pro', 'ai', { ai_allowance: { session_units: 5_000_000, weekly_units: 50_000_000 } })).status, 201);
+    assert.equal((await platform('max', 'ai', { ai_allowance: { session_units: 25_000_000, weekly_units: 250_000_000 } })).status, 201);
+    assert.equal((await platform('storage-100', 'storage', { storage_bytes: 100 * 1024 ** 3 })).status, 201);
+    assert.equal((await platform('empty-ai', 'ai', {})).status, 201);
+    await admin('/v1/admin/subscription-plans/empty-ai/prices', price('month', 1000, 0));
+    const incomplete = await admin('/v1/admin/subscription-plans/empty-ai/state', { state: 'active', reason: 'Go live' });
+    assert.equal(incomplete.status, 409);
+    assert.ok((await incomplete.json()).missing.includes('ai_allowance_required'));
+    for (const [id, amount] of [['pro', 15000], ['max', 70000], ['storage-100', 2000]]) {
+      await admin(`/v1/admin/subscription-plans/${id}/prices`, price('month', amount, 0));
+      assert.equal((await admin(`/v1/admin/subscription-plans/${id}/state`, { state: 'active', reason: 'Go live' })).status, 200, id);
+    }
+    const listed = await (await f.call('/v1/catalog')).json();
+    assert.deepEqual(listed.items.map(item => [item.price_code, item.plan_group]).sort(),
+      [['sub-max-month', 'ai'], ['sub-pro-month', 'ai'], ['sub-storage-100-month', 'storage']]);
+    const user = await f.login('user-1');
+    const buy = (code, op) => user('/v1/checkout/session', { price_code: code, operation_id: op, quantity: 1 }, { 'idempotency-key': op });
+    const start = Math.floor(Date.now() / 1000);
+    // Pro: the AI allowance is applied.
+    assert.equal((await buy('sub-pro-month', 'platform-operation-01')).status, 200);
+    const proSub = stripe.complete('cs_1', start);
+    f.deliver('checkout.session.completed', 'cs_1');
+    await drainStripeInbox(f.env);
+    const assignment = f.sqlite.prepare("SELECT session_units, weekly_units, state FROM ai_allowance_assignments WHERE user_uuid='user-1'").get();
+    // The target is Pro's US$5 / US$50; this fixture has no quota object to push to (ai-allowance tests cover the push).
+    assert.deepEqual([assignment.session_units, assignment.weekly_units], [5_000_000, 50_000_000]);
+    // One AI tier at a time: Max is refused while Pro is live; a storage plan can be added next to it.
+    assert.equal((await buy('sub-max-month', 'platform-operation-02')).status, 409);
+    assert.equal((await buy('sub-storage-100-month', 'platform-operation-03')).status, 200);
+    const storageSub = stripe.complete('cs_2', start);
+    f.deliver('checkout.session.completed', 'cs_2');
+    await drainStripeInbox(f.env);
+    let grant = f.sqlite.prepare('SELECT bytes, expires_at FROM storage_capacity_grants WHERE grant_id=?').get('subscription:' + storageSub);
+    assert.deepEqual({ ...grant }, { bytes: 100 * 1024 ** 3, expires_at: start + 30 * DAY + 2 * DAY });
+    // Renewal extends the same grant (no second copy).
+    stripe.invoice('in_storage_renewal', storageSub, stripe.sessions.get('cs_2').line_items.data[0].price.id, start + 30 * DAY, 2000);
+    f.deliver('invoice.paid', 'in_storage_renewal');
+    await drainStripeInbox(f.env);
+    assert.equal(f.sqlite.prepare("SELECT COUNT(*) AS n FROM storage_capacity_grants WHERE grant_id LIKE 'subscription:%'").get().n, 1);
+    assert.equal(f.sqlite.prepare('SELECT expires_at FROM storage_capacity_grants WHERE grant_id=?').get('subscription:' + storageSub).expires_at, start + 62 * DAY);
+    // Platform plans are listed under Subscriptions with their group, not as Apps.
+    const mine = await (await user('/v1/me/subscriptions')).json();
+    assert.deepEqual(mine.items.map(item => [item.plan_id, item.plan_group]).sort(), [['pro', 'ai'], ['storage-100', 'storage']]);
+    const apps = await (await user('/v1/me/entitlements')).json();
+    assert.ok(!apps.items.some(item => item.app_id === 'billing' && item.source === 'stripe_subscription'));
+    // Ending the storage subscription caps its capacity at the end time.
+    Object.assign(stripe.subscriptions.get(storageSub), { status: 'canceled', ended_at: start + 40 * DAY });
+    f.deliver('customer.subscription.deleted', storageSub);
+    await drainStripeInbox(f.env);
+    grant = f.sqlite.prepare('SELECT expires_at FROM storage_capacity_grants WHERE grant_id=?').get('subscription:' + storageSub);
+    assert.equal(grant.expires_at, start + 40 * DAY);
+    assert.ok(proSub);
+  } finally { stripe.restore(); f.sqlite.close(); }
+});

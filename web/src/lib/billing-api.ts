@@ -358,6 +358,7 @@ function parseCatalogItem(entry: unknown, index: number): CatalogItem | null {
     listingBadge: asNonEmptyString(entry.listing_badge),
     detailAvailable: entry.detail_available === true,
     includes: Array.isArray(entry.includes) ? (entry.includes.filter((part: unknown) => isRecord(part) && typeof part.kind === 'string') as CatalogItem['includes']) : null,
+    planGroup: entry.plan_group === 'ai' || entry.plan_group === 'storage' || entry.plan_group === 'app' ? entry.plan_group : null,
   };
 }
 

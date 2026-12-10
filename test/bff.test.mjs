@@ -26,6 +26,9 @@ function fixture() {
   for (const statement of readFileSync(new URL('../migrations/0033_custom_products.sql', import.meta.url), 'utf8').split(/;\s*\n/)) {
     try { sqlite.exec(statement); } catch (error) { if (!/no such table|already exists|UNIQUE/.test(String(error.message))) throw error; }
   }
+  for (const statement of readFileSync(new URL('../migrations/0037_platform_plans.sql', import.meta.url), 'utf8').split(/;\s*\n/)) {
+    try { if (statement.trim()) sqlite.exec(statement); } catch (error) { if (!/no such table|duplicate column|already exists/.test(String(error.message))) throw error; }
+  }
   let revoked = false;
   const calls = [];
   const env = {

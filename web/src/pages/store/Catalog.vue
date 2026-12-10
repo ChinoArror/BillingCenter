@@ -51,7 +51,24 @@ const products = computed(() => {
 const focused = computed(() => focusApp.value && products.value.some(product => product.appId === focusApp.value) ? products.value.filter(product => product.appId === focusApp.value) : products.value);
 const packs = computed(() => focused.value.filter(product => product.kind === 'gift_bundle'));
 const lifetime = computed(() => focused.value.filter(product => product.kind !== 'gift_bundle' && !product.items.some(item => item.interval)));
-const plans = computed(() => focused.value.filter(product => product.items.some(item => item.interval)));
+const groupOf = (product: (typeof products.value)[number]) => product.items.find(item => item.planGroup)?.planGroup ?? 'app';
+const plans = computed(() => focused.value.filter(product => product.items.some(item => item.interval) && groupOf(product) === 'app'));
+// Platform plans: one AI plan (tier) and one storage plan per person, used in every App.
+const aiPlans = computed(() => focused.value.filter(product => product.items.some(item => item.interval) && groupOf(product) === 'ai'));
+const storagePlans = computed(() => focused.value.filter(product => product.items.some(item => item.interval) && groupOf(product) === 'storage'));
+const isPlan = (section: string) => section === 'plans' || section === 'ai' || section === 'storage';
+type MySubscription = { plan_id: string; plan_group?: string | null; active: boolean; plan_name: string };
+const mySubscriptions = ref<MySubscription[]>([]);
+/** For platform plans: this plan is the person's, or they hold another plan of the same group. */
+function platformOwnership(product: (typeof products.value)[number]) {
+  const group = groupOf(product);
+  if (group === 'app') return null;
+  const planId = product.key.replace(/^sub_/, '');
+  const live = mySubscriptions.value.filter(sub => sub.active && sub.plan_group === group);
+  if (live.some(sub => sub.plan_id === planId)) return 'Your current plan';
+  return live.length ? 'You have ' + live[0].plan_name : null;
+}
+const ownedLabel = (product: (typeof products.value)[number], section: string) => groupOf(product) !== 'app' ? platformOwnership(product) : ownership(product.appId, isPlan(section));
 function offer(product: (typeof products.value)[number]) {
   if (!product.items.some(item => item.interval)) return product.items[0];
   const want = interval[product.key] ?? 'month';
@@ -78,6 +95,8 @@ onMounted(async () => {
       for (const item of (await response.json()).items as Entitlement[]) map.set(item.app_id, [...(map.get(item.app_id) ?? []), item]);
       owned.value = map;
     }
+    const subs = await fetch('/v1/me/subscriptions', { credentials: 'same-origin' }).catch(() => null);
+    if (subs?.ok) mySubscriptions.value = (await subs.json()).items as MySubscription[];
   }
 });
 </script>
@@ -113,15 +132,15 @@ onMounted(async () => {
           </article>
         </template>
         <p v-if="focusApp && focused.length !== products.length" class="callout" data-tone="info"><span>Showing offers for {{ focused[0]?.name }}.</span> <a href="/store" @click.prevent="focusApp = null">Show all Apps</a></p>
-        <template v-for="section in [{ id: 'lifetime', title: 'Buy once', note: 'Lifetime access to an App with a one-time payment.', list: lifetime }, { id: 'plans', title: 'Subscription plans', note: 'Billed monthly or yearly. Cancel any time.', list: plans }, { id: 'packs', title: 'Packs and extras', note: 'One-time purchases that add AI credits, storage and more to your account.', list: packs }]" :key="section.id">
+        <template v-for="section in [{ id: 'lifetime', title: 'Buy once', note: 'Lifetime access to an App with a one-time payment.', list: lifetime }, { id: 'ai', title: 'AI plans', note: 'More AI usage in every App, refilled every 5 hours and every week. One AI plan at a time.', list: aiPlans }, { id: 'storage', title: 'Storage plans', note: 'More storage shared by every App, for as long as you subscribe.', list: storagePlans }, { id: 'plans', title: 'App subscriptions', note: 'Billed monthly or yearly. Cancel any time.', list: plans }, { id: 'packs', title: 'Packs and extras', note: 'One-time purchases that add AI credits, storage and more to your account.', list: packs }]" :key="section.id">
           <div v-if="section.list.length" class="store-section-title"><h2>{{ section.title }}</h2><span class="subtle-text">{{ section.note }}</span></div>
           <div v-if="section.list.length" class="catalog">
             <article v-for="product in section.list" :key="product.key" class="product-card" data-clickable tabindex="0" :aria-label="'Details for ' + product.name"
-              @click="openCard($event, product, section.id === 'plans')" @keydown="onCardKey($event, product, section.id === 'plans')">
+              @click="openCard($event, product, isPlan(section.id))" @keydown="onCardKey($event, product, isPlan(section.id))">
               <div v-if="product.image" class="product-media" :style="{ '--card-ratio': product.imageRatio.replace(':', ' / ') }"><img :src="product.image" alt="" loading="lazy"></div>
               <div class="product-body">
                 <div class="row-between" style="align-items:flex-start;flex-wrap:nowrap">
-                  <AppIdentity :app-id="product.appId" :name="product.name" :sub="section.id === 'plans' ? 'Subscription' : section.id === 'packs' ? 'One-time pack' : 'Lifetime access'" />
+                  <AppIdentity :app-id="product.appId" :name="product.name" :sub="section.id === 'ai' ? 'AI plan' : section.id === 'storage' ? 'Storage plan' : isPlan(section.id) ? 'Subscription' : section.id === 'packs' ? 'One-time pack' : 'Lifetime access'" />
                   <span v-if="product.badge" class="badge" data-tone="accent">{{ product.badge }}</span>
                 </div>
                 <p v-if="product.description">{{ product.description }}</p>
@@ -129,14 +148,14 @@ onMounted(async () => {
                   <button type="button" :aria-pressed="(interval[product.key] ?? 'month') === 'month'" @click="interval[product.key] = 'month'">Monthly</button>
                   <button type="button" :aria-pressed="interval[product.key] === 'year'" @click="interval[product.key] = 'year'">Yearly<template v-if="yearlySaving(product)"> · save {{ yearlySaving(product) }}%</template></button>
                 </div>
-                <button type="button" class="link-button subtle-text" style="justify-self:start" @click="viewing = { ...product, plan: section.id === 'plans' }">Details and features</button>
+                <button type="button" class="link-button subtle-text" style="justify-self:start" @click="viewing = { ...product, plan: isPlan(section.id) }">Details and features</button>
               </div>
               <div class="product-foot">
                 <span class="price"><strong>{{ money(offer(product).unitAmount, offer(product).currency) }}</strong><small>{{ offer(product).interval ? 'per ' + offer(product).interval : 'one-time' }}</small></span>
-                <span v-if="ownership(product.appId, section.id === 'plans')" class="badge" data-tone="success"><Check :size="13" aria-hidden="true" />{{ ownership(product.appId, section.id === 'plans') }}</span>
+                <span v-if="ownedLabel(product, section.id)" class="badge" data-tone="success"><Check :size="13" aria-hidden="true" />{{ ownedLabel(product, section.id) }}</span>
                 <a v-else-if="signedOut" class="btn btn-primary" :href="loginPath()"><LogIn :size="16" aria-hidden="true" />Sign in to buy</a>
                 <span v-else-if="identity?.principal_kind === 'admin'" class="subtle-text">Administrators can’t purchase</span>
-                <button v-else-if="offer(product).priceCode" type="button" class="btn btn-primary" :disabled="session.state.kind === 'loading'" @click="checkout = { item: offer(product), name: product.name }"><ShoppingBag :size="16" aria-hidden="true" />{{ section.id === 'plans' ? 'Subscribe' : 'Buy' }}</button>
+                <button v-else-if="offer(product).priceCode" type="button" class="btn btn-primary" :disabled="session.state.kind === 'loading'" @click="checkout = { item: offer(product), name: product.name }"><ShoppingBag :size="16" aria-hidden="true" />{{ isPlan(section.id) ? 'Subscribe' : 'Buy' }}</button>
                 <span v-else class="badge">Not available online</span>
               </div>
             </article>

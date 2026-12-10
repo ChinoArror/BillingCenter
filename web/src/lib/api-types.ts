@@ -48,6 +48,8 @@ export interface CatalogItem {
   detailAvailable: boolean;
   /** Custom products: what the purchase gives (the saved gift's contents). */
   includes: import('./gift-parts').GiftPart[] | null;
+  /** Subscription plans: an App's plan, a platform AI tier, or a platform storage plan. */
+  planGroup?: 'app' | 'ai' | 'storage' | null;
 }
 
 /** The AI credit top-up offer: the customer chooses a whole-dollar amount in [min, max]; credit units = amount x unitsPerHkd (1 credit = 1,000,000 units = US$1). */
