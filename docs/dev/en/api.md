@@ -44,6 +44,15 @@ Configured pilot App accesses `https://billing-storage.internal/v1/storage/` via
 
 When calling `POST commit`, pass reserved `operation_id`. Worker verifies actual size and version from R2; upon success, returns readable object ID and new generation. Can retry confirmation using same operation ID. Cancel reservation via `POST release` before submission. Download submitted object via `GET objects/{object_id}`. Delete via `POST remove`, passing `object_id` and current generation. Pilot is internally bound; scope is specific enabled environment.
 
+## Storage over the limit {#storage-removals}
+When a person's stored data stays above their storage limit (for example after a storage plan ends), Billing pauses new
+reservations, tells the person, and after the deadline (30 days by default) chooses files above the limit in the order the
+owner set. Your App receives them from `GET /v1/storage/removals?app_id={appId}` (same credentials as the other storage
+control calls; SDK: `storageRemovals(appId, options)`). For each item, delete the file in your storage, then release the
+allocation with `POST /v1/storage/release` (`resource_type: allocation`, `reason: object_deleted`) as usual. Call it when
+the person opens your App or on your own schedule. Requests are withdrawn automatically if the person gets back under the
+limit or an administrator extends the deadline.
+
 ## Storage Access Check {#storage-access}
 Administrators with `storage:admin` permissions may input App ID via `/admin/storage` to check Registry version, storage protocol, and policy version applied by Billing. Page calls `GET /v1/admin/storage/integration-check?app_id=<APP_ID>`. AuthCenter App configuration page can perform cross-service checks and save reports. Checks do not create files, do not consume quotas, do not modify App status.
 

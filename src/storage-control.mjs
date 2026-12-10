@@ -5,6 +5,7 @@ import { readStorageRegistry } from './storage-registry.mjs';
 import { readJsonBody } from './json-body.mjs';
 import { projectQuota,trackQuotaSubject } from './quota/project.mjs';
 import { userQuotaCall } from './quota/user-quota.mjs';
+import { removalsForApp } from './storage-overage.mjs';
 
 export const storageControlHost = 'billing-storage-control.internal';
 const resourceId = /^[A-Za-z0-9_-]{1,96}$/;
@@ -54,7 +55,7 @@ function proofOf(value) {
 export async function storageControl(path,request,env) {
   const match = /^\/v1\/storage\/(policies|reservations|allocations)\/([A-Za-z0-9_.-]+)$/.exec(path);
   const command = /^\/v1\/storage\/(reserve|commit|release|renew)$/.exec(path)?.[1];
-  if (!match && !command && path !== '/v1/storage/breakdown' && path !== '/v1/storage/history') return null;
+  if (!match && !command && path !== '/v1/storage/breakdown' && path !== '/v1/storage/history' && path !== '/v1/storage/removals') return null;
   if (request.method !== (command ? 'POST' : 'GET')) return apiError('method_not_allowed',405);
   if (env.RELEASE_MODE === 'bootstrap' || (!env.AUTH_SERVICE && env.AUTH_HTTP_ENABLED !== 'true')) return apiError('storage_unavailable',503);
   try {
@@ -81,6 +82,9 @@ export async function storageControl(path,request,env) {
           : call('allocation',{object_id:match[2]});
       }
       if (path.endsWith('/breakdown')) return call('breakdown',{limit:await storageLimit(env,userUuid)});
+      // Files Billing asked this App to delete for the person (storage over the limit past its deadline). The App deletes
+      // each one, then releases the allocation with reason object_deleted as usual.
+      if (path.endsWith('/removals')) return json(await removalsForApp(env,userUuid,app));
       const before = params.has('before') ? Number(params.get('before')) : Number.MAX_SAFE_INTEGER;
       if (!storageInteger(before,1,Number.MAX_SAFE_INTEGER)) return apiError('invalid_cursor',400);
       const { results } = await env.DB.prepare(`SELECT sequence,kind,payload,occurred_at FROM quota_usage_events

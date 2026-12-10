@@ -133,7 +133,7 @@ onMounted(async () => {
         </template>
         <p v-if="focusApp && focused.length !== products.length" class="callout" data-tone="info"><span>Showing offers for {{ focused[0]?.name }}.</span> <a href="/store" @click.prevent="focusApp = null">Show all Apps</a></p>
         <template v-for="section in [{ id: 'lifetime', title: 'Buy once', note: 'Lifetime access to an App with a one-time payment.', list: lifetime }, { id: 'ai', title: 'AI plans', note: 'More AI usage in every App, refilled every 5 hours and every week. One AI plan at a time.', list: aiPlans }, { id: 'storage', title: 'Storage plans', note: 'More storage shared by every App, for as long as you subscribe.', list: storagePlans }, { id: 'plans', title: 'App subscriptions', note: 'Billed monthly or yearly. Cancel any time.', list: plans }, { id: 'packs', title: 'Packs and extras', note: 'One-time purchases that add AI credits, storage and more to your account.', list: packs }]" :key="section.id">
-          <div v-if="section.list.length" class="store-section-title"><h2>{{ section.title }}</h2><span class="subtle-text">{{ section.note }}</span></div>
+          <div v-if="section.list.length" :id="section.id" class="store-section-title"><h2>{{ section.title }}</h2><span class="subtle-text">{{ section.note }}</span></div>
           <div v-if="section.list.length" class="catalog">
             <article v-for="product in section.list" :key="product.key" class="product-card" data-clickable tabindex="0" :aria-label="'Details for ' + product.name"
               @click="openCard($event, product, isPlan(section.id))" @keydown="onCardKey($event, product, isPlan(section.id))">

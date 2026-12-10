@@ -5,6 +5,7 @@ import { accountOrigin, identity } from '../lib/session';
 import type { ThemeMode } from '../lib/theme';
 import AccountMenu from './AccountMenu.vue';
 import NotificationBell from './NotificationBell.vue';
+import StorageOverLimitNotice from '../components/StorageOverLimitNotice.vue';
 
 // Personal workspace: readable, value-first pages with a calm side navigation (tabs on small screens).
 const props = defineProps<{ base: string; area: string; theme: ThemeMode; signingOut?: boolean }>();
@@ -40,6 +41,7 @@ const href = (part: string) => props.base + (part ? '/' + part : '');
         <nav class="tabs user-tabs" aria-label="Your Billing">
           <a v-for="[part, label] in items" :key="part" class="tab" :href="href(part)" :aria-current="area === part ? 'page' : undefined">{{ label }}</a>
         </nav>
+        <StorageOverLimitNotice :base="base" />
         <slot />
       </main>
     </div>

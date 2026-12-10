@@ -11,6 +11,7 @@ import EmptyState from '../../components/ui/EmptyState.vue';
 import StatusBadge from '../../components/ui/StatusBadge.vue';
 import UiDrawer from '../../components/ui/UiDrawer.vue';
 import UiField from '../../components/ui/UiField.vue';
+import StorageOveragesPanel from '../../components/StorageOveragesPanel.vue';
 import UiSelect from '../../components/ui/UiSelect.vue';
 import AppPicker from '../../components/ui/AppPicker.vue';
 
@@ -95,6 +96,7 @@ onMounted(async () => {
 
 <template>
   <PageHeader title="Storage" description="Apps that store files with Billing: their upload policy, recorded usage and integration status." />
+  <StorageOveragesPanel />
   <section class="panel">
     <div class="panel-head"><div><h2>Usage by App</h2><p>Logical size recorded by Billing from App reports</p></div></div>
     <div v-if="usage === null" class="panel-body"><span class="skeleton" style="height:60px" /></div>

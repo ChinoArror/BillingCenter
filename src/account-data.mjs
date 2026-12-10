@@ -1,3 +1,4 @@
+import { storageStatus } from './storage-overage.mjs';
 import { accountOrigin, accountPrincipal, apiError, billingAdminScopes, billingProfile, defaultWorkspace, noStore, validWriteOrigin } from './account-session.mjs';
 import { userQuotaCall } from './quota/user-quota.mjs';
 import { readJsonBody } from './json-body.mjs';
@@ -10,6 +11,7 @@ const known = new Map([
   ['/v1/me/profile', ['GET']],
   ['/v1/me/avatar', ['GET']],
   ['/v1/me/usage', ['GET']],
+  ['/v1/me/storage-status', ['GET']],
   ['/v1/me/entitlements', ['GET']],
   ['/v1/me/notifications', ['GET']],
   ['/v1/me/notifications/read', ['POST']],
@@ -83,6 +85,7 @@ export async function accountData(path, request, env, ingress) {
     if (path === '/v1/me/usage') return await userQuotaCall(env, userUuid, 'snapshot',
       { storage_limit_bytes:await storageLimit(env,userUuid) });
     if (path === '/v1/me/entitlements') return await entitlements(env, userUuid);
+    if (path === '/v1/me/storage-status') return Response.json(await storageStatus(env, userUuid), { headers: { 'cache-control': 'no-store' } });
     if (request.method === 'PUT') {
       const body = await readJsonBody(request, 2048);
       if (typeof body?.usage_email !== 'boolean' || typeof body?.app_release_email !== 'boolean') return apiError('invalid_preferences', 400);

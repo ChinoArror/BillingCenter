@@ -571,3 +571,55 @@ test('gift arrival: AuthCenter learns whether a lifetime App is on its way to so
   assert.ok(created.giftId);
   assert.equal((await state('arrive-4')).pending, true);
 });
+
+test('storage over the limit: told at once, reminded, nothing removed without an order, then files removed oldest first until back under; extensions and new storage stop it', async () => {
+  const { processStorageOverages, storageStatus, removalsForApp } = await import('../src/storage-overage.mjs');
+  const f = fixture();
+  const admin = await f.login('admin');
+  const now = Math.floor(Date.now() / 1000);
+  const DAY = 86400;
+  f.sqlite.exec(`INSERT INTO storage_capacity_grants (grant_id,user_uuid,bytes,expires_at) VALUES ('pack-1','over-1',500,NULL), ('ended-plan','over-1',2000,${now - 10}), ('fine-pack','fine-1',100,NULL);
+    INSERT INTO storage_allocation_projection (user_uuid,app_id,object_id,generation,bytes,sequence,observed_at) VALUES
+      ('over-1','notes','file-a',1,400,1,100), ('over-1','notes','file-b',1,500,2,200), ('over-1','notes','file-c',1,300,3,300), ('fine-1','notes','x',1,10,4,100);`);
+  const notices = () => f.sqlite.prepare("SELECT category, title FROM billing_notifications WHERE user_uuid='over-1' ORDER BY rowid").all().map(r => r.title);
+  await processStorageOverages(f.env, now);
+  let status = await storageStatus(f.env, 'over-1');
+  assert.deepEqual([status.over, status.used_bytes, status.limit_bytes, status.over_bytes, status.deadline_at], [true, 1200, 500, 700, now + 30 * DAY]);
+  assert.deepEqual(notices(), ['Your storage is over its limit']);
+  assert.equal(f.sqlite.prepare("SELECT category FROM billing_notifications WHERE user_uuid='over-1'").get().category, 'billing', 'emailed as well as shown');
+  assert.equal((await storageStatus(f.env, 'fine-1')).over, false, 'under the limit: not tracked');
+  // Running again changes nothing; reminders a week and a day before.
+  await processStorageOverages(f.env, now + 60);
+  await processStorageOverages(f.env, now + 24 * DAY);
+  await processStorageOverages(f.env, now + 29.5 * DAY);
+  assert.deepEqual(notices(), ['Your storage is over its limit', 'Files above your storage limit will be removed in a week', 'Files above your storage limit will be removed tomorrow']);
+  // Past the deadline, nothing is removed while the owner hasn't chosen the order.
+  await processStorageOverages(f.env, now + 31 * DAY);
+  assert.equal(f.sqlite.prepare('SELECT COUNT(*) AS n FROM storage_removal_requests').get().n, 0);
+  assert.equal((await admin('/v1/admin/storage-overages/settings', post({ deletion_order: 'alphabetical', reason: 'Owner decision' }))).status, 400);
+  assert.equal((await admin('/v1/admin/storage-overages/settings', post({ deletion_order: 'oldest', reason: 'Owner decision' }))).status, 200);
+  await processStorageOverages(f.env, now + 31 * DAY);
+  assert.deepEqual((await removalsForApp(f.env, 'over-1', 'notes')).items.map(i => i.object_id), ['file-a', 'file-b'], 'oldest first, only until back under (400 + 500 >= 700)');
+  status = await storageStatus(f.env, 'over-1');
+  assert.deepEqual([status.state, status.removals_requested], ['removing', 2]);
+  // The App deletes file-a and releases its allocation: marked done; file-b still waits.
+  f.sqlite.exec("UPDATE storage_allocation_projection SET bytes=0, generation=2 WHERE object_id='file-a'");
+  await processStorageOverages(f.env, now + 31 * DAY + 300);
+  assert.deepEqual(f.sqlite.prepare("SELECT object_id, state FROM storage_removal_requests ORDER BY object_id").all().map(r => [r.object_id, r.state]), [['file-a', 'done'], ['file-b', 'requested']]);
+  // An administrator extends the deadline: open requests are withdrawn and the person is told.
+  const list = await (await admin('/v1/admin/storage-overages')).json();
+  assert.deepEqual([list.items[0].user_uuid, list.items[0].state, list.settings.deletion_order], ['over-1', 'removing', 'oldest']);
+  assert.equal((await admin('/v1/admin/storage-overages/over-1/extend', post({ days: 0, reason: 'Support case' }))).status, 400);
+  assert.equal((await admin('/v1/admin/storage-overages/over-1/extend', post({ days: 10, reason: 'Support case' }))).status, 200);
+  assert.equal(f.sqlite.prepare("SELECT state FROM storage_removal_requests WHERE object_id='file-b'").get().state, 'cancelled');
+  assert.equal((await storageStatus(f.env, 'over-1')).state, 'over');
+  assert.equal(notices().at(-1), 'More time to get under your storage limit');
+  // Buying storage ends it.
+  f.sqlite.exec("INSERT INTO storage_capacity_grants (grant_id,user_uuid,bytes,expires_at) VALUES ('new-plan','over-1',5000,NULL)");
+  await processStorageOverages(f.env, now + 32 * DAY);
+  assert.equal((await storageStatus(f.env, 'over-1')).over, false);
+  assert.equal(notices().at(-1), 'Your storage is back under its limit');
+  // The admin overview counts people over their limit.
+  const health = await (await admin('/v1/admin/health')).json();
+  assert.equal(health.checks?.storage_over_limit ?? health.storage_over_limit ?? 0, 0);
+});

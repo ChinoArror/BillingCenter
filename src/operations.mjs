@@ -13,6 +13,7 @@ import { giftCodesAdmin } from './gift-codes.mjs';
 import { giftRulesAdmin } from './gift-rules.mjs';
 import { customProductsAdmin } from './gift-products.mjs';
 import { creditTopupAdmin } from './credit-topup.mjs';
+import { storageOverageAdmin, storageOverageCounts } from './storage-overage.mjs';
 
 const json = (value, status = 200) => Response.json(value, { status, headers: noStore });
 const uuidPattern = /^[A-Za-z0-9_-]{1,100}$/;
@@ -318,6 +319,7 @@ async function reconciliation(env) {
     refund_commands_open: await count(env, "SELECT count(*) AS count FROM admin_refund_requests WHERE status<>'confirmed'"),
     gifts_incomplete: await count(env, "SELECT count(*) AS count FROM admin_gifts WHERE state<>'fulfilled'"),
     gift_codes_undelivered: await count(env, "SELECT count(*) AS count FROM gift_codes WHERE state='redeemed' AND gift_id IS NULL AND redeemed_at < unixepoch() - 300"),
+    ...(await storageOverageCounts(env)),
     quota_projection_lagging: await count(env, 'SELECT count(*) AS count FROM quota_projection_subjects WHERE reconcile_at < ?', now - 3600),
     retirement_jobs_due: await count(env, "SELECT count(*) AS count FROM product_retirement_jobs WHERE state IN ('scheduled','unknown') AND retire_after <= ?", now),
     catalog_configuration_required: await count(env, "SELECT count(*) AS count FROM app_catalog_configuration_tasks WHERE state='configuration_required'"),
@@ -419,6 +421,14 @@ export async function operationsAdmin(path, request, env, ingress) {
       if (path === '/v1/admin/gifts/send') return sendGift(env, principal, body);
       if (templateMatch[1]) return setTemplateState(env, principal, templateMatch[1], templateMatch[2], body);
       return saveTemplate(env, principal, body);
+    }
+    // Storage over the limit: reading needs operations:read; extending a deadline or setting the deletion order needs
+    // grants:write and a recent sign-in.
+    if (path === '/v1/admin/storage-overages' || path.startsWith('/v1/admin/storage-overages/')) {
+      const principal = await requireScope(request, env, ingress, request.method === 'GET' ? 'operations:read' : 'grants:write');
+      if (principal instanceof Response) return principal;
+      if (request.method === 'POST') { const stale = requireRecentLogin(principal); if (stale) return stale; }
+      return storageOverageAdmin(path, request, env, principal);
     }
     // AI credit top-up settings: reading needs operations:read; changing the rate or turning it on needs catalog:write and a recent sign-in.
     if (path === '/v1/admin/credit-topup') {

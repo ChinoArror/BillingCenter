@@ -23,7 +23,7 @@ const checkInfo: Record<string, [string, string]> = {
   checkout_unknown: ['Checkouts with unknown Stripe state', '/dash/reconciliation'], checkout_open_stale: ['Checkouts open for more than a day', '/dash/orders'],
   paid_unfulfilled: ['Paid orders not yet delivered', '/dash/orders'], stripe_events_retrying: ['Stripe events being retried', '/dash/reconciliation'],
   stripe_events_failed: ['Stripe events that failed', '/dash/reconciliation'], refund_commands_open: ['Refunds awaiting Stripe confirmation', '/dash/refunds'],
-  gifts_incomplete: ['Gifts with undelivered parts', '/dash/gifts'], gift_codes_undelivered: ['Redeemed gift codes still being delivered', '/dash/gifts?tab=codes'],
+  gifts_incomplete: ['Gifts with undelivered parts', '/dash/gifts'], gift_codes_undelivered: ['Redeemed gift codes still being delivered', '/dash/gifts?tab=codes'], storage_over_limit: ['People over their storage limit (red notice shown to them)', '/dash/storage'], storage_removals_pending: ['Files waiting for Apps to remove (storage over the limit)', '/dash/storage'],
   quota_projection_lagging: ['Usage summaries more than an hour behind', '/dash/reconciliation'], retirement_jobs_due: ['Product retirements due', '/dash/prices'],
   catalog_configuration_required: ['Apps waiting for catalog setup', '/dash/apps'],
 };
@@ -95,7 +95,7 @@ onMounted(load);
         <div v-if="!recon" class="panel-body"><span class="skeleton" style="height:80px" /></div>
         <div v-else-if="!attention.length" class="panel-body row" style="color:var(--success)"><CheckCircle2 :size="18" aria-hidden="true" />Nothing needs attention. Automated jobs retry most issues every five minutes.</div>
         <div v-else class="attention-list">
-          <a v-for="[key, value] in attention" :key="key" class="attention-item" :href="checkInfo[key]?.[1] ?? '/dash/reconciliation'"><AlertTriangle :size="16" aria-hidden="true" style="color:var(--warning)" /><span>{{ checkInfo[key]?.[0] ?? key }}</span><span class="count">{{ value === null ? 'Unavailable' : value }}</span></a>
+          <a v-for="[key, value] in attention" :key="key" class="attention-item" :href="checkInfo[key]?.[1] ?? '/dash/reconciliation'"><AlertTriangle :size="16" aria-hidden="true" :style="{ color: String(key).startsWith('storage_') ? 'var(--danger)' : 'var(--warning)' }" /><span>{{ checkInfo[key]?.[0] ?? key }}</span><span class="count">{{ value === null ? 'Unavailable' : value }}</span></a>
         </div>
       </div>
       <div v-if="health" class="panel">

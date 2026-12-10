@@ -122,6 +122,16 @@ export class BillingClient {
     return data;
   }
 
+  /**
+   * Files Billing asked this App to delete for the signed-in user because their storage stayed over the limit past the
+   * deadline. Delete each file, then release its allocation (storageRelease with reason 'object_deleted'). Call this
+   * when the user opens the App or on the App's own schedule; an empty list means nothing to do.
+   */
+  storageRemovals(appId:string, options:RequestOptions) {
+    return requestJson<{items:Array<{object_id:string;generation:number;bytes:number;requested_at:number}>;reason:'storage_over_limit'|null}>(
+      this.transport,'/v1/storage/removals?'+new URLSearchParams({app_id:appId}),'GET',options);
+  }
+
   /** Generic App meter balance for the signed-in user. Requires the App's service token and the meter:report scope. */
   meterBalance(appId:string, code:string, options:RequestOptions) {
     meterTarget(appId,code);
