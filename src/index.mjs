@@ -31,6 +31,7 @@ import { retryPendingGifts } from './gifts.mjs';
 import { productLifecycleAdmin, resumeProvisioning, runRetirementJobs } from './product-lifecycle.mjs';
 import { impactAdmin } from './impact.mjs';
 import { resumePlanSync, subscriptionAdmin, userSubscriptionsRoute } from './subscriptions.mjs';
+import { applyScheduledPlanChanges, planChangeRoute } from './plan-changes.mjs';
 import { aiAdmin } from './ai/admin.mjs';
 import { ownerAllowanceAdmin } from './owner-allowance.mjs';
 import { supportContactRoute } from './support-contact.mjs';
@@ -75,6 +76,7 @@ export default {
       if (response) return response;
     }
     if (url.pathname === '/v1/me/subscriptions') return userSubscriptionsRoute(request,env,ingress);
+    if (url.pathname.startsWith('/v1/me/subscriptions/')) { const changed = await planChangeRoute(url.pathname, request, env, ingress); if (changed) return changed; }
     if (url.pathname.startsWith('/v1/admin/')) {
       const response = await operationsAdmin(url.pathname,request,env,ingress);
       if (response) return response;
@@ -202,6 +204,7 @@ export default {
       await runRetirementJobs(env);
       await resumeProvisioning(env);
       await resumePlanSync(env);
+      await applyScheduledPlanChanges(env);
       await resumeAiAllowances(env);
       await drainEmailOutbox(env);
     }

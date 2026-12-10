@@ -56,6 +56,23 @@ function fakeStripe() {
         line_items: { has_more: false, data: [{ price: { id: price.id }, quantity: 1 }] } };
       s.sessions.set(id, result);
     } else if (/^checkout\/sessions\/cs_/.test(path)) result = s.sessions.get(path.slice(18));
+    else if (/^subscriptions\/sub_/.test(path) && form?.['items[0][price]']) {
+      // A plan change: the item moves to the new price; with always_invoice the difference is invoiced and paid now.
+      const sub = s.subscriptions.get(path.slice(14));
+      const from = s.prices.get(sub.items.data[0].price.id); const to = s.prices.get(form['items[0][price]']);
+      sub.items.data[0].price = { id: to.id };
+      s.changes = [...(s.changes ?? []), { subscription: sub.id, price: to.id, proration: form.proration_behavior, payment: form.payment_behavior }];
+      if (form.proration_behavior === 'always_invoice') {
+        const id = 'in_change_' + s.changes.length;
+        const start = Math.floor(Date.now() / 1000);
+        s.invoices.set(id, { object: 'invoice', id, livemode: false, status: 'paid', currency: 'hkd', parent: { subscription_details: { subscription: sub.id } },
+          lines: { has_more: false, data: [
+            { id: 'il_' + id + '_credit', amount: -from.unit_amount, pricing: { price_details: { price: from.id } }, period: { start, end: sub.items.data[0].current_period_end } },
+            { id: 'il_' + id, amount: to.unit_amount, pricing: { price_details: { price: to.id } }, period: { start, end: sub.items.data[0].current_period_end } }] } });
+        sub.latest_invoice = id;
+      }
+      result = sub;
+    }
     else if (/^subscriptions\/sub_/.test(path)) result = s.subscriptions.get(path.slice(14));
     else if (/^invoices\/in_/.test(path)) result = s.invoices.get(path.slice(9));
     else return new Response('{}', { status: 404 });
@@ -70,7 +87,7 @@ function fakeStripe() {
     const priceId = session.line_items.data[0].price.id;
     s.subscriptions.set(subId, { object: 'subscription', id: subId, livemode: false, customer: session.customer, status: 'active', created: start,
       metadata: session.subscription_metadata, cancel_at_period_end: false, latest_invoice: 'in_' + subId,
-      items: { data: [{ price: { id: priceId }, current_period_end: start + 30 * DAY }] } });
+      items: { data: [{ id: 'si_' + subId, price: { id: priceId }, current_period_end: start + 30 * DAY }] } });
     s.invoice('in_' + subId, subId, priceId, start, session.amount_total);
     Object.assign(session, { status: 'complete', payment_status: 'paid', subscription: subId });
     return subId;
@@ -344,5 +361,68 @@ test('platform plans: one AI tier and one storage plan per person; AI allowances
     grant = f.sqlite.prepare('SELECT expires_at FROM storage_capacity_grants WHERE grant_id=?').get('subscription:' + storageSub);
     assert.equal(grant.expires_at, start + 40 * DAY);
     assert.ok(proSub);
+  } finally { stripe.restore(); f.sqlite.close(); }
+});
+
+test('changing platform plans: an upgrade applies now with a pro-rated charge; a downgrade waits for the end of the paid period', async () => {
+  const { applyScheduledPlanChanges } = await import('../src/plan-changes.mjs');
+  const stripe = fakeStripe();
+  const f = fixture();
+  try {
+    const admin = await f.login('admin');
+    for (const [id, session, weekly, amount] of [['pro', 5_000_000, 50_000_000, 15000], ['max', 25_000_000, 250_000_000, 70000]]) {
+      await admin('/v1/admin/subscription-plans', { plan_id: id, app_id: 'billing', plan_code: id, name: id.toUpperCase(), description: 'AI plan', grace_days: 0,
+        plan_group: 'ai', entitlement: { ai_allowance: { session_units: session, weekly_units: weekly } }, reason: 'Create AI plan', expected_version: 0 });
+      await admin(`/v1/admin/subscription-plans/${id}/prices`, price('month', amount, 0));
+      assert.equal((await admin(`/v1/admin/subscription-plans/${id}/state`, { state: 'active', reason: 'Go live' })).status, 200);
+    }
+    const user = await f.login('user-1');
+    const start = Math.floor(Date.now() / 1000);
+    await user('/v1/checkout/session', { price_code: 'sub-pro-month', operation_id: 'change-operation-01', quantity: 1 }, { 'idempotency-key': 'change-operation-01' });
+    const subId = stripe.complete('cs_1', start);
+    f.deliver('checkout.session.completed', 'cs_1');
+    await drainStripeInbox(f.env);
+    const target = () => f.sqlite.prepare("SELECT session_units, source_plan_id FROM ai_allowance_assignments WHERE user_uuid='user-1'").get();
+    const mine = async () => (await (await user('/v1/me/subscriptions')).json()).items[0];
+    let view = await mine();
+    assert.deepEqual(view.change_options.map(o => [o.plan_id, o.direction]), [['max', 'upgrade']]);
+    const change = (plan_id, extra = {}) => user(`/v1/me/subscriptions/${subId}/change`, { plan_id, confirm: true, ...extra });
+    assert.equal((await user(`/v1/me/subscriptions/${subId}/change`, { plan_id: 'max' })).status, 400, 'needs confirmation');
+    // Upgrade: Stripe invoices the difference now (paid), the plan and allowance switch at once.
+    const upgraded = await change('max');
+    assert.deepEqual(await upgraded.json(), { state: 'applied', plan_id: 'max' });
+    assert.deepEqual(stripe.changes.at(-1), { subscription: subId, price: [...stripe.prices.values()].find(p => p.unit_amount === 70000).id, proration: 'always_invoice', payment: 'pending_if_incomplete' });
+    assert.equal(f.sqlite.prepare('SELECT plan_id FROM subscriptions').get().plan_id, 'max');
+    assert.deepEqual({ ...target() }, { session_units: 25_000_000, source_plan_id: 'max' });
+    f.deliver('invoice.paid', 'in_change_1');
+    await drainStripeInbox(f.env);
+    assert.equal(f.sqlite.prepare('SELECT plan_id FROM subscriptions').get().plan_id, 'max', 'the proration invoice confirms Max (its credit line grants nothing)');
+    // Downgrade: scheduled for the period end; Max stays until then; choosing Max again cancels it.
+    view = await mine();
+    assert.deepEqual(view.change_options.map(o => [o.plan_id, o.direction]), [['pro', 'downgrade']]);
+    const scheduled = await (await change('pro')).json();
+    assert.equal(scheduled.state, 'scheduled');
+    assert.equal(scheduled.effective_at, start + 30 * DAY);
+    assert.equal(f.sqlite.prepare('SELECT plan_id FROM subscriptions').get().plan_id, 'max');
+    assert.equal(target().source_plan_id, 'max');
+    assert.equal((await mine()).pending_plan_name, 'PRO');
+    assert.deepEqual(await (await change('max')).json(), { state: 'cancelled' });
+    assert.equal((await mine()).pending_plan_id, null);
+    await change('pro');
+    // Shortly before renewal Billing moves the Stripe price without proration; the renewal invoice switches the plan.
+    await applyScheduledPlanChanges(f.env);
+    assert.equal(stripe.changes.length, 1, 'not yet: the period has weeks left');
+    f.sqlite.prepare('UPDATE subscriptions SET current_period_end=?').run(Math.floor(Date.now() / 1000) + 600);
+    await applyScheduledPlanChanges(f.env);
+    const proPrice = [...stripe.prices.values()].find(p => p.unit_amount === 15000).id;
+    assert.deepEqual(stripe.changes.at(-1), { subscription: subId, price: proPrice, proration: 'none', payment: undefined });
+    stripe.invoice('in_renewal', subId, proPrice, start + 30 * DAY, 15000);
+    f.deliver('invoice.paid', 'in_renewal');
+    await drainStripeInbox(f.env);
+    const after = f.sqlite.prepare('SELECT plan_id, pending_plan_id FROM subscriptions').get();
+    assert.deepEqual({ ...after }, { plan_id: 'pro', pending_plan_id: null });
+    assert.equal(target().source_plan_id, 'pro');
+    assert.deepEqual(f.sqlite.prepare("SELECT direction, state FROM subscription_plan_changes ORDER BY created_at, rowid").all().map(r => [r.direction, r.state]),
+      [['upgrade', 'applied'], ['downgrade', 'cancelled'], ['cancel_downgrade', 'applied'], ['downgrade', 'applied']]);
   } finally { stripe.restore(); f.sqlite.close(); }
 });

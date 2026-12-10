@@ -9,6 +9,7 @@ import { readJsonBody } from './json-body.mjs';
 import { requireRecentLogin, requireScope } from './operations.mjs';
 import { stripeClient } from './stripe/adapter.mjs';
 import { checkoutCurrency } from './stripe/currency.mjs';
+import { changeOptions } from './plan-changes.mjs';
 import { markPlanForRecompute, planAllowance, resumeAiAllowances, syncAiAllowance, validAllowance } from './ai-allowance.mjs';
 
 const json = (value, status = 200) => Response.json(value, { status, headers: noStore });
@@ -373,7 +374,9 @@ async function mirrorSubscription(env, subscription) {
   if (!order || customer !== order.stripe_customer_id || subscription.metadata.aryuki_plan_id !== order.plan_id) throw new Error('Subscription association mismatch');
   if (order.stripe_subscription_id && order.stripe_subscription_id !== subscription.id) throw new Error('Order already bound to another subscription');
   const priceId = subscriptionPriceId(subscription);
-  const known = priceId && await env.DB.prepare('SELECT 1 FROM prices WHERE stripe_price_id=? AND product_id=?').bind(priceId, order.product_id).first();
+  // The order's plan, or (after a plan change) another plan of the same platform group.
+  const known = priceId && await env.DB.prepare(`SELECT sp.plan_id FROM prices r JOIN subscription_plans sp ON sp.product_id=r.product_id JOIN subscription_plans op ON op.plan_id=?
+    WHERE r.stripe_price_id=? AND (r.product_id=? OR (op.plan_group<>'app' AND sp.plan_group=op.plan_group))`).bind(order.plan_id, priceId, order.product_id).first();
   if (!known) throw new Error('Unknown subscription price');
   const now = epoch();
   const updatedAt = Number.isSafeInteger(subscription.created) ? Math.max(subscription.created, now) : now;
@@ -421,11 +424,16 @@ async function grantInvoice(env, stripe, invoiceId) {
   const plan = await env.DB.prepare('SELECT grace_days FROM subscription_plans WHERE plan_id=?').bind(order.plan_id).first();
   const grace = (plan?.grace_days ?? 0) * 86400;
   const now = epoch();
+  const paidPlans = [];
   for (const raw of invoice.lines.data) {
     const line = lineValues(raw);
     if (!line) continue;
-    const known = await env.DB.prepare('SELECT 1 FROM prices WHERE stripe_price_id=? AND product_id=?').bind(line.price, order.product_id).first();
+    // Credit lines for unused time on the previous plan (negative proration) grant nothing.
+    if (Number.isSafeInteger(raw.amount) && raw.amount < 0) continue;
+    const known = await env.DB.prepare(`SELECT sp.plan_id FROM prices r JOIN subscription_plans sp ON sp.product_id=r.product_id JOIN subscription_plans op ON op.plan_id=?
+    WHERE r.stripe_price_id=? AND (r.product_id=? OR (op.plan_group<>'app' AND sp.plan_group=op.plan_group))`).bind(order.plan_id, line.price, order.product_id).first();
     if (!known) continue;
+    paidPlans.push({ plan_id: known.plan_id, end: line.end });
     const entitlementId = 'subline_' + line.id;
     await env.DB.batch([
       env.DB.prepare(`INSERT INTO subscription_invoice_grants (stripe_account,stripe_mode,invoice_line_id,stripe_invoice_id,stripe_subscription_id,
@@ -442,6 +450,15 @@ async function grantInvoice(env, stripe, invoiceId) {
   await env.DB.prepare(`UPDATE orders SET payment_status='paid', fulfillment_status=CASE WHEN EXISTS (
       SELECT 1 FROM subscription_invoice_grants g WHERE g.stripe_subscription_id=?) THEN 'fulfilled' ELSE 'manual_review' END, updated_at=?
     WHERE order_id=?`).bind(subscriptionId, now, order.order_id).run();
+  // The plan paid for the latest period is the subscription's plan from now on (upgrades, and downgrades at renewal).
+  const latest = paidPlans.sort((a, b) => b.end - a.end)[0];
+  if (latest) {
+    await env.DB.prepare(`UPDATE subscriptions SET plan_id=?, pending_plan_id=CASE WHEN pending_plan_id=? THEN NULL ELSE pending_plan_id END,
+      pending_price_id=CASE WHEN pending_plan_id=? THEN NULL ELSE pending_price_id END WHERE stripe_account=? AND stripe_mode=? AND stripe_subscription_id=?`)
+      .bind(latest.plan_id, latest.plan_id, latest.plan_id, env.STRIPE_ACCOUNT_ID, env.STRIPE_WEBHOOK_MODE, subscriptionId).run();
+    await env.DB.prepare(`UPDATE subscription_plan_changes SET state='applied', applied_at=? WHERE stripe_subscription_id=? AND to_plan_id=? AND state='scheduled'`)
+      .bind(now, subscriptionId, latest.plan_id).run();
+  }
   await recordInvoiceReceipt(env, invoice, order);
   await extendStorageGrant(env, subscriptionId, order);
   // Automatic gifts for subscriptions: every paid period, flagged when it is the first payment.
@@ -453,7 +470,8 @@ async function grantInvoice(env, stripe, invoiceId) {
 
 /** A storage subscription's capacity: one grant per subscription, valid to the latest paid period end plus grace. */
 async function extendStorageGrant(env, subscriptionId, order) {
-  const plan = await env.DB.prepare('SELECT plan_group, entitlement_json, grace_days FROM subscription_plans WHERE plan_id=?').bind(order.plan_id).first();
+  const current = await env.DB.prepare('SELECT plan_id FROM subscriptions WHERE stripe_subscription_id=?').bind(subscriptionId).first();
+  const plan = await env.DB.prepare('SELECT plan_group, entitlement_json, grace_days FROM subscription_plans WHERE plan_id=?').bind(current?.plan_id ?? order.plan_id).first();
   if (plan?.plan_group !== 'storage') return;
   const bytes = JSON.parse(plan.entitlement_json || '{}').storage_bytes;
   const paid = await env.DB.prepare('SELECT MAX(period_end) AS until FROM subscription_invoice_grants WHERE stripe_subscription_id=?').bind(subscriptionId).first();
@@ -462,6 +480,13 @@ async function extendStorageGrant(env, subscriptionId, order) {
   await env.DB.prepare(`INSERT INTO storage_capacity_grants (grant_id,user_uuid,bytes,expires_at) VALUES (?,?,?,?)
     ON CONFLICT(grant_id) DO UPDATE SET bytes=excluded.bytes, expires_at=MAX(COALESCE(storage_capacity_grants.expires_at,0), excluded.expires_at)`)
     .bind('subscription:' + subscriptionId, order.user_uuid, bytes, until).run();
+}
+
+/** After a plan change: the storage grant follows the subscription's current plan. */
+export async function refreshStorageGrant(env, subscriptionId) {
+  const sub = await env.DB.prepare('SELECT order_id FROM subscriptions WHERE stripe_subscription_id=?').bind(subscriptionId).first();
+  const order = sub && await env.DB.prepare('SELECT * FROM orders WHERE order_id=?').bind(sub.order_id).first();
+  if (order) await extendStorageGrant(env, subscriptionId, order);
 }
 
 export async function settleSubscriptionCheckout(env, stripe, session, order) {
@@ -496,6 +521,7 @@ export async function userSubscriptionsRoute(request, env, ingress) {
   if (principal instanceof Response) return principal;
   try {
     const { results } = await env.DB.prepare(`SELECT s.stripe_subscription_id AS id, s.app_id, s.plan_id, p.name AS plan_name, p.plan_group, s.status,
+        s.pending_plan_id, (SELECT name FROM subscription_plans x WHERE x.plan_id = s.pending_plan_id) AS pending_plan_name,
         s.current_period_end, s.cancel_at_period_end, r.billing_interval AS interval, r.unit_amount, r.currency,
         (SELECT MAX(e.valid_until) FROM app_entitlements e JOIN subscription_invoice_grants g ON g.entitlement_id=e.entitlement_id
           WHERE g.stripe_subscription_id=s.stripe_subscription_id AND e.revoked_at IS NULL) AS access_until
@@ -503,6 +529,14 @@ export async function userSubscriptionsRoute(request, env, ingress) {
       LEFT JOIN prices r ON r.stripe_price_id=s.stripe_price_id AND r.stripe_account=s.stripe_account AND r.stripe_mode=s.stripe_mode
       WHERE s.user_uuid=? AND s.stripe_account=? AND s.stripe_mode=? ORDER BY s.updated_at DESC LIMIT 50`)
       .bind(principal.userUuid, env.STRIPE_ACCOUNT_ID ?? '', env.STRIPE_WEBHOOK_MODE ?? '').all();
-    return json({ items: results.map(row => ({ ...row, active: liveStatuses.has(row.status), cancel_at_period_end: row.cancel_at_period_end === 1 })) });
+    const items = [];
+    for (const row of results) {
+      const active = liveStatuses.has(row.status);
+      // Platform plans list the other plans of their group the person can change to (upgrade now, downgrade at renewal).
+      const options = active && row.plan_group && row.plan_group !== 'app' && row.cancel_at_period_end !== 1
+        ? (await changeOptions(env, row)).map(({ price_id: _, ...option }) => option) : [];
+      items.push({ ...row, active, cancel_at_period_end: row.cancel_at_period_end === 1, change_options: options });
+    }
+    return json({ items });
   } catch { return apiError('subscriptions_unavailable', 503); }
 }

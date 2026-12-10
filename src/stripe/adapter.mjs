@@ -186,6 +186,17 @@ export function stripeClient(env) {
       await confirmAccount();
       return send('subscriptions/' + id);
     },
+    /**
+     * Moves a subscription to another price. prorate: Stripe invoices the difference now and the change applies only
+     * if that invoice is paid (payment_behavior pending_if_incomplete); otherwise the new price starts at renewal.
+     */
+    async changeSubscriptionPrice(subscriptionId, itemId, priceId, prorate, operation) {
+      if (!/^sub_[A-Za-z0-9_]{1,125}$/.test(subscriptionId ?? '') || !/^si_[A-Za-z0-9_]{1,125}$/.test(itemId ?? '') || !/^price_[A-Za-z0-9_]{1,125}$/.test(priceId ?? '')) throw new Error('Invalid subscription change');
+      await confirmAccount();
+      return send('subscriptions/' + subscriptionId, { 'items[0][id]': itemId, 'items[0][price]': priceId,
+        proration_behavior: prorate ? 'always_invoice' : 'none', ...(prorate ? { payment_behavior: 'pending_if_incomplete' } : {}) },
+        'aryuki-subscription-change-v1-' + operation);
+    },
     async getInvoice(id) {
       if (!/^in_[A-Za-z0-9_]{1,125}$/.test(id ?? '')) throw new Error('Invalid invoice ID');
       await confirmAccount();
