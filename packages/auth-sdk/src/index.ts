@@ -53,7 +53,7 @@ export class AuthClient {
   verifyUserToken(options: RequestOptions, scope?: 'storage:meter' | 'meter:report' | 'ai:generate') {
     requireString(options.serviceToken,'service credential');
     requireString(options.accessToken,'access token');
-    return requestJson<{active:true; sub:string; client_id:string; sid:string; acr?:'aal1'|'aal2'; amr?:string[]; storage?:StorageAppConfig}>(
+    return requestJson<{active:true; sub:string; client_id:string; sid:string; acr?:'aal1'|'aal2'; amr?:string[]; storage?:StorageAppConfig} & Partial<UserProfile> & {role?:'admin'|'user'}>(
       this.transport,'/v2/auth/introspect','POST',options,
       {client_id:this.appId,...(scope ? {required_scope:scope} : {})});
   }
@@ -117,6 +117,16 @@ export type ActiveAccountStatus = 'match' | 'mismatch' | 'signed_out' | 'unavail
  * Auth Center returns the same value for its active account, so an App can detect an account switch
  * without learning which other accounts are signed in.
  */
+/** The person's profile in V2 access tokens and introspection (as in the legacy JWT). Key users by uuid (= sub). */
+export interface UserProfile {
+  uuid: string;
+  username: string | null;
+  name: string | null;
+  email: string | null;
+  email_verified: boolean;
+  avatar_url: string | null;
+}
+
 export async function accountHint(clientId: string, sub: string) {
   requireString(clientId, 'clientId'); requireString(sub, 'sub');
   const digest = new Uint8Array(await crypto.subtle.digest('SHA-256', new TextEncoder().encode(`${clientId}:${sub}`)));
