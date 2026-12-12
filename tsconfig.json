@@ -18,6 +18,9 @@
     },
     {
       "path": "./packages/transfer-client"
+    },
+    {
+      "path": "./packages/mcp-auth"
     }
   ]
 }
