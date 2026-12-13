@@ -309,7 +309,12 @@ export default {
   },
   async scheduled(_event, env) {
     // Keep the approved manifest in step with the code (unchanged resubmissions are ignored by AuthCenter).
-    if (env.PUBLIC_ORIGIN) await submitManifest({ issuer: env.AUTH_ISSUER, appId: env.APP_ID, serviceCredential: env.SERVICE_CREDENTIAL, manifest: manifest(env.APP_ID, env.PUBLIC_ORIGIN + '/mcp') }).catch(() => null);
+    if (env.PUBLIC_ORIGIN) {
+      const result = await submitManifest({ issuer: env.AUTH_ISSUER, appId: env.APP_ID, serviceCredential: env.SERVICE_CREDENTIAL, manifest: manifest(env.APP_ID, env.PUBLIC_ORIGIN + '/mcp') })
+        .catch(error => ({ status: 0, body: { code: String(error) } }));
+      // Log only failures: the resource is not registered yet, the credential is wrong, or validation failed.
+      if (result.status >= 300 || result.status === 0) console.warn('manifest_submission_failed', result.status, result.body?.code ?? '', JSON.stringify(result.body?.validation?.errors ?? []));
+    }
     await env.DB.batch([
       env.DB.prepare('DELETE FROM revoked_grants WHERE not_after<=?').bind(now()),
       env.DB.prepare('DELETE FROM sessions WHERE expires_at<=?').bind(now()),
