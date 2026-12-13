@@ -161,6 +161,7 @@ export function reauthorizationGuidance(input: { permission: string; reason: 'ex
 export class ActivityReporter {
   private sent = new Map<string, number>();
   private pending: Array<{ gid: string; hour: number; source: 'tool' | 'resource' | 'prompt' }> = [];
+  private counts = new Map<string, { gid: string; day: string; tool_calls: number; denied_calls: number }>();
   constructor(private readonly options: { endpoint: string; appId: string; serviceCredential: string; fetch?: typeof fetch; now?: () => number }) {}
 
   record(gid: string, source: 'tool' | 'resource' | 'prompt' = 'tool') {
@@ -173,16 +174,37 @@ export class ActivityReporter {
     return true;
   }
 
-  /** Call from ctx.waitUntil(reporter.flush()) after a successful call. Failed sends are re-queued once. */
+  /** Counts a completed or refused tool call for the per-day figures shown under Connected agents. */
+  count(gid: string, kind: 'call' | 'denied') {
+    const day = new Date((this.options.now?.() ?? Date.now() / 1000) * 1000).toISOString().slice(0, 10);
+    const key = gid + '|' + day;
+    const entry = this.counts.get(key) ?? { gid, day, tool_calls: 0, denied_calls: 0 };
+    if (kind === 'call') entry.tool_calls += 1; else entry.denied_calls += 1;
+    this.counts.set(key, entry);
+    if (this.counts.size > 10000) this.counts.clear();
+  }
+
+  /** Call from ctx.waitUntil(reporter.flush()) after a call. Failed sends are re-queued once. */
   async flush() {
-    if (!this.pending.length) return 0;
+    if (!this.pending.length && !this.counts.size) return 0;
     const marks = this.pending.splice(0, 100);
+    const daily = [...this.counts.values()].slice(0, 100);
+    for (const item of daily) this.counts.delete(item.gid + '|' + item.day);
     const response = await (this.options.fetch ?? fetch)(this.options.endpoint.replace(/\/$/, '') + '/v2/auth/mcp-activity', {
       method: 'POST', headers: { 'content-type': 'application/json', 'x-aryuki-service-authorization': 'Bearer ' + this.options.serviceCredential },
-      body: JSON.stringify({ client_id: this.options.appId, marks }),
+      // daily_mode 'increment': each entry counts calls since the previous send, and AuthCenter adds them up.
+      body: JSON.stringify({ client_id: this.options.appId, marks, daily, daily_mode: 'increment' }),
     }).catch(() => null);
-    if (!response?.ok) { this.pending.unshift(...marks); return 0; }
-    return marks.length;
+    if (!response?.ok) {
+      this.pending.unshift(...marks);
+      for (const item of daily) {
+        const key = item.gid + '|' + item.day;
+        const current = this.counts.get(key);
+        this.counts.set(key, current ? { ...current, tool_calls: current.tool_calls + item.tool_calls, denied_calls: current.denied_calls + item.denied_calls } : item);
+      }
+      return 0;
+    }
+    return marks.length + daily.length;
   }
 }
 
@@ -387,6 +409,8 @@ export function createMcpServer(input: { name: string; version: string; issuer: 
             const needed = (required?.any_of?.[0] ?? required?.all ?? []);
             const ended = needed.map((s: string) => info?.scope_states?.[s]).find((st: any) => st && st.state !== 'active');
             const guidance = ended ? reauthorizationGuidance({ permission: ended.title, reason: ended.state, endedAt: ended.ends_at, appName: input.name }) : undefined;
+            reporter.count(auth.token.gid, 'denied');
+            waitUntil(reporter.flush());
             throw insufficientScope(config, [...new Set([...auth.token.scopes, ...needed])], guidance);
           }
           if (error instanceof McpAuthError) return rpcError(id, -32001, error.message);
@@ -395,7 +419,9 @@ export function createMcpServer(input: { name: string; version: string; issuer: 
         if (check !== 'none' && !await status.check(auth.raw, auth.token.gid, check)) throw unauthorized(config, 'access was removed');
         try {
           const result = await tool.handler(message.params?.arguments ?? {}, { token: auth.token, rawToken: auth.raw, request, waitUntil });
-          if (auth.token.client_id !== 'personal-token' && reporter.record(auth.token.gid, 'tool')) waitUntil(reporter.flush());
+          if (auth.token.client_id !== 'personal-token') reporter.record(auth.token.gid, 'tool');
+          reporter.count(auth.token.gid, 'call');
+          waitUntil(reporter.flush());
           return { jsonrpc: '2.0', id, result: { content: [{ type: 'text', text: JSON.stringify(result, null, 2) }], structuredContent: result, isError: false } };
         } catch (error: any) {
           return { jsonrpc: '2.0', id, result: { content: [{ type: 'text', text: String(error?.message || 'The tool failed.') }], isError: true } };

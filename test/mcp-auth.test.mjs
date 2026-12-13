@@ -116,3 +116,20 @@ test('standard Billing tools exchange the MCP token and call the App-scoped read
   assert.deepEqual(out.data, { ai: null });
   assert.equal(seen[1], 'https://billing.example.invalid/v1/apps/notes/me/allowance');
 });
+
+test('activity reporter sends per-day call and refusal counts as increments, and keeps them on failure', async () => {
+  const sent = [];
+  let ok = false;
+  const reporter = new ActivityReporter({ endpoint: issuer, appId: 'notes', serviceCredential: 'svc', now: () => 86400 + 10,
+    fetch: async (url, init) => { sent.push(JSON.parse(init.body)); return new Response(null, { status: ok ? 200 : 503 }); } });
+  reporter.count('g-1', 'call');
+  reporter.count('g-1', 'call');
+  reporter.count('g-1', 'denied');
+  assert.equal(await reporter.flush(), 0);
+  reporter.count('g-1', 'call');
+  ok = true;
+  assert.equal(await reporter.flush(), 1);
+  assert.equal(sent[1].daily_mode, 'increment');
+  assert.deepEqual(sent[1].daily, [{ gid: 'g-1', day: '1970-01-02', tool_calls: 3, denied_calls: 1 }]);
+  assert.equal(await reporter.flush(), 0);
+});
