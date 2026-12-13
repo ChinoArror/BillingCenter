@@ -9,6 +9,8 @@ export function manifest(appId, resource) {
   return {
     manifest_version: 1, app_id: appId, resource,
     billing_tools: ['status', 'usage_history'],
+    // Reserved platform permissions (Account information); each needs its own consent and is never preselected.
+    identity_tools: ['profile', 'email'],
     actions: [{ name: 'publish', classification: 'external-effect', risk: 'high',
       text: { en: { verb: 'Publish', description: 'Make test items visible to anyone with the link.' }, ja: { verb: '公開', description: 'テスト項目をリンクを知っている人に公開します。' } } }],
     scopes: [
@@ -32,6 +34,8 @@ export function manifest(appId, resource) {
       { name: 'update_item', title: 'Update a test item', required_scopes: { all: [s('items', 'update')] }, annotations: { ...rw, idempotentHint: true } },
       { name: 'delete_item', title: 'Delete a test item', required_scopes: { all: [s('items', 'delete')] }, annotations: { readOnlyHint: false, destructiveHint: true, idempotentHint: true, openWorldHint: false }, status_check: 'sync' },
       { name: 'publish_item', title: 'Publish a test item', required_scopes: { all: [s('items', 'publish')] }, annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: true, openWorldHint: true }, status_check: 'cached' },
+      { name: 'get_profile', title: 'Your profile', required_scopes: { all: [s('profile', 'read')] }, annotations: ro },
+      { name: 'get_email', title: 'Your email address', required_scopes: { all: [s('email', 'read')] }, annotations: ro },
       { name: 'billing_status', title: 'Billing status for this App', required_scopes: { all: [s('billing', 'read')] }, annotations: ro },
       { name: 'billing_allowance', title: 'AI allowance for this App', required_scopes: { all: [s('billing', 'read')] }, annotations: ro },
       { name: 'billing_meters', title: 'Usage meters for this App', required_scopes: { all: [s('billing', 'read')] }, annotations: ro },

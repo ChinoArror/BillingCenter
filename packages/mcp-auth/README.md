@@ -11,6 +11,7 @@ Helpers for a SubApp MCP endpoint acting as an OAuth protected resource of AuthC
 - `createMcpServer()` — a stateless Streamable HTTP MCP endpoint with authorization built in (401/403 challenges, tool filtering, status checks, activity).
 - `resourceConfigLoader()` and `submitManifest()` — read the approved manifest from `app-config`; submit the manifest idempotently.
 - `StatusChecker`, `Denylist`, `verifyRevocationEvent()`, `exchangeForDelegatedToken()`, `billingTools()` — status checks, revocation events, RFC 8693 delegation and the standard read-only Billing tools.
+- `identityTools()` — the standard `get_profile` and `get_email` tools for the reserved, independent `<app>:profile:read` and `<app>:email:read` permissions (opt in with `buildManifest({ identityTools: ['profile', 'email'] })`). Values come from AuthCenter introspection on every call; nothing is stored.
 
 Reference implementation: `examples/mcp-sample-app`.
 

@@ -7,7 +7,7 @@ import { AuthClient } from '@aryuki-dev/auth-sdk';
 import { BillingClient } from '@aryuki-dev/billing-sdk';
 import { HttpTransport } from '@aryuki-dev/shared-types';
 import {
-  billingTools, createMcpServer, Denylist, exchangeForDelegatedToken, protectedResourceMetadata, resourceConfigLoader, StatusChecker,
+  billingTools, createMcpServer, Denylist, exchangeForDelegatedToken, identityTools, protectedResourceMetadata, resourceConfigLoader, StatusChecker,
   submitManifest, verifyRevocationEvent,
 } from '@aryuki-dev/mcp-auth';
 import { manifest } from './manifest.mjs';
@@ -79,6 +79,8 @@ function mcp(env, request) {
   const status = new StatusChecker({ issuer, appId: env.APP_ID, serviceCredential: env.SERVICE_CREDENTIAL });
   const denylist = new Denylist();
   const bill = billingTools({ appId: env.APP_ID, issuer, billingOrigin: env.BILLING_ORIGIN, serviceCredential: env.SERVICE_CREDENTIAL });
+  // Profile and email come from AuthCenter on every call; the sample stores neither.
+  const ident = identityTools({ appId: env.APP_ID, issuer, serviceCredential: env.SERVICE_CREDENTIAL });
   const log = (ctx, tool, ok) => ctx.waitUntil(env.DB.prepare('INSERT INTO tool_log (owner_sub, client_id, tool, ok, at) VALUES (?,?,?,?,?)').bind(ctx.token.sub, ctx.token.client_id, tool, ok ? 1 : 0, now()).run());
   const item = async (ctx, id) => {
     const row = await env.DB.prepare('SELECT * FROM items WHERE id=? AND owner_sub=?').bind(String(id || ''), ctx.token.sub).first();
@@ -124,6 +126,11 @@ function mcp(env, request) {
       handler: async (a, ctx) => { const r = await item(ctx, a.id); await env.DB.prepare('DELETE FROM items WHERE id=? AND owner_sub=?').bind(r.id, ctx.token.sub).run(); log(ctx, 'delete_item', true); return { deleted: r.id }; } },
     { name: 'publish_item', description: 'Publishes a test item at a public link (custom permission action "publish").', inputSchema: { type: 'object', properties: { id: { type: 'string' }, published: { type: 'boolean' } }, required: ['id'] },
       handler: async (a, ctx) => { const r = await item(ctx, a.id); await env.DB.prepare('UPDATE items SET published=?, updated_at=? WHERE id=?').bind(a.published === false ? 0 : 1, now(), r.id).run(); log(ctx, 'publish_item', true); return view(await item(ctx, r.id), base); } },
+    ...ident.definitions.map(def => ({ name: def.name, description: ({
+      get_profile: 'Your account ID, username, full name and profile picture URL (needs the "View your profile" permission).',
+      get_email: 'Your current email address and whether it is verified (needs the "View your email address" permission).' })[def.name],
+      inputSchema: { type: 'object', properties: {} },
+      handler: async (_a, ctx) => { const out = await ident.call(def.name, ctx.rawToken); log(ctx, def.name, true); return out; } })),
     ...bill.definitions.map(def => ({ name: def.name, description: ({
       billing_status: 'Your access to Sample Notes and subscription status (no prices).', billing_allowance: 'AI usage windows as percentages with reset times, and AI Credits.',
       billing_meters: 'Usage meters of Sample Notes with limits and remaining amounts.', billing_storage: 'Storage used by Sample Notes and your account capacity and remaining space.',

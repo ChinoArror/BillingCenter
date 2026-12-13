@@ -211,13 +211,51 @@ export class ActivityReporter {
 /** Minimal manifest builder; the server validates every rule again (design 09 §4). */
 export function buildManifest(input: { appId: string; resource: string; scopes: unknown[]; tools: Array<{ name: string; title: string;
   required_scopes: ToolRequirement; annotations: Record<string, boolean>; status_check?: 'none' | 'cached' | 'sync'; downstream?: string[] }>;
-  actions?: unknown[]; billingTools?: Array<'status' | 'usage_history'> }) {
+  actions?: unknown[]; billingTools?: Array<'status' | 'usage_history'>; identityTools?: IdentityCapability[] }) {
   for (const tool of input.tools) {
     if (typeof tool.annotations?.readOnlyHint !== 'boolean' || typeof tool.annotations?.destructiveHint !== 'boolean') throw new Error('annotations required: ' + tool.name);
     if (tool.annotations.destructiveHint && tool.status_check !== 'sync') throw new Error('destructive tools need status_check "sync": ' + tool.name);
   }
   return { manifest_version: 1 as const, app_id: input.appId, resource: canonicalResource(input.resource), actions: input.actions ?? [],
-    scopes: input.scopes, tools: input.tools, billing_tools: input.billingTools ?? [] };
+    scopes: input.scopes, tools: input.tools, billing_tools: input.billingTools ?? [],
+    ...(input.identityTools?.length ? { identity_tools: input.identityTools } : {}) };
+}
+
+// ---------------------------------------------------------------------------------------------------------------------
+// Standard identity tools: reserved, independent `<app>:profile:read` and `<app>:email:read` scopes.
+
+export type IdentityCapability = 'profile' | 'email';
+export type IdentityToolName = 'get_profile' | 'get_email';
+export type Profile = { account_id: string; username: string | null; name: string | null; avatar_url: string | null };
+export type EmailInfo = { email: string | null; email_verified: boolean };
+
+/**
+ * Standard identity tools. Declare them in the manifest with `identity_tools: ['profile', 'email']` (either or both); the
+ * platform defines the reserved scopes `<app>:profile:read` and `<app>:email:read`, shows them in the Account information
+ * group, and never preselects them. Values are read from AuthCenter on every call (introspection), so removal, revocation
+ * and profile changes take effect at once and nothing needs to be stored by the App. `whoami` is unaffected.
+ */
+export function identityTools(input: { appId: string; issuer: string; serviceCredential: string; fetch?: typeof fetch }) {
+  const scope = { profile: `${input.appId}:profile:read`, email: `${input.appId}:email:read` };
+  const ro = { readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: false };
+  const definitions: Array<{ name: IdentityToolName; capability: IdentityCapability; title: string; required_scopes: ToolRequirement; annotations: Record<string, boolean>; status_check: 'none' }> = [
+    { name: 'get_profile', capability: 'profile', title: 'Your profile', required_scopes: { all: [scope.profile] }, annotations: ro, status_check: 'none' },
+    { name: 'get_email', capability: 'email', title: 'Your email address', required_scopes: { all: [scope.email] }, annotations: ro, status_check: 'none' },
+  ];
+  const status = new StatusChecker({ issuer: input.issuer, appId: input.appId, serviceCredential: input.serviceCredential, fetch: input.fetch });
+  async function call(name: 'get_profile', subjectToken: string): Promise<Profile>;
+  async function call(name: 'get_email', subjectToken: string): Promise<EmailInfo>;
+  async function call(name: IdentityToolName, subjectToken: string): Promise<Profile | EmailInfo> {
+    const body = await status.introspect(subjectToken);
+    if (body.active !== true) throw Object.assign(new Error('access_removed'), { code: 'access_removed' });
+    if (name === 'get_profile') {
+      if (!body.profile) throw Object.assign(new Error('permission_removed: ask the person to allow "View your profile" again'), { code: 'permission_removed' });
+      return { account_id: String(body.profile.account_id), username: body.profile.username ?? null, name: body.profile.name ?? null, avatar_url: body.profile.avatar_url ?? null };
+    }
+    if (!('email' in body)) throw Object.assign(new Error('permission_removed: ask the person to allow "View your email address" again'), { code: 'permission_removed' });
+    return { email: body.email ?? null, email_verified: body.email_verified === true };
+  }
+  return { definitions: definitions.map(({ capability, ...rest }) => rest), capabilities: definitions.map(d => d.capability), call };
 }
 
 // ---------------------------------------------------------------------------------------------------------------------

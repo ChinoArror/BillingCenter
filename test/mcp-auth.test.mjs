@@ -145,3 +145,23 @@ test('denylist refuses tokens up to the revoked grant version, not a reactivated
   assert.equal(deny.has('g-3', 1000, 99), true);
   assert.equal(deny.has('g-2', 2000, 4), false);
 });
+
+test('identity tools read current values through introspection; profile and email are independent', async () => {
+  const { identityTools, buildManifest } = await import('../packages/mcp-auth/dist/index.js');
+  let body = { active: true, profile: { account_id: 'acct-1', username: 'sample', name: 'Sample', avatar_url: null } };
+  const calls = [];
+  const ident = identityTools({ appId: 'notes', issuer, serviceCredential: 'svc', fetch: async (url, init) => { calls.push(String(url)); return Response.json(body); } });
+  assert.deepEqual(ident.definitions.map(d => [d.name, d.required_scopes.all[0]]), [['get_profile', 'notes:profile:read'], ['get_email', 'notes:email:read']]);
+  assert.deepEqual(await ident.call('get_profile', 'tok'), { account_id: 'acct-1', username: 'sample', name: 'Sample', avatar_url: null });
+  await assert.rejects(ident.call('get_email', 'tok'), /permission_removed/);
+  body = { active: true, email: 'sample@example.invalid', email_verified: true };
+  assert.deepEqual(await ident.call('get_email', 'tok'), { email: 'sample@example.invalid', email_verified: true });
+  await assert.rejects(ident.call('get_profile', 'tok'), /permission_removed/);
+  body = { active: false };
+  await assert.rejects(ident.call('get_profile', 'tok'), /access_removed/);
+  assert.ok(calls.every(u => u === issuer + '/oauth/introspect'));
+  assert.equal(calls.length, 5);
+  const m = buildManifest({ appId: 'notes', resource: 'https://notes.example.invalid/mcp', scopes: [], tools: [], identityTools: ['profile'] });
+  assert.deepEqual(m.identity_tools, ['profile']);
+  assert.equal('identity_tools' in buildManifest({ appId: 'notes', resource: 'https://notes.example.invalid/mcp', scopes: [], tools: [] }), false);
+});

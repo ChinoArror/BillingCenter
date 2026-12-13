@@ -11,7 +11,8 @@ through their public interfaces. All data is synthetic.
 | --- | --- |
 | V2 sign-in for the browser | `@aryuki-dev/auth-sdk`: Authorization Code + PKCE, server-side tokens, refresh with request IDs, App-scoped revoke |
 | MCP protected resource | `@aryuki-dev/mcp-auth` `createMcpServer`: RFC 9728 metadata, 401/403 challenges, local JWT verification, approved-manifest tool filtering, status checks, activity reporting |
-| Permissions | `src/manifest.mjs`: scopes `mcp-sample:items:{read,create,update,delete,publish}` (custom action `publish`), reserved read-only Billing scopes, tool annotations |
+| Permissions | `src/manifest.mjs`: scopes `mcp-sample:items:{read,create,update,delete,publish}` (custom action `publish`), reserved read-only Billing scopes, reserved profile and email scopes, tool annotations |
+| Account information | `get_profile` and `get_email` through `identityTools`: read from AuthCenter introspection on every call, never stored |
 | Billing | Standard read-only tools through RFC 8693 delegated tokens (`billingTools`); `create_item` counts a meter unit with `meter:report` when `METER_CODE` is set |
 | Revocation | Signed revocation events at `/.well-known/mcp-auth/events` feed a deny list; destructive tools use synchronous status checks |
 | Agents in the App | The home page lists connected agents (icon, verification, permissions) from `POST /v2/auth/mcp-connections` |
@@ -29,6 +30,8 @@ through their public interfaces. All data is synthetic.
 | `publish_item` | `items:publish` | Custom action (external effect, high risk); public link `/p/{id}` |
 | `billing_status`, `billing_allowance`, `billing_meters`, `billing_storage` | `billing:read` | Read-only; AI windows as percentages and reset times only |
 | `billing_usage_history` | `billing_history:read` | AI usage as request counts only |
+| `get_profile` | `profile:read` (reserved) | Account ID, username, full name, avatar URL |
+| `get_email` | `email:read` (reserved) | Current email address and verification status |
 
 ## Files
 
