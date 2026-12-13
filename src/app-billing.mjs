@@ -36,7 +36,7 @@ async function billingStatus(env, appId, userUuid) {
   const now = Math.floor(Date.now() / 1000);
   const app = await env.DB.prepare(`SELECT access_model FROM registered_apps WHERE app_id=? AND status='active'`).bind(appId).first();
   if (!app) return { access: { has_access: false, source: null, permanent: false, valid_until: null }, subscription: null };
-  const entitlement = app.access_model === 'free' ? { source: 'free', permanent: 1, valid_until: null } : await env.DB.prepare(`SELECT source, permanent, valid_until FROM app_entitlements
+  const entitlement = app.access_model === 'free' ? { source: 'free', permanent: 0, valid_until: null } : await env.DB.prepare(`SELECT source, permanent, valid_until FROM app_entitlements
     WHERE user_uuid=? AND app_id=? AND revoked_at IS NULL AND (permanent=1 OR valid_until>? OR (? = 'restricted' AND valid_until IS NULL))
     ORDER BY permanent DESC, valid_until DESC LIMIT 1`).bind(userUuid, appId, now, app.access_model).first();
   const sub = await env.DB.prepare(`SELECT p.name AS plan_name, s.status, s.current_period_end, s.cancel_at_period_end,
