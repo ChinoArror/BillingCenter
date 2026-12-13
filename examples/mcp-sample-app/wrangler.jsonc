@@ -15,12 +15,12 @@
     "APP_ID": "mcp-sample",
     "AUTH_ISSUER": "https://accounts.aryuki.com",
     "BILLING_ORIGIN": "https://billing.aryuki.com",
-    "PUBLIC_ORIGIN": "",
+    "PUBLIC_ORIGIN": "https://mcp-sample-app.yysy-rhy.workers.dev",
     "METER_CODE": ""
   },
   "d1_databases": [
-    { "binding": "DB", "database_name": "mcp-sample-app-db", "database_id": "00000000-0000-4000-8000-000000000000", "migrations_dir": "migrations" }
+    { "binding": "DB", "database_name": "mcp-sample-app-db", "database_id": "79ad80e6-ff19-4604-bb64-6842e22c8fdf", "migrations_dir": "migrations" }
   ],
-  "triggers": { "crons": ["*/30 * * * *"] }
+  "triggers": { "crons": ["*/5 * * * *"] }
   // Secrets (wrangler secret put): SERVICE_CREDENTIAL (the App's V2 service credential), SESSION_KEY (random, 32+ bytes).
 }

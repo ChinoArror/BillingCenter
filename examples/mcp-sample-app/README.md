@@ -49,7 +49,7 @@ through their public interfaces. All data is synthetic.
    resource meters AI and Custom, and the same service credential. Complete the App profile (icon, homepage `<PUBLIC_ORIGIN>/`,
    privacy policy `<PUBLIC_ORIGIN>/privacy`, terms `<PUBLIC_ORIGIN>/terms`).
 6. In **AI agents (MCP)**, add the resource `<PUBLIC_ORIGIN>/mcp` for `mcp-sample` (events URL `<PUBLIC_ORIGIN>/.well-known/mcp-auth/events`,
-   personal tokens allowed). The cron submits the manifest within 30 minutes (or run the scheduled handler); approve the revision, then activate the resource.
+   personal tokens allowed). The cron submits the manifest within 5 minutes (or run the scheduled handler); approve the revision, then activate the resource.
 7. Optional: define a custom meter in Billing for `mcp-sample` and set `METER_CODE`.
 8. Optional for reviewers: create a test identity allowed for `mcp-sample` and enable **AI agent review** for it.
 

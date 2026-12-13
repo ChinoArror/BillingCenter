@@ -8,5 +8,10 @@ Helpers for a SubApp MCP endpoint acting as an OAuth protected resource of AuthC
 - `authorizeTool()` / `visibleTools()` — enforce the approved capability manifest (`app-config` → `mcp`).
 - `ActivityReporter` — required meaningful-activity marks (one per grant per hour; refresh never counts).
 - `reauthorizationGuidance()` and `buildManifest()`.
+- `createMcpServer()` — a stateless Streamable HTTP MCP endpoint with authorization built in (401/403 challenges, tool filtering, status checks, activity).
+- `resourceConfigLoader()` and `submitManifest()` — read the approved manifest from `app-config`; submit the manifest idempotently.
+- `StatusChecker`, `Denylist`, `verifyRevocationEvent()`, `exchangeForDelegatedToken()`, `billingTools()` — status checks, revocation events, RFC 8693 delegation and the standard read-only Billing tools.
+
+Reference implementation: `examples/mcp-sample-app`.
 
 The package is private and is not published. Publication needs separate owner approval. See `design/mcp-authorization`.

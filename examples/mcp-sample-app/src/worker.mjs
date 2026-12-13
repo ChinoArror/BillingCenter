@@ -301,7 +301,11 @@ async function route(request, env, ctx) {
 export default {
   async fetch(request, env, ctx) {
     try { return await route(request, env, ctx); }
-    catch (error) { return json({ error: 'internal_error', detail: String(error?.code || error?.message || 'unexpected') }, 500); }
+    catch (error) {
+      // Before the App and its MCP resource are registered in AuthCenter, configuration lookups fail: say so clearly.
+      if (String(error?.message) === 'app_config_unavailable') { cache = null; return json({ error: 'not_configured', detail: 'The App is not registered with Aryuki Account yet.' }, 503); }
+      return json({ error: 'internal_error', detail: String(error?.code || error?.message || 'unexpected') }, 500);
+    }
   },
   async scheduled(_event, env) {
     // Keep the approved manifest in step with the code (unchanged resubmissions are ignored by AuthCenter).
