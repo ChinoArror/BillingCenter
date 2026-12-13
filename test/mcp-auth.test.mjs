@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { ActivityReporter, authorizeTool, createVerifier, McpAuthError, metadataUrl, protectedResourceMetadata, reauthorizationGuidance, unauthorized, visibleTools } from '../packages/mcp-auth/dist/index.js';
+import { ActivityReporter, authorizeTool, billingTools, createVerifier, Denylist, McpAuthError, metadataUrl, protectedResourceMetadata, reauthorizationGuidance, StatusChecker, unauthorized, verifyRevocationEvent, visibleTools } from '../packages/mcp-auth/dist/index.js';
 
 const issuer = 'https://accounts.example.invalid';
 const config = {
@@ -74,4 +74,45 @@ test('activity reporter sends one mark per grant and hour, and re-queues on fail
   assert.equal(await reporter.flush(), 1);
   assert.equal(sent[1].url, issuer + '/v2/auth/mcp-activity');
   assert.deepEqual(sent[1].body.marks, [{ gid: 'g-1', hour: 7200, source: 'tool' }]);
+});
+
+test('revocation events verify with the service credential hash; denylist expires entries', async () => {
+  const credential = 'svc-credential-0123456789abcdefghij';
+  const keyText = Buffer.from(await crypto.subtle.digest('SHA-256', new TextEncoder().encode(credential))).toString('base64url');
+  const body = JSON.stringify({ event_id: 'e1', event: 'grant_revoked', grant_id: 'g-1', grant_version: 2, not_after: 2000, occurred_at: 1000 });
+  const key = await crypto.subtle.importKey('raw', new TextEncoder().encode(keyText), { name: 'HMAC', hash: 'SHA-256' }, false, ['sign']);
+  const sig = 'sha256=' + Buffer.from(await crypto.subtle.sign('HMAC', key, new TextEncoder().encode(body))).toString('base64url');
+  const event = await verifyRevocationEvent(credential, body, sig);
+  assert.equal(event.grant_id, 'g-1');
+  assert.equal(await verifyRevocationEvent('other-credential-000000000000000', body, sig), null);
+  const deny = new Denylist(); deny.add('g-1', 2000);
+  assert.equal(deny.has('g-1', 1500), true);
+  assert.equal(deny.has('g-1', 2500), false);
+});
+
+test('status checker caches for 30 seconds in cached mode and always calls in sync mode', async () => {
+  let calls = 0; let clock = 1000;
+  const checker = new StatusChecker({ issuer, appId: 'notes', serviceCredential: 'svc', now: () => clock,
+    fetch: async (url, init) => { calls++; assert.match(init.headers.authorization, /^Basic /); return Response.json({ active: true }); } });
+  await checker.check('t', 'g', 'cached'); await checker.check('t', 'g', 'cached');
+  assert.equal(calls, 1);
+  clock += 31; await checker.check('t', 'g', 'cached');
+  assert.equal(calls, 2);
+  await checker.check('t', 'g', 'sync');
+  assert.equal(calls, 3);
+});
+
+test('standard Billing tools exchange the MCP token and call the App-scoped read endpoint', async () => {
+  const seen = [];
+  const tools = billingTools({ appId: 'notes', issuer, billingOrigin: 'https://billing.example.invalid', serviceCredential: 'svc',
+    fetch: async (url, init) => {
+      seen.push(String(url));
+      if (String(url).endsWith('/oauth/token')) { assert.equal(new URLSearchParams(init.body).get('scope'), 'billing:read'); return Response.json({ access_token: 'delegated', expires_in: 300, scope: 'app:delegated billing:read' }); }
+      assert.equal(init.headers.authorization, 'Bearer delegated');
+      return Response.json({ ai: null });
+    } });
+  assert.ok(tools.definitions.every(t => t.annotations.readOnlyHint === true));
+  const out = await tools.call('billing_allowance', 'mcp-token');
+  assert.deepEqual(out.data, { ai: null });
+  assert.equal(seen[1], 'https://billing.example.invalid/v1/apps/notes/me/allowance');
 });

@@ -30,6 +30,22 @@ export type Subscription = { id:string; app_id:string; plan_id:string; plan_name
   currency:string|null; access_until:number|null; active:boolean };
 export type ResetRedemption = { state:'redeemed'; duplicate:boolean; card:ResetCard; affected?:string[] };
 
+
+/** Read-only Billing information for one App (GET /v1/apps/{app}/me/*). AI windows are percentages only. */
+export type AppAiWindow = { remaining_percent:number; consumed_percent:number; status:'available'|'exhausted'|'not_included'; resets_at:string|null };
+export type AppBillingStatus = { access:{ has_access:boolean; access_model?:string; source:string|null; permanent:boolean; valid_until:number|null };
+  subscription:{ plan_name:string; status:string; current_period_end:number|null; cancel_at_period_end:boolean; pending_plan_name:string|null; access_until:number|null }|null };
+export type AppAllowance = { ai:{ shared_across_apps:true; session:AppAiWindow; weekly:AppAiWindow; credits_available:number|null; allow_extra_usage:boolean }|null };
+export type AppMeter = { meter_code:string; display_name:string; unit:string; kind:string; limit:number|null; used:number|null; reserved:number|null; available:number|null };
+export type AppStorage = { app_used_bytes:number; account_limit_bytes:number; account_used_bytes:number|null; account_available_bytes:number|null;
+  over_limit:{ state:string; deadline_at:number }|null };
+export type AppUsageHistory = { kind:'ai'|'meter'|'storage'; from:number; to:number; items:Array<Record<string, unknown>> };
+
+function appPath(appId:string) {
+  if (!storageIdentifier.test(appId)) throw new TypeError('Invalid app ID');
+  return encodeURIComponent(appId);
+}
+
 function meterTarget(appId:string, code:string) {
   if (!storageIdentifier.test(appId)) throw new TypeError('Invalid app ID');
   if (!meterCode.test(code)) throw new TypeError('Invalid meter code');
@@ -73,6 +89,17 @@ export class BillingClient {
     if (!Array.isArray(response?.items)) throw new ApiError(502, 'invalid_subscriptions_response');
     return {items:response.items.filter(item => typeof item?.id === 'string' && typeof item.app_id === 'string'
       && typeof item.plan_id === 'string' && typeof item.active === 'boolean')};
+  }
+
+  /** This App's access and subscription status for the person (no prices). Needs a token with billing:read. */
+  appBillingStatus(appId:string, options:RequestOptions) { return requestJson<AppBillingStatus>(this.transport, `/v1/apps/${appPath(appId)}/me/billing-status`, 'GET', options); }
+  /** AI windows as percentages, reset times and AI Credits, when the App uses AI. */
+  appAllowance(appId:string, options:RequestOptions) { return requestJson<AppAllowance>(this.transport, `/v1/apps/${appPath(appId)}/me/allowance`, 'GET', options); }
+  appMeters(appId:string, options:RequestOptions) { return requestJson<{items:AppMeter[]}>(this.transport, `/v1/apps/${appPath(appId)}/me/meters`, 'GET', options); }
+  appStorage(appId:string, options:RequestOptions) { return requestJson<AppStorage>(this.transport, `/v1/apps/${appPath(appId)}/me/storage`, 'GET', options); }
+  appUsageHistory(appId:string, query:{kind:'ai'|'meter'|'storage'; from?:number; to?:number}, options:RequestOptions) {
+    const params = new URLSearchParams({ kind: query.kind, ...(query.from ? { from: String(query.from) } : {}), ...(query.to ? { to: String(query.to) } : {}) });
+    return requestJson<AppUsageHistory>(this.transport, `/v1/apps/${appPath(appId)}/me/usage-history?${params}`, 'GET', options);
   }
 
   entitlements(options:RequestOptions) {

@@ -50,7 +50,7 @@ export async function requireScope(request, env, ingress, scope) {
 
 // ---------------------------------------------------------------------------------------------
 // App service authentication (SubApp BFF forwards the user token and its own service credential).
-async function authorizedApp(request, env, appId, requiredScope) {
+export async function authorizedApp(request, env, appId, requiredScope) {
   const authorization = request.headers.get('authorization') ?? '';
   const service = request.headers.get('x-aryuki-service-authorization') ?? '';
   if (!/^Bearer [A-Za-z0-9._~-]{1,4096}$/.test(authorization) || !/^Bearer [A-Za-z0-9._~-]{24,512}$/.test(service)) {
@@ -82,7 +82,7 @@ async function activeMeters(env, appId) {
   return results;
 }
 
-async function meterSummary(env, userUuid, appId) {
+export async function meterSummary(env, userUuid, appId) {
   const definitions = await activeMeters(env, appId);
   if (!definitions.length) return [];
   const response = await userQuotaCall(env, userUuid, 'meter-summary', {

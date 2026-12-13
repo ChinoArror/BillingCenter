@@ -197,3 +197,100 @@ export function buildManifest(input: { appId: string; resource: string; scopes: 
   return { manifest_version: 1 as const, app_id: input.appId, resource: canonicalResource(input.resource), actions: input.actions ?? [],
     scopes: input.scopes, tools: input.tools, billing_tools: input.billingTools ?? [] };
 }
+
+// ---------------------------------------------------------------------------------------------------------------------
+// Phase 3: status checks, token exchange, revocation events, standard read-only Billing tools.
+
+const basic = (appId: string, credential: string) => 'Basic ' + btoa(encodeURIComponent(appId) + ':' + encodeURIComponent(credential));
+
+/**
+ * Grant status checks against AuthCenter (RFC 7662). `sync` tools check every call; `cached` tools reuse a result for
+ * 30 seconds (design 05 §9). Personal MCP tokens are opaque and are always introspected.
+ */
+export class StatusChecker {
+  private cache = new Map<string, { at: number; active: boolean; body: any }>();
+  constructor(private readonly options: { issuer: string; appId: string; serviceCredential: string; fetch?: typeof fetch; ttlSeconds?: number; now?: () => number }) {}
+  private now() { return this.options.now?.() ?? Math.floor(Date.now() / 1000); }
+  async introspect(token: string) {
+    const response = await (this.options.fetch ?? fetch)(this.options.issuer + '/oauth/introspect', { method: 'POST',
+      headers: { authorization: basic(this.options.appId, this.options.serviceCredential), 'content-type': 'application/x-www-form-urlencoded' }, body: new URLSearchParams({ token }) });
+    if (!response.ok) throw new Error('introspection_unavailable');
+    return response.json() as Promise<any>;
+  }
+  /** Returns true when the grant behind `token` is still active. */
+  async check(token: string, gid: string, mode: 'cached' | 'sync') {
+    const hit = this.cache.get(gid);
+    if (mode === 'cached' && hit && this.now() - hit.at < (this.options.ttlSeconds ?? 30)) return hit.active;
+    const body = await this.introspect(token);
+    this.cache.set(gid, { at: this.now(), active: body.active === true, body });
+    if (this.cache.size > 5000) this.cache.clear();
+    return body.active === true;
+  }
+  forget(gid: string) { this.cache.delete(gid); }
+}
+
+/** Grants revoked by AuthCenter events, kept until the latest affected token could expire. */
+export class Denylist {
+  private items = new Map<string, number>();
+  add(gid: string, notAfter: number) { this.items.set(gid, notAfter); }
+  has(gid: string, now = Math.floor(Date.now() / 1000)) {
+    const until = this.items.get(gid);
+    if (until === undefined) return false;
+    if (until <= now) { this.items.delete(gid); return false; }
+    return true;
+  }
+}
+
+/** Verifies a revocation event: HMAC-SHA256 keyed by the SHA-256 (base64url) of the App's service credential. */
+export async function verifyRevocationEvent(serviceCredential: string, body: string, signatureHeader: string | null) {
+  const hash = new Uint8Array(await crypto.subtle.digest('SHA-256', new TextEncoder().encode(serviceCredential)));
+  const keyText = btoa(String.fromCharCode(...hash)).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
+  const key = await crypto.subtle.importKey('raw', new TextEncoder().encode(keyText), { name: 'HMAC', hash: 'SHA-256' }, false, ['verify']);
+  const match = /^sha256=([A-Za-z0-9_-]+)$/.exec(signatureHeader ?? '');
+  if (!match) return null;
+  const ok = await crypto.subtle.verify('HMAC', key, b64urlBytes(match[1]), new TextEncoder().encode(body));
+  if (!ok) return null;
+  const event = JSON.parse(body) as { event_id: string; event: string; grant_id: string; grant_version: number; not_after: number; occurred_at: number };
+  return typeof event.grant_id === 'string' && Number.isSafeInteger(event.not_after) ? event : null;
+}
+
+/** RFC 8693 exchange of the presented MCP token for a short-lived delegated token (audience = this App) for Billing calls. */
+export async function exchangeForDelegatedToken(input: { issuer: string; appId: string; serviceCredential: string; subjectToken: string; capabilities: string[]; fetch?: typeof fetch }) {
+  const response = await (input.fetch ?? fetch)(input.issuer + '/oauth/token', { method: 'POST',
+    headers: { authorization: basic(input.appId, input.serviceCredential), 'content-type': 'application/x-www-form-urlencoded' },
+    body: new URLSearchParams({ grant_type: 'urn:ietf:params:oauth:grant-type:token-exchange', subject_token: input.subjectToken,
+      subject_token_type: 'urn:ietf:params:oauth:token-type:access_token', audience: input.appId, scope: input.capabilities.join(' ') }) });
+  const body = await response.json().catch(() => ({})) as any;
+  if (!response.ok) throw Object.assign(new Error(body.error || 'exchange_failed'), { status: response.status });
+  return { accessToken: String(body.access_token), expiresIn: Number(body.expires_in), scope: String(body.scope) };
+}
+
+export type BillingToolName = 'billing_status' | 'billing_allowance' | 'billing_meters' | 'billing_storage' | 'billing_usage_history';
+
+/**
+ * Standard read-only Billing tools (design 15 §4.2). Declare them in the manifest with `billing_tools: ['status', 'usage_history']`;
+ * the platform defines the reserved scopes `<app>:billing:read` and `<app>:billing_history:read`. Tools never buy, pay,
+ * redeem or change plans; results include a link to the Billing workspace for that.
+ */
+export function billingTools(input: { appId: string; issuer: string; billingOrigin: string; serviceCredential: string; fetch?: typeof fetch }) {
+  const scope = { status: `${input.appId}:billing:read`, history: `${input.appId}:billing_history:read` };
+  const definitions: Array<{ name: BillingToolName; title: string; required_scopes: ToolRequirement; annotations: Record<string, boolean>; status_check: 'none'; path: string }> = [
+    { name: 'billing_status', title: 'Billing status for this App', required_scopes: { all: [scope.status] }, annotations: { readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: false }, status_check: 'none', path: 'billing-status' },
+    { name: 'billing_allowance', title: 'AI allowance for this App', required_scopes: { all: [scope.status] }, annotations: { readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: false }, status_check: 'none', path: 'allowance' },
+    { name: 'billing_meters', title: 'Usage meters for this App', required_scopes: { all: [scope.status] }, annotations: { readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: false }, status_check: 'none', path: 'meters' },
+    { name: 'billing_storage', title: 'Storage for this App', required_scopes: { all: [scope.status] }, annotations: { readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: false }, status_check: 'none', path: 'storage' },
+    { name: 'billing_usage_history', title: 'Usage history for this App', required_scopes: { all: [scope.history] }, annotations: { readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: false }, status_check: 'none', path: 'usage-history' },
+  ];
+  async function call(name: BillingToolName, subjectToken: string, args: { kind?: 'ai' | 'meter' | 'storage'; from?: number; to?: number } = {}) {
+    const tool = definitions.find(item => item.name === name);
+    if (!tool) throw new Error('unknown_billing_tool');
+    const delegated = await exchangeForDelegatedToken({ issuer: input.issuer, appId: input.appId, serviceCredential: input.serviceCredential, subjectToken, capabilities: ['billing:read'], fetch: input.fetch });
+    const query = name === 'billing_usage_history' ? '?' + new URLSearchParams({ kind: args.kind ?? 'ai', ...(args.from ? { from: String(args.from) } : {}), ...(args.to ? { to: String(args.to) } : {}) }) : '';
+    const response = await (input.fetch ?? fetch)(`${input.billingOrigin}/v1/apps/${encodeURIComponent(input.appId)}/me/${tool.path}${query}`, {
+      headers: { authorization: 'Bearer ' + delegated.accessToken, 'x-aryuki-service-authorization': 'Bearer ' + input.serviceCredential } });
+    const data = await response.json().catch(() => null);
+    if (!response.ok) throw Object.assign(new Error((data as any)?.code || 'billing_unavailable'), { status: response.status });
+    return { data, manage_url: `${input.billingOrigin}/user` };
+  }
+  return { definitions: definitions.map(({ path, ...rest }) => rest), call };
+}
