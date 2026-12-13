@@ -1,0 +1,26 @@
+{
+  // Independent Worker for the MCP sample App. Not part of the AuthCenter or Billing deployments.
+  "name": "mcp-sample-app",
+  "main": "src/worker.mjs",
+  "compatibility_date": "2026-11-01",
+  "workers_dev": true,
+  "preview_urls": false,
+  "alias": {
+    "@aryuki-dev/mcp-auth": "../../packages/mcp-auth/dist/index.js",
+    "@aryuki-dev/auth-sdk": "../../packages/auth-sdk/dist/index.js",
+    "@aryuki-dev/billing-sdk": "../../packages/billing-sdk/dist/index.js",
+    "@aryuki-dev/shared-types": "../../packages/shared-types/dist/index.js"
+  },
+  "vars": {
+    "APP_ID": "mcp-sample",
+    "AUTH_ISSUER": "https://accounts.aryuki.com",
+    "BILLING_ORIGIN": "https://billing.aryuki.com",
+    "PUBLIC_ORIGIN": "",
+    "METER_CODE": ""
+  },
+  "d1_databases": [
+    { "binding": "DB", "database_name": "mcp-sample-app-db", "database_id": "00000000-0000-4000-8000-000000000000", "migrations_dir": "migrations" }
+  ],
+  "triggers": { "crons": ["*/30 * * * *"] }
+  // Secrets (wrangler secret put): SERVICE_CREDENTIAL (the App's V2 service credential), SESSION_KEY (random, 32+ bytes).
+}

@@ -29,6 +29,7 @@ import { registryBindingHost, storageRegistry } from './storage-registry.mjs';
 import { adminDirectory, adminOverview, manageBillingAccess } from './admin.mjs';
 import { meterRoute, operationsAdmin, personalOperations, resetRoute } from './operations.mjs';
 import { appBillingRoute } from './app-billing.mjs';
+import { billingMcpRoute, syncBillingManifest } from './billing-mcp.mjs';
 import { retryPendingGifts } from './gifts.mjs';
 import { productLifecycleAdmin, resumeProvisioning, runRetirementJobs } from './product-lifecycle.mjs';
 import { impactAdmin } from './impact.mjs';
@@ -62,6 +63,10 @@ export default {
     if (url.pathname==='/v1/admin/disputes') return listDisputes(request,env,ingress);
     if (url.pathname.startsWith('/v1/admin/storage/') || url.pathname === '/v1/storage/reconcile') {
       const response = await storageOperationsAdmin(url.pathname,request,env,ingress);
+      if (response) return response;
+    }
+    if (url.pathname === '/mcp' || url.pathname.startsWith('/.well-known/oauth-protected-resource')) {
+      const response = await billingMcpRoute(url,request,env,ctx);
       if (response) return response;
     }
     if (url.pathname.startsWith('/v1/apps/')) {
@@ -213,6 +218,7 @@ export default {
       await resumePlanSync(env);
       await applyScheduledPlanChanges(env);
       await resumeAiAllowances(env);
+      await syncBillingManifest(env);
       await drainEmailOutbox(env);
     }
   },

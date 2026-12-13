@@ -294,3 +294,138 @@ export function billingTools(input: { appId: string; issuer: string; billingOrig
   }
   return { definitions: definitions.map(({ path, ...rest }) => rest), call };
 }
+
+// ---------------------------------------------------------------------------------------------------------------------
+// Minimal MCP server over Streamable HTTP (stateless JSON responses) with AuthCenter authorization built in.
+
+export const SUPPORTED_PROTOCOL_VERSIONS = ['2026-07-28', '2025-11-25', '2025-06-18', '2025-03-26'];
+
+/** Loads this App's MCP resource configuration (approved manifest) from AuthCenter, cached briefly. */
+export function resourceConfigLoader(input: { issuer: string; appId: string; serviceCredential: string; resource: string; fetch?: typeof fetch; ttlSeconds?: number }) {
+  let cache: { at: number; config: ResourceConfig } | null = null;
+  return async function load(): Promise<ResourceConfig> {
+    if (cache && Date.now() / 1000 - cache.at < (input.ttlSeconds ?? 60)) return cache.config;
+    const response = await (input.fetch ?? fetch)(input.issuer + '/v2/auth/app-config', { method: 'POST',
+      headers: { 'content-type': 'application/json', 'x-aryuki-service-authorization': 'Bearer ' + input.serviceCredential }, body: JSON.stringify({ client_id: input.appId }) });
+    if (!response.ok) throw new Error('app_config_unavailable');
+    const body = await response.json() as any;
+    const found = (body.mcp ?? []).find((item: ResourceConfig) => canonicalResource(item.resource) === canonicalResource(input.resource));
+    const config: ResourceConfig = found ?? { resource: canonicalResource(input.resource), status: 'draft', revision: null, scopes_supported: [], initial_scopes: [], tools: [], implies: {} };
+    cache = { at: Date.now() / 1000, config };
+    return config;
+  };
+}
+
+/** Submits the manifest; AuthCenter returns the existing revision when nothing changed, so it is safe to call on a schedule. */
+export async function submitManifest(input: { issuer: string; appId: string; serviceCredential: string; manifest: unknown; fetch?: typeof fetch }) {
+  const response = await (input.fetch ?? fetch)(input.issuer + '/v2/auth/mcp-manifest', { method: 'POST',
+    headers: { 'content-type': 'application/json', 'x-aryuki-service-authorization': 'Bearer ' + input.serviceCredential },
+    body: JSON.stringify({ client_id: input.appId, resource: (input.manifest as any).resource, manifest: input.manifest }) });
+  return { status: response.status, body: await response.json().catch(() => null) as any };
+}
+
+export type ToolContext = { token: VerifiedToken; rawToken: string; request: Request; waitUntil: (p: Promise<unknown>) => void };
+export type ServerTool = { name: string; description: string; inputSchema: Record<string, unknown>; outputSchema?: Record<string, unknown>;
+  handler: (args: any, ctx: ToolContext) => Promise<unknown> };
+
+/**
+ * Creates the fetch handler for an MCP endpoint: verifies every request (401 with resource metadata), lists only
+ * approved tools the token may call, enforces tool scopes (403 insufficient_scope with guidance), performs status
+ * checks for `cached`/`sync` tools, and reports meaningful activity.
+ */
+export function createMcpServer(input: { name: string; version: string; issuer: string; appId: string; serviceCredential: string;
+  config: () => Promise<ResourceConfig>; tools: ServerTool[]; fetch?: typeof fetch; instructions?: string; denylist?: Denylist }) {
+  const verifier = createVerifier({ issuer: input.issuer, config: input.config, fetch: input.fetch });
+  const status = new StatusChecker({ issuer: input.issuer, appId: input.appId, serviceCredential: input.serviceCredential, fetch: input.fetch });
+  const reporter = new ActivityReporter({ endpoint: input.issuer, appId: input.appId, serviceCredential: input.serviceCredential, fetch: input.fetch });
+  const json = (body: unknown, statusCode = 200, headers: Record<string, string> = {}) => new Response(JSON.stringify(body), { status: statusCode,
+    headers: { 'content-type': 'application/json', 'cache-control': 'no-store', ...headers } });
+  const rpcError = (id: unknown, code: number, message: string) => ({ jsonrpc: '2.0', id: id ?? null, error: { code, message } });
+
+  async function authenticate(request: Request): Promise<{ token: VerifiedToken; raw: string }> {
+    const header = request.headers.get('authorization');
+    const raw = /^Bearer (.+)$/.exec(header ?? '')?.[1] ?? '';
+    if (raw.startsWith('mcp_pat_')) {
+      const body = await status.introspect(raw);
+      if (body.active !== true) throw unauthorized(await input.config(), 'token is not active');
+      return { raw, token: { sub: body.sub, client_id: 'personal-token', scopes: String(body.scope).split(' ').filter(Boolean), gid: body.gid, gv: body.gv,
+        app_id: input.appId, acr: body.acr ?? 'aal1', exp: body.exp, jti: 'personal' } };
+    }
+    const token = await verifier(header);
+    if (input.denylist?.has(token.gid)) throw unauthorized(await input.config(), 'access was removed');
+    return { token, raw };
+  }
+
+  async function handleMessage(message: any, auth: { token: VerifiedToken; raw: string }, request: Request, waitUntil: ToolContext['waitUntil'], config: ResourceConfig): Promise<any> {
+    const id = message?.id;
+    if (!message || message.jsonrpc !== '2.0' || typeof message.method !== 'string') return rpcError(id, -32600, 'Invalid request');
+    if (id === undefined) return null; // notification
+    switch (message.method) {
+      case 'initialize': {
+        const requested = message.params?.protocolVersion;
+        return { jsonrpc: '2.0', id, result: { protocolVersion: SUPPORTED_PROTOCOL_VERSIONS.includes(requested) ? requested : SUPPORTED_PROTOCOL_VERSIONS[0],
+          capabilities: { tools: { listChanged: false } }, serverInfo: { name: input.name, version: input.version }, ...(input.instructions ? { instructions: input.instructions } : {}) } };
+      }
+      case 'ping': return { jsonrpc: '2.0', id, result: {} };
+      case 'tools/list': {
+        const visible = new Set(visibleTools(config, auth.token.scopes).map(t => t.name));
+        return { jsonrpc: '2.0', id, result: { tools: input.tools.filter(t => visible.has(t.name)).map(t => {
+          const def = config.tools.find(d => d.name === t.name)!;
+          return { name: t.name, title: def.title, description: t.description, inputSchema: t.inputSchema, ...(t.outputSchema ? { outputSchema: t.outputSchema } : {}), annotations: { title: def.title, ...def.annotations } };
+        }) } };
+      }
+      case 'tools/call': {
+        const name = message.params?.name;
+        const tool = input.tools.find(t => t.name === name);
+        if (!tool) return rpcError(id, -32602, 'Unknown tool');
+        let check: ManifestTool['status_check'];
+        try { check = authorizeTool(config, auth.token, name).statusCheck; }
+        catch (error) {
+          if (error instanceof McpAuthError && error.code === 'insufficient_scope') {
+            const info = await status.introspect(auth.raw).catch(() => null);
+            const required = config.tools.find(d => d.name === name)?.required;
+            const needed = (required?.any_of?.[0] ?? required?.all ?? []);
+            const ended = needed.map((s: string) => info?.scope_states?.[s]).find((st: any) => st && st.state !== 'active');
+            const guidance = ended ? reauthorizationGuidance({ permission: ended.title, reason: ended.state, endedAt: ended.ends_at, appName: input.name }) : undefined;
+            throw insufficientScope(config, [...new Set([...auth.token.scopes, ...needed])], guidance);
+          }
+          if (error instanceof McpAuthError) return rpcError(id, -32001, error.message);
+          throw error;
+        }
+        if (check !== 'none' && !await status.check(auth.raw, auth.token.gid, check)) throw unauthorized(config, 'access was removed');
+        try {
+          const result = await tool.handler(message.params?.arguments ?? {}, { token: auth.token, rawToken: auth.raw, request, waitUntil });
+          if (auth.token.client_id !== 'personal-token' && reporter.record(auth.token.gid, 'tool')) waitUntil(reporter.flush());
+          return { jsonrpc: '2.0', id, result: { content: [{ type: 'text', text: JSON.stringify(result, null, 2) }], structuredContent: result, isError: false } };
+        } catch (error: any) {
+          return { jsonrpc: '2.0', id, result: { content: [{ type: 'text', text: String(error?.message || 'The tool failed.') }], isError: true } };
+        }
+      }
+      default: return rpcError(id, -32601, 'Method not found');
+    }
+  }
+
+  return async function handle(request: Request, waitUntil: ToolContext['waitUntil'] = () => {}) {
+    if (request.method !== 'POST') return new Response(null, { status: 405, headers: { allow: 'POST' } });
+    const config = await input.config();
+    let auth;
+    try { auth = await authenticate(request); }
+    catch (error) {
+      if (error instanceof McpAuthError) return json({ error: error.code }, error.status, error.headers);
+      return json({ error: 'temporarily_unavailable' }, 503);
+    }
+    const body = await request.json().catch(() => undefined);
+    if (body === undefined) return json(rpcError(null, -32700, 'Parse error'), 400);
+    try {
+      if (Array.isArray(body)) {
+        const out = (await Promise.all(body.map(m => handleMessage(m, auth!, request, waitUntil, config)))).filter(Boolean);
+        return out.length ? json(out) : new Response(null, { status: 202 });
+      }
+      const out = await handleMessage(body, auth, request, waitUntil, config);
+      return out ? json(out, 200, body?.method === 'initialize' ? {} : {}) : new Response(null, { status: 202 });
+    } catch (error) {
+      if (error instanceof McpAuthError) return json({ error: error.code }, error.status, error.headers);
+      return json(rpcError(body?.id, -32603, 'Internal error'), 500);
+    }
+  };
+}

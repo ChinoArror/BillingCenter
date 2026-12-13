@@ -1,0 +1,10 @@
+{
+  "name": "mcp-sample-app",
+  "private": true,
+  "type": "module",
+  "description": "Independent reference SubApp Worker demonstrating AuthCenter V2 sign-in, an MCP protected resource and read-only Billing tools.",
+  "scripts": {
+    "test": "node --test test/*.test.mjs",
+    "deploy": "node ../../node_modules/wrangler/bin/wrangler.js deploy"
+  }
+}

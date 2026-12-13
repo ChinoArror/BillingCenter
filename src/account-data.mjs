@@ -21,7 +21,7 @@ const known = new Map([
 const json = value => Response.json(value, { headers: noStore });
 const epoch = () => Math.floor(Date.now() / 1000);
 
-async function entitlements(env, userUuid) {
+export async function entitlements(env, userUuid) {
   const { results } = await env.DB.prepare(`
     SELECT e.entitlement_id, a.app_id, 1 AS access, a.access_model, e.source, e.permanent, e.valid_until, COALESCE((SELECT json_extract(c.config_json,'$.app_name') FROM billing_app_version_commands c WHERE c.app_id=a.app_id ORDER BY c.revision DESC LIMIT 1),(SELECT name FROM products p WHERE p.app_id=a.app_id ORDER BY p.generation DESC LIMIT 1)) AS app_name
     FROM app_entitlements e JOIN registered_apps a ON a.app_id = e.app_id AND a.status = 'active'
