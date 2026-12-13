@@ -18,7 +18,7 @@ async function loadWorker() {
 
 function d1() {
   const sqlite = new DatabaseSync(':memory:');
-  sqlite.exec(readFileSync(new URL('../migrations/0001_init.sql', import.meta.url), 'utf8'));
+  for (const file of ['0001_init.sql', '0002_revoked_grant_version.sql']) sqlite.exec(readFileSync(new URL('../migrations/' + file, import.meta.url), 'utf8'));
   const st = (sql, args = []) => ({ sql, args, bind: (...v) => st(sql, v), first: async () => sqlite.prepare(sql).get(...args) ?? null,
     all: async () => ({ results: sqlite.prepare(sql).all(...args) }), run: async () => ({ meta: sqlite.prepare(sql).run(...args) }) });
   return { prepare: sql => st(sql), batch: async list => list.map(i => sqlite.prepare(i.sql).run(...i.args)), sqlite };

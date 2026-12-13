@@ -150,8 +150,8 @@ async function recordMeter(env, ctx, id) {
 
 async function refreshDenylist(env, state) {
   if (now() - state.loadedAt < 10) return;
-  const { results } = await env.DB.prepare('SELECT grant_id, not_after FROM revoked_grants WHERE not_after>?').bind(now()).all();
-  for (const r of results) state.denylist.add(r.grant_id, r.not_after);
+  const { results } = await env.DB.prepare('SELECT grant_id, not_after, grant_version FROM revoked_grants WHERE not_after>?').bind(now()).all();
+  for (const r of results) state.denylist.add(r.grant_id, r.not_after, r.grant_version ?? undefined);
   state.loadedAt = now();
 }
 
@@ -241,8 +241,8 @@ async function route(request, env, ctx) {
     const event = await verifyRevocationEvent(env.SERVICE_CREDENTIAL, body, request.headers.get('x-mcp-auth-signature'));
     if (!event) return json({ error: 'invalid_signature' }, 401);
     if (event.event !== 'grant_narrowed') {
-      await env.DB.prepare('INSERT INTO revoked_grants (grant_id, not_after) VALUES (?,?) ON CONFLICT(grant_id) DO UPDATE SET not_after=MAX(not_after, excluded.not_after)').bind(event.grant_id, event.not_after).run();
-      cache?.denylist.add(event.grant_id, event.not_after);
+      await env.DB.prepare('INSERT INTO revoked_grants (grant_id, not_after, grant_version) VALUES (?,?,?) ON CONFLICT(grant_id) DO UPDATE SET not_after=MAX(not_after, excluded.not_after), grant_version=MAX(COALESCE(grant_version, 0), excluded.grant_version)').bind(event.grant_id, event.not_after, event.grant_version).run();
+      cache?.denylist.add(event.grant_id, event.not_after, event.grant_version);
     }
     return new Response(null, { status: 204 });
   }

@@ -252,14 +252,23 @@ export class StatusChecker {
 }
 
 /** Grants revoked by AuthCenter events, kept until the latest affected token could expire. */
+/**
+ * Grants removed by revocation events, until their last access token has expired. Pass the event's grant_version:
+ * AuthCenter can reactivate the same grant after a new consent, and its tokens then carry a higher `gv`, which
+ * this list must not refuse. Without a version, every token of the grant is refused until `notAfter`.
+ */
 export class Denylist {
-  private items = new Map<string, number>();
-  add(gid: string, notAfter: number) { this.items.set(gid, notAfter); }
-  has(gid: string, now = Math.floor(Date.now() / 1000)) {
-    const until = this.items.get(gid);
-    if (until === undefined) return false;
-    if (until <= now) { this.items.delete(gid); return false; }
-    return true;
+  private items = new Map<string, { notAfter: number; version: number }>();
+  add(gid: string, notAfter: number, version?: number) {
+    const current = this.items.get(gid);
+    const v = typeof version === 'number' && Number.isFinite(version) ? version : Number.POSITIVE_INFINITY;
+    this.items.set(gid, { notAfter: Math.max(notAfter, current?.notAfter ?? 0), version: Math.max(v, current?.version ?? Number.NEGATIVE_INFINITY) });
+  }
+  has(gid: string, now = Math.floor(Date.now() / 1000), tokenVersion?: number) {
+    const entry = this.items.get(gid);
+    if (!entry) return false;
+    if (entry.notAfter <= now) { this.items.delete(gid); return false; }
+    return tokenVersion === undefined || !Number.isFinite(tokenVersion) || tokenVersion <= entry.version;
   }
 }
 
@@ -374,7 +383,7 @@ export function createMcpServer(input: { name: string; version: string; issuer: 
         app_id: input.appId, acr: body.acr ?? 'aal1', exp: body.exp, jti: 'personal' } };
     }
     const token = await verifier(header);
-    if (input.denylist?.has(token.gid)) throw unauthorized(await input.config(), 'access was removed');
+    if (input.denylist?.has(token.gid, undefined, token.gv)) throw unauthorized(await input.config(), 'access was removed');
     return { token, raw };
   }
 

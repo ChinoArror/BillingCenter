@@ -133,3 +133,15 @@ test('activity reporter sends per-day call and refusal counts as increments, and
   assert.deepEqual(sent[1].daily, [{ gid: 'g-1', day: '1970-01-02', tool_calls: 3, denied_calls: 1 }]);
   assert.equal(await reporter.flush(), 0);
 });
+
+test('denylist refuses tokens up to the revoked grant version, not a reactivated grant', () => {
+  const deny = new Denylist();
+  deny.add('g-2', 2000, 5);
+  assert.equal(deny.has('g-2', 1000, 4), true);
+  assert.equal(deny.has('g-2', 1000, 5), true);
+  assert.equal(deny.has('g-2', 1000, 6), false);
+  assert.equal(deny.has('g-2', 1000), true);
+  deny.add('g-3', 2000);
+  assert.equal(deny.has('g-3', 1000, 99), true);
+  assert.equal(deny.has('g-2', 2000, 4), false);
+});
